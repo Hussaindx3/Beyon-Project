@@ -1,0 +1,12 @@
+# Runtime dependencies (installed inside the Docker image)
+
+# Web API
+fastapi==0.141.1
+uvicorn==0.54.0
+
+# Database access (ORM + PostgreSQL driver)
+sqlalchemy==2.1.1
+psycopg[binary]==3.3.6
+
+# Settings loaded from environment variables / .env
+pydantic-settings==2.15.0
