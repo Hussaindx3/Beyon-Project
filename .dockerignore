@@ -1,0 +1,10 @@
+# Keep secrets and local files out of the Docker image
+.env
+secrets/
+data/
+.git/
+.venv/
+venv/
+__pycache__/
+tests/
+docs/

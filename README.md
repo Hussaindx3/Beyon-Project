@@ -1,1 +1,56 @@
-# Beyon-Project-
+# RAN Data Security Framework
+
+A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection.
+Senior Project (CLP), Bahrain Polytechnic, with Batelco (Beyon).
+
+> **Data policy:** this project uses **synthetic data only**. Never add real Batelco
+> records, IP addresses, credentials or site locations to this repository.
+
+## Project structure
+
+| Path | Purpose |
+|------|---------|
+| `app/` | FastAPI application (API, settings, database connection) |
+| `data_generator/` | Synthetic RAN data generator |
+| `tests/` | Automated tests (pytest) |
+| `docs/` | Work log and project documents |
+| `docker-compose.yml` | Starts PostgreSQL and the API together |
+| `Dockerfile` | Builds the API image (Python 3.12, non-root user) |
+| `.env.example` | Template for local settings; copy it to `.env` |
+
+## Run the lab (Windows PowerShell)
+
+```powershell
+# 1. Create your local settings file (only once)
+copy .env.example .env
+# 2. Generate a strong password and paste it into .env as POSTGRES_PASSWORD
+python -c "import secrets; print(secrets.token_urlsafe(24))"
+# 3. Start everything
+docker compose up --build
+```
+
+Then open:
+- http://127.0.0.1:8000/health  → `{"status":"ok"}`
+- http://127.0.0.1:8000/health/db  → `{"database":"ok"}`
+- http://127.0.0.1:8000/docs  → interactive API documentation
+
+Stop with `Ctrl + C`, or `docker compose down` from another terminal.
+
+## Run the tests
+
+```powershell
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements-dev.txt
+python -m pytest
+```
+
+## Security measures already in place
+
+- Passwords live only in `.env`, which Git ignores; `.env.example` holds placeholders.
+- `.dockerignore` keeps `.env` and data out of the Docker image.
+- The database has no published port: it is reachable only inside the Docker network.
+- The API is bound to `127.0.0.1`, so other devices on the network cannot reach it.
+- The API container runs as a non-root user.
+- Error responses are generic; details go to the server log only.
+- All database access goes through SQLAlchemy (parameterised queries).
