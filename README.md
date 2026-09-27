@@ -36,6 +36,22 @@ Then open:
 
 Stop with `Ctrl + C`, or `docker compose down` from another terminal.
 
+## Set up the database (tables, roles, data)
+
+```powershell
+# 1. Create the tables and the limited application account (run once, and after new migrations)
+docker compose exec api alembic upgrade head
+# 2. Load the synthetic CSV files from ./data into the staging area
+docker compose exec api python -m app.loader --data /data
+# 3. Check that the application account has only the permissions it needs
+docker compose exec api python -m app.db_checks
+```
+
+The database has three areas: `staging` (raw uploads, insert-only), `core` (clean data with
+strict constraints) and `app` (user accounts). The API connects as `ran_app`, which cannot
+delete, drop or create tables, create roles or read password hashes. The administrator
+account is used only for migrations.
+
 ## Generate synthetic data
 
 The generator uses only the Python standard library, so it runs without installing anything:

@@ -28,6 +28,9 @@ services:
     ports:
       # 127.0.0.1 = only your own laptop can open the API, not other devices on Wi-Fi
       - "127.0.0.1:8000:8000"
+    volumes:
+      # Synthetic data folder, mounted READ-ONLY so the API can load but never change it
+      - ./data:/data:ro
     networks:
       - backend
 

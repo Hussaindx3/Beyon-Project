@@ -1,4 +1,8 @@
-"""Database connection.
+"""Database connections.
+
+Two accounts are used (principle of least privilege):
+* the application account (ran_app) for everything the API does;
+* the administrator account only for migrations that create tables and roles.
 
 SQLAlchemy is used for every query, so values are always sent as parameters
 and never pasted into SQL text (this is what prevents SQL injection).
@@ -7,20 +11,26 @@ from sqlalchemy import URL, create_engine
 
 from app.config import settings
 
-database_url = URL.create(
-    drivername="postgresql+psycopg",
-    username=settings.postgres_user,
-    password=settings.postgres_password.get_secret_value(),
-    host=settings.postgres_host,
-    port=settings.postgres_port,
-    database=settings.postgres_db,
-)
+
+def make_url(user: str, password: str) -> URL:
+    return URL.create(
+        drivername="postgresql+psycopg",
+        username=user,
+        password=password,
+        host=settings.postgres_host,
+        port=settings.postgres_port,
+        database=settings.postgres_db,
+    )
+
+
+app_url = make_url(settings.app_db_user, settings.app_db_password.get_secret_value())
+admin_url = make_url(settings.postgres_user, settings.postgres_password.get_secret_value())
 
 # pool_pre_ping checks a connection is still alive before using it.
 # connect_timeout stops a request from hanging if the database is down
 # (without it, a request can wait minutes: an availability / DoS risk).
 engine = create_engine(
-    database_url,
+    app_url,
     pool_pre_ping=True,
     connect_args={"connect_timeout": 5},
 )
