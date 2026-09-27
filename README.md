@@ -50,6 +50,16 @@ error and the validation rule that should catch it. Error rates are set in
 `data_generator/reference.py`. Use `--clean` for a dataset without errors, and `--sites 10000`
 for performance tests.
 
+## Measure baseline data quality
+
+```powershell
+python -m quality.profile --data data
+```
+
+Prints completeness and issue counts and saves them to `data/baseline.json` and
+`data/baseline.md`. These "before" numbers are compared with the "after cleaning" numbers
+at the end of the project.
+
 ## Run the tests
 
 ```powershell
