@@ -36,13 +36,26 @@ Then open:
 
 Stop with `Ctrl + C`, or `docker compose down` from another terminal.
 
+## Generate synthetic data
+
+The generator uses only the Python standard library, so it runs without installing anything:
+
+```powershell
+python -m data_generator.generate --sites 1000 --seed 42
+```
+
+It writes CSV files to `data/` (ignored by Git): `sites`, `sectors`, `cells`, `equipment`,
+`controllers`, `transmission`, plus `ground_truth.csv`, the answer key listing every injected
+error and the validation rule that should catch it. Error rates are set in
+`data_generator/reference.py`. Use `--clean` for a dataset without errors, and `--sites 10000`
+for performance tests.
+
 ## Run the tests
 
 ```powershell
 python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements-dev.txt
-python -m pytest
+.venv\Scripts\python -m pip install -r requirements-dev.txt
+.venv\Scripts\python -m pytest
 ```
 
 ## Security measures already in place
