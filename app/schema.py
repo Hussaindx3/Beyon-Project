@@ -164,3 +164,12 @@ users = Table(
                     name="ck_user_role"),
     schema=APP,
 )
+
+revoked_tokens = Table(
+    "revoked_tokens", metadata,
+    Column("jti", String(36), primary_key=True),          # unique ID of a logged-out token
+    Column("user_id", Integer, ForeignKey(f"{APP}.users.user_id"), nullable=False),
+    Column("revoked_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
+    Column("expires_at", DateTime(timezone=True), nullable=False),
+    schema=APP,
+)
