@@ -16,5 +16,11 @@ database_url = URL.create(
     database=settings.postgres_db,
 )
 
-# pool_pre_ping checks a connection is still alive before using it
-engine = create_engine(database_url, pool_pre_ping=True)
+# pool_pre_ping checks a connection is still alive before using it.
+# connect_timeout stops a request from hanging if the database is down
+# (without it, a request can wait minutes: an availability / DoS risk).
+engine = create_engine(
+    database_url,
+    pool_pre_ping=True,
+    connect_args={"connect_timeout": 5},
+)

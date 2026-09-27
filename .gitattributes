@@ -1,2 +1,2 @@
-# Store text files with LF line endings in the repository (avoids the LF/CRLF warning)
-* text=auto
+# Store and check out text files with LF line endings (no LF/CRLF warnings)
+* text=auto eol=lf
