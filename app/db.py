@@ -34,3 +34,9 @@ engine = create_engine(
     pool_pre_ping=True,
     connect_args={"connect_timeout": 5},
 )
+
+
+def get_connection():
+    """FastAPI dependency: one database connection per request, always closed afterwards."""
+    with engine.connect() as conn:
+        yield conn

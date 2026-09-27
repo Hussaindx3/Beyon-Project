@@ -52,6 +52,23 @@ strict constraints) and `app` (user accounts). The API connects as `ran_app`, wh
 delete, drop or create tables, create roles or read password hashes. The administrator
 account is used only for migrations.
 
+## User accounts and login
+
+```powershell
+# Create a user (roles: Admin, "RAN Engineer", "Data Analyst", Auditor, Intern).
+# --generate creates a strong random password and shows it once.
+docker compose exec api python -m app.users create --username eng1 --role "RAN Engineer" --generate
+```
+
+Then open http://127.0.0.1:8000/docs → `POST /auth/login` → copy the `access_token` →
+click **Authorize** and paste it → try `GET /auth/me` and `POST /auth/logout`.
+
+Security behaviour: Argon2id password hashes; passwords of 15+ characters (NIST SP 800-63B-4);
+one generic error for every failed login; account locked for 15 minutes after 5 failures;
+tokens expire after 15 minutes, use a fixed algorithm (HS256) and are revoked on logout; the
+role is always read from the database. Security events are written to the API log:
+`docker compose logs api | findstr ran_security`
+
 ## Generate synthetic data
 
 The generator uses only the Python standard library, so it runs without installing anything:

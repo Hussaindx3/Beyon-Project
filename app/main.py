@@ -4,9 +4,12 @@ import logging
 from fastapi import FastAPI, HTTPException
 from sqlalchemy import text
 
+from app import auth
 from app.config import settings
 from app.db import engine
 
+# Security events (logins, lockouts, rejected tokens) are written to the container log
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logger = logging.getLogger("ran_api")
 
 app = FastAPI(
@@ -16,6 +19,7 @@ app = FastAPI(
     redoc_url=None,
     openapi_url="/openapi.json" if settings.enable_docs else None,
 )
+app.include_router(auth.router)
 
 
 @app.get("/health")

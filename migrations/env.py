@@ -12,11 +12,17 @@ from app.schema import metadata
 target_metadata = metadata
 
 
+def include_object(obj, name, type_, reflected, compare_to):
+    """Ignore Alembic's own bookkeeping table when comparing models to the database."""
+    return not (type_ == "table" and name == "alembic_version")
+
+
 def run_migrations_online() -> None:
     engine = create_engine(admin_url)
     with engine.connect() as connection:
         context.configure(connection=connection, target_metadata=target_metadata,
-                          include_schemas=True, version_table_schema="public")
+                          include_schemas=True, include_object=include_object,
+                          version_table_schema="public")
         with context.begin_transaction():
             context.run_migrations()
 

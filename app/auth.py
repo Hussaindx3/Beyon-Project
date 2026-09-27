@@ -1,0 +1,138 @@
+"""Login, logout and "who am I" endpoints.
+
+Security behaviour:
+* one generic error for every failed login (wrong user, wrong password, locked or
+  disabled account), so attackers cannot tell which usernames exist;
+* the same Argon2id work is done even for unknown usernames (no timing difference);
+* after 5 failed attempts the account is locked for 15 minutes;
+* every request re-checks the user in the database, so a disabled account or a
+  changed role takes effect immediately, not when the token expires;
+* logout revokes the token (its ID is stored and refused from then on).
+"""
+import logging
+from datetime import datetime, timedelta, timezone
+
+import jwt
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, Field
+from sqlalchemy import insert, select, update
+from sqlalchemy.engine import Connection
+
+from app.config import settings
+from app.db import get_connection
+from app.schema import revoked_tokens, users
+from app.security import DUMMY_HASH, create_access_token, decode_access_token, verify_password
+
+router = APIRouter(prefix="/auth", tags=["Authentication"])
+security_log = logging.getLogger("ran_security")
+bearer = HTTPBearer(auto_error=False)
+
+INVALID_LOGIN = "Invalid username or password"
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=50, pattern=r"^[A-Za-z0-9_.-]+$")
+    password: str = Field(min_length=1, max_length=128)
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    expires_in: int
+
+
+class CurrentUser(BaseModel):
+    user_id: int
+    username: str
+    role: str
+
+
+class AuthContext(CurrentUser):
+    """The logged-in user plus details of the token used for this request."""
+    jti: str
+    expires_at: datetime
+
+
+def _utc(value):
+    """Make a database timestamp timezone-aware (some databases drop the zone)."""
+    if value is not None and value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
+
+
+def _unauthorized(detail: str) -> HTTPException:
+    return HTTPException(status.HTTP_401_UNAUTHORIZED, detail, headers={"WWW-Authenticate": "Bearer"})
+
+
+@router.post("/login", response_model=TokenResponse)
+def login(body: LoginRequest, conn: Connection = Depends(get_connection)) -> TokenResponse:
+    now = datetime.now(timezone.utc)
+    user = conn.execute(select(users).where(users.c.username == body.username)).mappings().first()
+
+    if user is None:
+        verify_password(DUMMY_HASH, body.password)   # same work as a real check
+        security_log.warning("login_failed reason=unknown_user username=%s", body.username)
+        raise _unauthorized(INVALID_LOGIN)
+
+    locked_until = _utc(user["locked_until"])
+    if locked_until and locked_until > now:
+        verify_password(DUMMY_HASH, body.password)
+        security_log.warning("login_failed reason=account_locked username=%s", body.username)
+        raise _unauthorized(INVALID_LOGIN)
+
+    if not verify_password(user["password_hash"], body.password) or not user["is_active"]:
+        attempts = user["failed_attempts"] + 1
+        values = {"failed_attempts": attempts}
+        if attempts >= settings.lockout_threshold:
+            values = {"failed_attempts": 0,
+                      "locked_until": now + timedelta(minutes=settings.lockout_minutes)}
+            security_log.warning("account_locked username=%s minutes=%s", body.username, settings.lockout_minutes)
+        conn.execute(update(users).where(users.c.user_id == user["user_id"]).values(**values))
+        conn.commit()                                   # keep the counter even though we refuse the login
+        reason = "wrong_password" if user["is_active"] else "disabled_account"
+        security_log.warning("login_failed reason=%s username=%s attempt=%s", reason, body.username, attempts)
+        raise _unauthorized(INVALID_LOGIN)
+
+    conn.execute(update(users).where(users.c.user_id == user["user_id"])
+                 .values(failed_attempts=0, locked_until=None))
+    conn.commit()
+    token, _, _ = create_access_token(user["user_id"], user["username"], user["role"])
+    security_log.info("login_success username=%s role=%s", user["username"], user["role"])
+    return TokenResponse(access_token=token, expires_in=settings.jwt_expire_minutes * 60)
+
+
+def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(bearer),
+                     conn: Connection = Depends(get_connection)) -> AuthContext:
+    """Dependency that protects an endpoint: valid, unrevoked token of an active user."""
+    if credentials is None:
+        raise _unauthorized("Not authenticated")
+    try:
+        claims = decode_access_token(credentials.credentials)
+    except jwt.InvalidTokenError as error:
+        security_log.warning("token_rejected reason=%s", type(error).__name__)
+        raise _unauthorized("Invalid or expired token")
+
+    revoked = conn.execute(select(revoked_tokens.c.jti).where(revoked_tokens.c.jti == claims["jti"])).first()
+    user = conn.execute(select(users).where(users.c.user_id == int(claims["sub"]))).mappings().first()
+    if revoked or user is None or not user["is_active"]:
+        security_log.warning("token_rejected reason=%s sub=%s",
+                             "revoked" if revoked else "inactive_user", claims["sub"])
+        raise _unauthorized("Invalid or expired token")
+    # The role always comes from the database, never only from the token
+    return AuthContext(user_id=user["user_id"], username=user["username"], role=user["role"],
+                       jti=claims["jti"], expires_at=datetime.fromtimestamp(claims["exp"], tz=timezone.utc))
+
+
+@router.get("/me", response_model=CurrentUser)
+def me(current: AuthContext = Depends(get_current_user)) -> CurrentUser:
+    return CurrentUser(user_id=current.user_id, username=current.username, role=current.role)
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(current: AuthContext = Depends(get_current_user),
+           conn: Connection = Depends(get_connection)) -> None:
+    conn.execute(insert(revoked_tokens).values(
+        jti=current.jti, user_id=current.user_id, expires_at=current.expires_at))
+    conn.commit()
+    security_log.info("logout username=%s", current.username)
