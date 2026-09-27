@@ -1,1 +1,1 @@
-"""Synthetic RAN data generator (built in step 6)."""
+"""Synthetic RAN data generator: run `python -m data_generator.generate --help`."""
