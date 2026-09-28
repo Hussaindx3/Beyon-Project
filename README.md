@@ -124,3 +124,5 @@ python -m venv .venv
 
 The full threat model (data-flow diagram, STRIDE analysis, risk register, open
 findings and requirement-to-test mapping) is in [`docs/threat_model.md`](docs/threat_model.md).
+The system design (database roles, API contract, RBAC matrix and test plan) is in
+[`docs/design_spec.md`](docs/design_spec.md).
