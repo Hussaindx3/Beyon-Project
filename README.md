@@ -76,6 +76,23 @@ tokens expire after 15 minutes, use a fixed algorithm (HS256) and are revoked on
 role is always read from the database. Security events are written to the API log:
 `docker compose logs api | findstr ran_security`
 
+## Roles and permissions
+
+Five roles (Admin, RAN Engineer, Data Analyst, Auditor, Intern) and 20 permissions are
+defined in `app/permissions.py`, the single source of truth for the RBAC table in
+`docs/design_spec.md`. Every endpoint is protected by one dependency, `require("<permission>")`;
+anything not listed is denied (HTTP 403) and the denial is logged. `GET /auth/me` shows
+your role and permissions.
+
+```powershell
+# Create the first Admin from the command line (only needed once)
+docker compose exec api python -m app.users create --username admin1 --role Admin --generate
+```
+
+After that, the Admin manages accounts through the API (`/admin/users`: list, create,
+disable, enable, unlock, change role). An Admin can never change their own role or disable
+their own account (separation of duties), and every admin action is logged.
+
 ## Generate synthetic data
 
 The generator uses only the Python standard library, so it runs without installing anything:
