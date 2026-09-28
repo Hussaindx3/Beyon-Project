@@ -1,7 +1,8 @@
 """Alembic environment: runs migrations with the ADMINISTRATOR account.
 
-Only migrations use the administrator account; the running API uses the
-limited application account (see app/db.py).
+Only migrations use the administrator account, and only the one-off "migrate"
+container is given its password. The running API uses the limited application
+account (see app/db.py) and cannot run migrations.
 """
 from alembic import context
 from sqlalchemy import create_engine
@@ -18,7 +19,7 @@ def include_object(obj, name, type_, reflected, compare_to):
 
 
 def run_migrations_online() -> None:
-    engine = create_engine(admin_url)
+    engine = create_engine(admin_url())
     with engine.connect() as connection:
         context.configure(connection=connection, target_metadata=target_metadata,
                           include_schemas=True, include_object=include_object,

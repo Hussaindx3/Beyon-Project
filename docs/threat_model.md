@@ -4,11 +4,11 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.1 draft, 28 September 2026 |
+| **Version** | 0.2 draft, 28 September 2026 (F-01, F-02, F-03 fixed) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Method** | Data-flow diagram + STRIDE per element (Shostack, 2014), risk rating by likelihood × impact |
 
-This is a *living document*. It describes the prototype as it is built on the date above and is updated at each milestone (M3, M4 and M6) so that every control can be traced to a threat, a requirement and a test.
+This is a *living document*. Version 0.2 records the first three findings as fixed. It describes the prototype as it is built on the date above and is updated at each milestone (M3, M4 and M6) so that every control can be traced to a threat, a requirement and a test.
 
 ---
 
@@ -146,7 +146,7 @@ flowchart LR
 
 ## 6. STRIDE analysis
 
-Risk is rated **before** controls using the matrix in Section 8. Status words: **done** (implemented and tested), **W*n*** (planned week), **Step 11** (next build step).
+Risk is rated **before** controls using the matrix in Section 8. Status words: **done** (implemented and tested), **fixed** (a finding from Section 7 that has been closed), **W*n*** (planned week).
 
 ### 6.1 Spoofing
 
@@ -170,7 +170,7 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 | T-11 | DF-6 files | Malicious file: formula payload, wrong structure, oversized | Exact header check, extra values rejected, 50 MB and 500,000-row limits, content stored as text and never executed (done, 5 tests). Export neutralisation (W6) | SR-10, SR-12 · TC-10, TC-11 | M/M **Med** |
 | T-12 | DF-3, DF-4 | SQL injection through parameters or file content | SQLAlchemy Core with bound parameters only; no SQL text built from input (done). Bandit and ZAP (W7) | SR-11 · TC-12 | M/H **High** |
 | T-13 | Build | Compromised or vulnerable dependency or base image | Pinned versions; official slim image (done). pip-audit (W7) | SR-15 | L/H **Med** |
-| T-14 | API container | Code running inside the API uses the administrator password to change schemas, roles or (later) audit triggers | **Open: F-01.** Separate migration service so the API never holds the administrator password (Step 11) | SR-05, SR-16 | M/H **High** |
+| T-14 | API container | Code running inside the API uses the administrator password to change schemas, roles or (later) audit triggers | **Fixed (F-01):** only the one-off `migrate` service holds the administrator password; the API gets an explicit list of variables and cannot run migrations (done, 4 tests + `db_checks`) | SR-05, SR-16 | M/H **High** |
 
 ### 6.3 Repudiation
 
@@ -183,8 +183,8 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 
 | ID | Element | Threat | Controls | Refs | Risk |
 |---|---|---|---|---|---|
-| T-17 | DF-2 | Error responses reveal internals: stack traces, database details, validation rules or echoed input | Generic 401 and 503 messages, no stack traces (done, tested). **Open: F-02**, validation errors echo input (Step 11) | SR-13 | M/M **Med** |
-| T-18 | DF-2 | Technology fingerprinting through the `server` header, `/docs` or `/openapi.json` | Documentation pages off unless `ENABLE_DOCS=true` (done). **Open: F-03**, server header (Step 11). Security headers (W5) | SR-13 | M/L **Low** |
+| T-17 | DF-2 | Error responses reveal internals: stack traces, database details, validation rules or echoed input | Generic 401 and 503 messages, no stack traces (done, tested). **Fixed (F-02):** validation errors return field names only, never values or rules (done, 3 tests) | SR-13 | M/M **Med** |
+| T-18 | DF-2 | Technology fingerprinting through the `server` header, `/docs` or `/openapi.json` | Documentation pages off unless `ENABLE_DOCS=true` (done). **Fixed (F-03):** no `server` header. Security headers (W5) | SR-13 | M/L **Low** |
 | T-19 | DF-7 secrets | Secrets leaked through Git, the image, logs or the process environment | `.env` excluded from Git and image; `SecretStr`; passwords and tokens never logged (done). **Open: F-06**, environment variables visible to `docker inspect` → Docker secrets (W5). gitleaks (W7) | SR-14 | M/H **High** |
 | T-20 | `core` data | Precise coordinates or serial numbers seen by roles that do not need them | Property-level filtering and masking by role; pgcrypto encryption (W5) | SR-09 · TC-06, TC-14 | M/M **Med** |
 | T-21 | DF-1 to DF-3 | Credentials and tokens captured on the network | API bound to 127.0.0.1 only (done). TLS 1.2+ at Nginx (W5) | SR-08 | L/H **Med** |
@@ -215,9 +215,9 @@ Modelling the running prototype, not only the design, found the following issues
 
 | ID | Severity | Finding | Evidence | Fix | Target |
 |---|---|---|---|---|---|
-| F-01 | **High** | The API container receives the database **superuser** password. If the API were compromised, the attacker would control the whole database, including (later) the audit tables and triggers. This defeats least privilege and separation of duties. | The `api` service loads the whole `.env` (`env_file`), which includes `POSTGRES_PASSWORD`; `app/db.py` builds an admin connection URL; the official PostgreSQL image makes `POSTGRES_USER` a superuser. | Separate one-shot `migrate` service with administrator credentials; the API receives only the application password and JWT key. | Step 11 |
-| F-02 | Medium | Validation errors (HTTP 422) echo the submitted values, **including the password**, and reveal validation rules such as the username pattern. | `POST /auth/login` with an invalid username and a 130-character password returned both values under `"input"` plus the regex. | Custom validation-error handler that returns only field names and generic messages. | Step 11 |
-| F-03 | Low | Responses carry `server: uvicorn`, which helps an attacker fingerprint the stack. | Response headers seen in `/docs` on 27 Sep. | Start Uvicorn with `--no-server-header`; security headers at Nginx (W5). | Step 11 |
+| F-01 | **High** | The API container receives the database **superuser** password. If the API were compromised, the attacker would control the whole database, including (later) the audit tables and triggers. This defeats least privilege and separation of duties. | The `api` service loads the whole `.env` (`env_file`), which includes `POSTGRES_PASSWORD`; `app/db.py` builds an admin connection URL; the official PostgreSQL image makes `POSTGRES_USER` a superuser. | Separate one-shot `migrate` service with administrator credentials; the API receives only the application password and JWT key. | **Fixed 28 Sep** (`test_hardening.py`, `db_checks` 13/13) |
+| F-02 | Medium | Validation errors (HTTP 422) echo the submitted values, **including the password**, and reveal validation rules such as the username pattern. | `POST /auth/login` with an invalid username and a 130-character password returned both values under `"input"` plus the regex. | Custom validation-error handler that returns only field names and generic messages; rejected requests logged without values. | **Fixed 28 Sep** (`test_hardening.py`) |
+| F-03 | Low | Responses carry `server: uvicorn`, which helps an attacker fingerprint the stack. | Response headers seen in `/docs` on 27 Sep. | Start Uvicorn with `--no-server-header`; security headers at Nginx (W5). | **Fixed 28 Sep** |
 | F-04 | Medium | Security events exist only in the container log: they are lost on `docker compose down` and can be edited by anyone with host access. | `docker compose logs api` is the only record. | `SecurityEvent` and `AuditEvent` tables, append-only, hash-chained and anchored. | W5 |
 | F-05 | Medium | No rate limiting yet: password spraying and Argon2 memory exhaustion are possible. | No limiter on `/auth/login`. | SlowAPI in the app (W4), Nginx limits (W5). | W4 |
 | F-06 | Medium | Secrets are environment variables, visible to `docker inspect` and to every process in the container. | `env_file: .env` in `docker-compose.yml`. | Docker secrets mounted as files under `/run/secrets`. | W5 |
@@ -236,7 +236,7 @@ Modelling the running prototype, not only the design, found the following issues
 | **Medium** | Low | Med | High |
 | **Low** | Low | Low | Med |
 
-**Risk register** (from the proposal, updated with status; R-S11 and R-S12 are new):
+**Risk register** (from the proposal, updated with status; R-S11 and R-S12 were added by this threat model):
 
 | ID | Risk | L | I | Rating | Status on 28 Sep | Residual |
 |---|---|---|---|---|---|---|
@@ -248,9 +248,9 @@ Modelling the running prototype, not only the design, found the following issues
 | R-S6 | Synthetic data unintentionally mirrors real sites | L | M | Low | Done: invented names and IDs, random coordinates; supervisor sample review pending | Low |
 | R-S7 | Malicious upload (oversized, malformed, formula payloads) | M | M | Med | Partial: loader checks done; upload endpoint W3; export W6 | Low |
 | R-S8 | Brute-force or credential-stuffing attack on login | M | M | Med | Partial: lockout done; rate limiting W4 | Low |
-| R-S9 | Container or database misconfiguration (exposed port, default password, root) | M | H | High | Partial: no DB port, non-root API, generated passwords; F-01 open | Low |
+| R-S9 | Container or database misconfiguration (exposed port, default password, root) | M | H | High | Partial: no DB port, non-root API, generated passwords, admin password kept out of the API (F-01 fixed) | Low |
 | R-S10 | ML false positives treated as evidence of misconduct | M | M | Med | Planned W6 | Low |
-| **R-S11** | API compromise gives full database control through the superuser password (F-01) | M | H | High | Open → Step 11 | Low |
+| **R-S11** | API compromise gives full database control through the superuser password (F-01) | M | H | High | **Fixed 28 Sep**: separate `migrate` service | Low |
 | **R-S12** | Security events lost or edited before the audit chain exists (F-04) | M | M | Med | Open → W5 | Low |
 
 ---
@@ -263,7 +263,7 @@ Modelling the running prototype, not only the design, found the following issues
 | SR-02 | Short-lived, fixed-algorithm tokens; logout revokes | `app/security.py`, `app/auth.py`, migration `0002` | 6 token tests incl. `test_alg_none_token_is_rejected`, `test_logout_revokes_the_token` | Done |
 | SR-03 | Lockout and rate limiting | Lockout in `app/auth.py` | `test_account_locks_after_five_failed_attempts` | Partial (rate limit W4) |
 | SR-04 | Deny-by-default server-side authorisation | `get_current_user`; role and active flag read from DB | `test_request_without_token_is_rejected`, `test_role_comes_from_database_not_from_token`, `test_disabled_user_is_rejected_immediately` | Partial (RBAC W4) |
-| SR-05 | Separation of duties; admin actions audited | — | — | Planned W4–5 (F-01 first) |
+| SR-05 | Separation of duties; admin actions audited | — | — | Planned W4–5 (groundwork: F-01 fixed) |
 | SR-06 | HMAC-SHA256 record integrity, key outside DB | — | — | Planned W5 |
 | SR-07 | Append-only, hash-chained audit log, UTC | Security log with UTC timestamps (`ran_security`) | Manual log check, 27 Sep | Partial (W5) |
 | SR-08 | TLS; database not reachable from outside | No DB port; API bound to 127.0.0.1 | `docker-compose.yml` | Partial (TLS W5) |
@@ -271,12 +271,12 @@ Modelling the running prototype, not only the design, found the following issues
 | SR-10 | Input validation; upload limits | `LoginRequest` schema; loader header, size and row limits | 5 loader tests | Partial (upload endpoint W3) |
 | SR-11 | Parameterised queries only | SQLAlchemy Core throughout | Code review; Bandit W7 | Done (scan W7) |
 | SR-12 | CSV-injection-safe exports | Formula text stored as plain text | `test_formula_text_is_stored_as_plain_text` | Partial (exports W6) |
-| SR-13 | Security headers, CORS, generic errors | Generic errors; docs off by default | `test_db_down_returns_generic_error`, `test_wrong_password_and_unknown_user_get_the_same_generic_error` | Partial (F-02, F-03; headers W5) |
+| SR-13 | Security headers, CORS, generic errors | Generic errors; input never echoed; no server header; docs off by default | `test_db_down_returns_generic_error`, `test_wrong_password_and_unknown_user_get_the_same_generic_error`, `test_invalid_input_is_not_echoed_back` | Partial (headers and CORS W5) |
 | SR-14 | No secrets in code or Git; secret scanning | `.gitignore`, `.dockerignore`, `SecretStr`, JWT secret length check | `git status` review before each commit | Partial (Docker secrets W5, gitleaks W7) |
 | SR-15 | No unresolved high-severity dependency issues | Pinned versions | — | Planned W7 (pip-audit) |
-| SR-16 | Non-root containers; least-privilege DB roles; no default credentials | `appuser` (uid 10001); `ran_app` grants; statement timeout | `python -m app.db_checks`: 12/12 | Partial (F-01) |
+| SR-16 | Non-root containers; least-privilege DB roles; no default credentials | `appuser` (uid 10001); `ran_app` grants; statement timeout; admin password only in `migrate` | `python -m app.db_checks`: 13/13; `test_hardening.py` | Done |
 
-**Summary:** 3 done, 9 partial, 4 planned.
+**Summary:** 4 done, 8 partial, 4 planned.
 
 ---
 
@@ -298,7 +298,7 @@ Modelling the running prototype, not only the design, found the following issues
 |---|---|---|---|
 | `JWT_SECRET` | Sign access tokens | API | Done (env → Docker secret W5) |
 | `APP_DB_PASSWORD` | API → database as `ran_app` | API | Done |
-| `POSTGRES_PASSWORD` (superuser) | Migrations only | Database and migration service; **not the API** | F-01, Step 11 |
+| `POSTGRES_PASSWORD` (superuser) | Migrations only | Database and `migrate` service only; **not the API** | Done (F-01 fixed) |
 | Record HMAC key | Record integrity digests | API and integrity job, never the database | W5 |
 | Audit chain key | Audit hash chain | API and chain verifier | W5 |
 | Pseudonymisation key | Keyed tokens for identifiers | API | W5 |

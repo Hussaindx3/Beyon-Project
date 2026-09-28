@@ -38,19 +38,26 @@ Stop with `Ctrl + C`, or `docker compose down` from another terminal.
 
 ## Set up the database (tables, roles, data)
 
+Tables and the limited application account are created **automatically**: when the lab
+starts, the one-off `migrate` service runs `alembic upgrade head` and exits, and only then
+does the API start. It is the only service that holds the database administrator password.
+
 ```powershell
-# 1. Create the tables and the limited application account (run once, and after new migrations)
-docker compose exec api alembic upgrade head
-# 2. Load the synthetic CSV files from ./data into the staging area
+# Run migrations again (for example after pulling new code)
+docker compose run --rm migrate
+# Load the synthetic CSV files from ./data into the staging area
 docker compose exec api python -m app.loader --data /data
-# 3. Check that the application account has only the permissions it needs
+# Check that the API has only the permissions it needs (13 checks)
 docker compose exec api python -m app.db_checks
 ```
+
+`docker compose exec api alembic ...` is refused on purpose: the API container does not
+have the administrator password.
 
 The database has three areas: `staging` (raw uploads, insert-only), `core` (clean data with
 strict constraints) and `app` (user accounts). The API connects as `ran_app`, which cannot
 delete, drop or create tables, create roles or read password hashes. The administrator
-account is used only for migrations.
+account is used only by the `migrate` service.
 
 ## User accounts and login
 
@@ -109,6 +116,10 @@ python -m venv .venv
 - The API is bound to `127.0.0.1`, so other devices on the network cannot reach it.
 - The API container runs as a non-root user.
 - Error responses are generic; details go to the server log only.
+- Invalid input is rejected without echoing the submitted values or the validation rules.
+- Each container gets only the secrets it needs: the API never sees the database
+  administrator password, and the `migrate` service never sees the token signing key.
+- The API does not announce its server software (no `server` header).
 - All database access goes through SQLAlchemy (parameterised queries).
 
 The full threat model (data-flow diagram, STRIDE analysis, risk register, open
