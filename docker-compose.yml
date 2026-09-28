@@ -54,6 +54,7 @@ services:
       APP_DB_PASSWORD: ${APP_DB_PASSWORD}
       JWT_SECRET: ${JWT_SECRET}
       ENABLE_DOCS: ${ENABLE_DOCS:-false}
+      LOGIN_RATE_LIMIT: ${LOGIN_RATE_LIMIT:-10/minute}
     depends_on:
       db:
         condition: service_healthy

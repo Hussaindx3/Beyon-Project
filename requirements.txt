@@ -15,3 +15,6 @@ pydantic-settings==2.15.0
 # Login security: Argon2id password hashing and signed access tokens (JWT)
 argon2-cffi==25.1.0
 pyjwt==2.15.0
+# Rate limiting of login attempts (SlowAPI and its limits engine)
+slowapi==0.1.10
+limits==5.8.0

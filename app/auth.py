@@ -7,13 +7,15 @@ Security behaviour:
 * after 5 failed attempts the account is locked for 15 minutes;
 * every request re-checks the user in the database, so a disabled account or a
   changed role takes effect immediately, not when the token expires;
-* logout revokes the token (its ID is stored and refused from then on).
+* logout revokes the token (its ID is stored and refused from then on);
+* login is rate-limited per client address (HTTP 429), on top of the lockout;
+* changing a password signs the user out everywhere (older tokens are refused).
 """
 import logging
 from datetime import datetime, timedelta, timezone
 
 import jwt
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import insert, select, update
@@ -22,8 +24,11 @@ from sqlalchemy.engine import Connection
 from app.config import settings
 from app.db import get_connection
 from app.permissions import permissions_for
+from app.ratelimit import limiter, login_limit
+from app.responses import INVALID, RATE_LIMITED, UNAUTHORIZED
 from app.schema import revoked_tokens, users
-from app.security import DUMMY_HASH, create_access_token, decode_access_token, verify_password
+from app.security import (DUMMY_HASH, create_access_token, decode_access_token, hash_password,
+                          password_problems, verify_password)
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 security_log = logging.getLogger("ran_security")
@@ -37,6 +42,13 @@ class LoginRequest(BaseModel):
 
     username: str = Field(min_length=3, max_length=50, pattern=r"^[A-Za-z0-9_.-]+$")
     password: str = Field(min_length=1, max_length=128)
+
+
+class PasswordChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=1, max_length=128)
 
 
 class TokenResponse(BaseModel):
@@ -68,12 +80,18 @@ def _utc(value):
     return value
 
 
+def sessions_cutoff() -> datetime:
+    """Now, rounded down to the second (token "iat" times are whole seconds)."""
+    return datetime.now(timezone.utc).replace(microsecond=0)
+
+
 def _unauthorized(detail: str) -> HTTPException:
     return HTTPException(status.HTTP_401_UNAUTHORIZED, detail, headers={"WWW-Authenticate": "Bearer"})
 
 
-@router.post("/login", response_model=TokenResponse)
-def login(body: LoginRequest, conn: Connection = Depends(get_connection)) -> TokenResponse:
+@router.post("/login", response_model=TokenResponse, responses={**UNAUTHORIZED, **INVALID, **RATE_LIMITED})
+@limiter.limit(login_limit)
+def login(request: Request, body: LoginRequest, conn: Connection = Depends(get_connection)) -> TokenResponse:
     now = datetime.now(timezone.utc)
     user = conn.execute(select(users).where(users.c.username == body.username)).mappings().first()
 
@@ -122,26 +140,52 @@ def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(bearer)
 
     revoked = conn.execute(select(revoked_tokens.c.jti).where(revoked_tokens.c.jti == claims["jti"])).first()
     user = conn.execute(select(users).where(users.c.user_id == int(claims["sub"]))).mappings().first()
-    if revoked or user is None or not user["is_active"]:
-        security_log.warning("token_rejected reason=%s sub=%s",
-                             "revoked" if revoked else "inactive_user", claims["sub"])
+    cutoff = _utc(user["tokens_valid_after"]) if user is not None else None
+    if revoked or user is None or not user["is_active"] or (cutoff and claims["iat"] < cutoff.timestamp()):
+        reason = ("revoked" if revoked else "inactive_user" if user is None or not user["is_active"]
+                  else "session_invalidated")
+        security_log.warning("token_rejected reason=%s sub=%s", reason, claims["sub"])
         raise _unauthorized("Invalid or expired token")
     # The role always comes from the database, never only from the token
     return AuthContext(user_id=user["user_id"], username=user["username"], role=user["role"],
                        jti=claims["jti"], expires_at=datetime.fromtimestamp(claims["exp"], tz=timezone.utc))
 
 
-@router.get("/me", response_model=MeResponse)
+@router.get("/me", response_model=MeResponse, responses=UNAUTHORIZED)
 def me(current: AuthContext = Depends(get_current_user)) -> MeResponse:
     """The signed-in user, their role and every permission that role holds."""
     return MeResponse(user_id=current.user_id, username=current.username, role=current.role,
                       permissions=permissions_for(current.role))
 
 
-@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT, responses=UNAUTHORIZED)
 def logout(current: AuthContext = Depends(get_current_user),
            conn: Connection = Depends(get_connection)) -> None:
     conn.execute(insert(revoked_tokens).values(
         jti=current.jti, user_id=current.user_id, expires_at=current.expires_at))
     conn.commit()
     security_log.info("logout username=%s", current.username)
+
+
+@router.post("/change-password", status_code=status.HTTP_204_NO_CONTENT,
+             responses={**UNAUTHORIZED, 400: {"description": "Current password is wrong"}, **INVALID,
+                        **RATE_LIMITED})
+@limiter.limit(login_limit)
+def change_password(request: Request, body: PasswordChange,
+                    current: AuthContext = Depends(get_current_user),
+                    conn: Connection = Depends(get_connection)) -> Response:
+    """Change your own password. All your sessions end, including this one: sign in again."""
+    stored = conn.execute(select(users.c.password_hash).where(users.c.user_id == current.user_id)).scalar_one()
+    if not verify_password(stored, body.current_password):
+        security_log.warning("password_change_failed reason=wrong_current_password username=%s", current.username)
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Password change failed")
+    problems = password_problems(body.new_password, current.username)
+    if body.new_password == body.current_password:
+        problems.append("must be different from the current password")
+    if problems:
+        raise HTTPException(422, "Password does not meet the policy: " + "; ".join(problems))
+    conn.execute(update(users).where(users.c.user_id == current.user_id).values(
+        password_hash=hash_password(body.new_password), tokens_valid_after=sessions_cutoff()))
+    conn.commit()
+    security_log.info("password_changed username=%s", current.username)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
