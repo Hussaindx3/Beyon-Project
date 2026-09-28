@@ -1,0 +1,159 @@
+"""Account administration (Admin role only).
+
+Every action here is a high-risk security event and is logged with who did it
+and to whom. Separation of duties (SoD-4): an admin can never change their own
+role or disable their own account, so one person cannot quietly raise or hide
+their own access.
+
+The very first Admin is created from the command line (python -m app.users).
+"""
+import logging
+from datetime import datetime, timezone
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from sqlalchemy import select, update
+from sqlalchemy.engine import Connection
+
+from app.auth import AuthContext
+from app.authz import NOT_ALLOWED, require, route_template
+from app.db import get_connection
+from app.schema import ROLES, users
+from app.security import password_problems
+from app.users import create_user
+
+router = APIRouter(prefix="/admin", tags=["Administration"])
+security_log = logging.getLogger("ran_security")
+
+USERNAME = Field(min_length=3, max_length=50, pattern=r"^[A-Za-z0-9_.-]+$")
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")   # stops "mass assignment" of fields like is_active
+
+
+def _known_role(value: str) -> str:
+    if value not in ROLES:
+        raise ValueError("unknown role")
+    return value
+
+
+RoleName = Annotated[str, AfterValidator(_known_role)]
+
+
+class NewUser(_Strict):
+    username: str = USERNAME
+    role: RoleName
+    password: str = Field(min_length=1, max_length=128)
+
+
+class RoleChange(_Strict):
+    role: RoleName
+
+
+class UserSummary(BaseModel):
+    user_id: int
+    username: str
+    role: str
+    is_active: bool
+    locked: bool
+
+
+def _summary(row) -> UserSummary:
+    locked_until = row["locked_until"]
+    if locked_until is not None and locked_until.tzinfo is None:
+        locked_until = locked_until.replace(tzinfo=timezone.utc)
+    return UserSummary(user_id=row["user_id"], username=row["username"], role=row["role"],
+                       is_active=row["is_active"],
+                       locked=bool(locked_until and locked_until > datetime.now(timezone.utc)))
+
+
+def _get_user(conn: Connection, user_id: int):
+    row = conn.execute(select(users).where(users.c.user_id == user_id)).mappings().first()
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    return row
+
+
+def _not_self(request: Request, current: AuthContext, target_id: int, action: str) -> None:
+    """SoD-4: admins cannot act on their own account."""
+    if target_id == current.user_id:
+        security_log.warning("sod_violation rule=SoD-4 action=%s username=%s route=%s",
+                             action, current.username, route_template(request))
+        raise HTTPException(status.HTTP_403_FORBIDDEN, NOT_ALLOWED)
+
+
+def _audit(action: str, actor: str, target: str, **details) -> None:
+    extra = "".join(f" {key}={str(value).replace(' ', '_')}" for key, value in details.items())
+    security_log.warning("admin_action action=%s actor=%s target=%s%s", action, actor, target, extra)
+
+
+@router.get("/users", response_model=list[UserSummary])
+def list_users(current: AuthContext = Depends(require("users:manage")),
+               conn: Connection = Depends(get_connection)) -> list[UserSummary]:
+    rows = conn.execute(select(users).order_by(users.c.user_id)).mappings().all()
+    return [_summary(row) for row in rows]   # password hashes are never returned
+
+
+@router.post("/users", response_model=UserSummary, status_code=status.HTTP_201_CREATED)
+def add_user(body: NewUser, current: AuthContext = Depends(require("users:manage")),
+             conn: Connection = Depends(get_connection)) -> UserSummary:
+    problems = password_problems(body.password, body.username)
+    if problems:
+        raise HTTPException(422,
+                            "Password does not meet the policy: " + "; ".join(problems))
+    if conn.execute(select(users.c.user_id).where(users.c.username == body.username)).first():
+        raise HTTPException(status.HTTP_409_CONFLICT, "User already exists")
+    user_id = create_user(conn, body.username, body.role, body.password)
+    _audit("create_user", current.username, body.username, role=body.role)
+    return _summary(_get_user(conn, user_id))
+
+
+@router.patch("/users/{user_id}/role", response_model=UserSummary)
+def change_role(user_id: int, body: RoleChange, request: Request,
+                current: AuthContext = Depends(require("users:change_role")),
+                conn: Connection = Depends(get_connection)) -> UserSummary:
+    _not_self(request, current, user_id, "change_role")
+    target = _get_user(conn, user_id)
+    if target["role"] != body.role:
+        conn.execute(update(users).where(users.c.user_id == user_id).values(role=body.role))
+        conn.commit()
+        _audit("change_role", current.username, target["username"],
+               old_role=target["role"], new_role=body.role)
+    return _summary(_get_user(conn, user_id))
+
+
+def _set_flags(conn: Connection, user_id: int, **values) -> UserSummary:
+    conn.execute(update(users).where(users.c.user_id == user_id).values(**values))
+    conn.commit()
+    return _summary(_get_user(conn, user_id))
+
+
+@router.post("/users/{user_id}/disable", response_model=UserSummary)
+def disable_user(user_id: int, request: Request,
+                 current: AuthContext = Depends(require("users:manage")),
+                 conn: Connection = Depends(get_connection)) -> UserSummary:
+    _not_self(request, current, user_id, "disable_user")
+    target = _get_user(conn, user_id)
+    result = _set_flags(conn, user_id, is_active=False)   # existing tokens stop working at once
+    _audit("disable_user", current.username, target["username"])
+    return result
+
+
+@router.post("/users/{user_id}/enable", response_model=UserSummary)
+def enable_user(user_id: int, current: AuthContext = Depends(require("users:manage")),
+                conn: Connection = Depends(get_connection)) -> UserSummary:
+    target = _get_user(conn, user_id)
+    result = _set_flags(conn, user_id, is_active=True)
+    _audit("enable_user", current.username, target["username"])
+    return result
+
+
+@router.post("/users/{user_id}/unlock", response_model=UserSummary)
+def unlock_user(user_id: int, current: AuthContext = Depends(require("users:manage")),
+                conn: Connection = Depends(get_connection)) -> UserSummary:
+    target = _get_user(conn, user_id)
+    result = _set_flags(conn, user_id, failed_attempts=0, locked_until=None)
+    _audit("unlock_user", current.username, target["username"])
+    return result

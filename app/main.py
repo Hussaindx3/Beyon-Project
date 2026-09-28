@@ -7,7 +7,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from app import auth
+from app import admin, auth
 from app.config import settings
 from app.db import engine
 
@@ -27,6 +27,7 @@ app = FastAPI(
     openapi_url="/openapi.json" if settings.enable_docs else None,
 )
 app.include_router(auth.router)
+app.include_router(admin.router)
 
 _REQUEST_PARTS = {"body", "query", "path", "header", "cookie"}
 
