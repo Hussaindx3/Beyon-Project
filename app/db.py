@@ -3,6 +3,7 @@
 Two accounts are used (principle of least privilege):
 * the application account (ran_app) for everything the API does;
 * the administrator account only for migrations that create tables and roles.
+  Its password is given only to the one-off "migrate" container, never to the API.
 
 SQLAlchemy is used for every query, so values are always sent as parameters
 and never pasted into SQL text (this is what prevents SQL injection).
@@ -24,7 +25,12 @@ def make_url(user: str, password: str) -> URL:
 
 
 app_url = make_url(settings.app_db_user, settings.app_db_password.get_secret_value())
-admin_url = make_url(settings.postgres_user, settings.postgres_password.get_secret_value())
+
+
+def admin_url() -> URL:
+    """Administrator connection, for migrations only (raises outside the migrate container)."""
+    return make_url(*settings.admin_credentials())
+
 
 # pool_pre_ping checks a connection is still alive before using it.
 # connect_timeout stops a request from hanging if the database is down

@@ -1,7 +1,10 @@
 """Entry point of the RAN Data Security API."""
 import logging
+import re
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from app import auth
@@ -11,6 +14,10 @@ from app.db import engine
 # Security events (logins, lockouts, rejected tokens) are written to the container log
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logger = logging.getLogger("ran_api")
+security_log = logging.getLogger("ran_security")
+
+# Fail fast: the API must never start without its token signing key
+settings.jwt_signing_key()
 
 app = FastAPI(
     title="RAN Data Security Framework",
@@ -20,6 +27,28 @@ app = FastAPI(
     openapi_url="/openapi.json" if settings.enable_docs else None,
 )
 app.include_router(auth.router)
+
+_REQUEST_PARTS = {"body", "query", "path", "header", "cookie"}
+
+
+def _field_name(location: tuple) -> str:
+    """Field path such as "username"; unexpected characters are replaced so logs cannot be forged."""
+    name = ".".join(str(part) for part in location if part not in _REQUEST_PARTS) or "request"
+    return re.sub(r"[^A-Za-z0-9_.]", "?", name)[:60]
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """Reject invalid input without echoing it back (threat model F-02).
+
+    FastAPI's default answer repeats every submitted value (including passwords)
+    and the validation rules themselves. Here the client only learns which fields
+    were wrong; the values are never returned or logged.
+    """
+    fields = sorted({_field_name(error["loc"]) for error in exc.errors()})
+    route = getattr(request.scope.get("route"), "path", "unknown")  # route template, never raw user text
+    security_log.info("request_rejected reason=invalid_input route=%s fields=%s", route, ",".join(fields))
+    return JSONResponse(status_code=422, content={"detail": "Invalid request", "fields": fields})
 
 
 @app.get("/health")

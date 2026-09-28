@@ -7,8 +7,11 @@ refused by the database. The output is evidence for the security test report.
 Usage inside the API container:
     python -m app.db_checks
 """
+import os
+
 from sqlalchemy import text
 
+from app.config import settings
 from app.db import engine
 
 # (description, SQL, should_succeed)
@@ -27,8 +30,15 @@ CHECKS = [
 ]
 
 
+def admin_password_absent() -> tuple:
+    """Threat model F-01: the API container must not hold the administrator password."""
+    absent = settings.postgres_password is None and "POSTGRES_PASSWORD" not in os.environ
+    detail = "not present in this container" if absent else "PRESENT in this container"
+    return ("Administrator password is not available to the API", absent, detail)
+
+
 def run_checks() -> list:
-    results = []
+    results = [admin_password_absent()]
     with engine.connect() as conn:
         who = conn.execute(text("SELECT current_user, rolsuper FROM pg_roles WHERE rolname = current_user")).one()
         results.append(("Connected account is not a superuser", not who.rolsuper, f"connected as {who.current_user}"))
