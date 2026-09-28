@@ -1,0 +1,59 @@
+"""Role-based access control (RBAC) matrix: who may do what.
+
+This file is the single source of truth. The table in docs/design_spec.md
+(section 4.1) must match it, and a test checks that they agree.
+
+Rules:
+* deny by default: a role may do something only if it is listed here;
+* an unknown permission name is refused and is a programming error;
+* extra rules that depend on the record (for example "never approve your own
+  correction") are checked in the endpoint itself, on top of this table.
+"""
+from app.schema import ROLES
+
+ADMIN, ENGINEER, ANALYST, AUDITOR, INTERN = ROLES
+EVERYONE = frozenset(ROLES)
+
+PERMISSIONS: dict[str, frozenset] = {
+    # RAN data
+    "sites:read":            EVERYONE,                    # sensitive fields masked unless sites:read_sensitive
+    "sites:read_sensitive":  frozenset({ENGINEER}),
+    "datasets:upload":       frozenset({ENGINEER, ANALYST}),
+    # Data quality
+    "validation:run":        frozenset({ENGINEER, ANALYST}),
+    "validation:read":       frozenset({ENGINEER, ANALYST, AUDITOR}),
+    "corrections:propose":   frozenset({ENGINEER, ANALYST}),
+    "corrections:read":      frozenset({ENGINEER, ANALYST, AUDITOR}),  # Analyst: own requests only
+    "corrections:approve":   frozenset({ENGINEER}),                    # never own request (SoD-1)
+    # Integrity, audit and security monitoring
+    "integrity:verify":      frozenset({ADMIN, AUDITOR}),
+    "integrity:read_alerts": frozenset({ADMIN, AUDITOR}),
+    "audit:read":            frozenset({ADMIN, AUDITOR}),
+    "audit:verify_chain":    frozenset({ADMIN, AUDITOR}),
+    "security_events:read":  frozenset({ADMIN, AUDITOR}),
+    # Anomaly detection and risk
+    "anomalies:run":         frozenset({ENGINEER, ANALYST}),
+    "anomalies:read":        frozenset({ENGINEER, ANALYST, AUDITOR}),
+    "risk:read":             frozenset({ENGINEER, ANALYST, AUDITOR}),
+    # Dashboards
+    "dashboard:quality":     EVERYONE,
+    "dashboard:security":    frozenset({ADMIN, AUDITOR}),
+    # Account administration
+    "users:manage":          frozenset({ADMIN}),
+    "users:change_role":     frozenset({ADMIN}),                       # never own account (SoD-4)
+}
+
+# Routes anyone may call without signing in. Every other route must require a
+# signed-in user, and (except the user's own session routes) a permission.
+PUBLIC_ROUTES = frozenset({"/health", "/health/db", "/auth/login"})
+SESSION_ROUTES = frozenset({"/auth/me", "/auth/logout"})
+
+
+def is_allowed(role: str, permission: str) -> bool:
+    """True only if the permission exists and the role is listed for it."""
+    return role in PERMISSIONS.get(permission, frozenset())
+
+
+def permissions_for(role: str) -> list:
+    """Every permission a role holds, sorted (shown by /auth/me)."""
+    return sorted(name for name, roles in PERMISSIONS.items() if role in roles)

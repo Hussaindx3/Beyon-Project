@@ -93,7 +93,8 @@ def test_valid_login_returns_short_lived_token(client):
     assert response.status_code == 200
     assert response.json()["expires_in"] == 15 * 60
     me = client.get("/auth/me", headers=bearer(response.json()["access_token"]))
-    assert me.json() == {"user_id": 1, "username": "eng1", "role": "RAN Engineer"}
+    assert me.json()["user_id"] == 1 and me.json()["username"] == "eng1"
+    assert me.json()["role"] == "RAN Engineer"
 
 
 def test_wrong_password_and_unknown_user_get_the_same_generic_error(client):

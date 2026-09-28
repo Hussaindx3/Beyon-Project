@@ -15,12 +15,13 @@ from datetime import datetime, timedelta, timezone
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import insert, select, update
 from sqlalchemy.engine import Connection
 
 from app.config import settings
 from app.db import get_connection
+from app.permissions import permissions_for
 from app.schema import revoked_tokens, users
 from app.security import DUMMY_HASH, create_access_token, decode_access_token, verify_password
 
@@ -32,6 +33,8 @@ INVALID_LOGIN = "Invalid username or password"
 
 
 class LoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")   # unknown fields are rejected, not silently ignored
+
     username: str = Field(min_length=3, max_length=50, pattern=r"^[A-Za-z0-9_.-]+$")
     password: str = Field(min_length=1, max_length=128)
 
@@ -46,6 +49,10 @@ class CurrentUser(BaseModel):
     user_id: int
     username: str
     role: str
+
+
+class MeResponse(CurrentUser):
+    permissions: list[str]
 
 
 class AuthContext(CurrentUser):
@@ -124,9 +131,11 @@ def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(bearer)
                        jti=claims["jti"], expires_at=datetime.fromtimestamp(claims["exp"], tz=timezone.utc))
 
 
-@router.get("/me", response_model=CurrentUser)
-def me(current: AuthContext = Depends(get_current_user)) -> CurrentUser:
-    return CurrentUser(user_id=current.user_id, username=current.username, role=current.role)
+@router.get("/me", response_model=MeResponse)
+def me(current: AuthContext = Depends(get_current_user)) -> MeResponse:
+    """The signed-in user, their role and every permission that role holds."""
+    return MeResponse(user_id=current.user_id, username=current.username, role=current.role,
+                      permissions=permissions_for(current.role))
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
