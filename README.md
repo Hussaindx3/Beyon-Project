@@ -110,3 +110,6 @@ python -m venv .venv
 - The API container runs as a non-root user.
 - Error responses are generic; details go to the server log only.
 - All database access goes through SQLAlchemy (parameterised queries).
+
+The full threat model (data-flow diagram, STRIDE analysis, risk register, open
+findings and requirement-to-test mapping) is in [`docs/threat_model.md`](docs/threat_model.md).
