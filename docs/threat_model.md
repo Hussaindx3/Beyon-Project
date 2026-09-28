@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.2 draft, 28 September 2026 (F-01, F-02, F-03 fixed) |
+| **Version** | 0.3 draft, 28 September 2026 (F-01, F-02, F-03 fixed; RBAC core built) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Method** | Data-flow diagram + STRIDE per element (Shostack, 2014), risk rating by likelihood × impact |
 
@@ -203,8 +203,8 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 
 | ID | Element | Threat | Controls | Refs | Risk |
 |---|---|---|---|---|---|
-| T-27 | API | A lower role calls a higher-role endpoint (API5:2023) or reads another record by changing its ID (BOLA, API1:2023) | Role read from the database on every request (done). Central RBAC dependency, object-level checks, automated role × endpoint test matrix (W4) | SR-04 · TC-04 to TC-06 | M/H **High** |
-| T-28 | Admin role | Admin changes roles, including their own, or hides the evidence | Role changes audited as high-risk; admin cannot alter audit data (W4–5) | SR-05 · TC-15 | L/H **Med** |
+| T-27 | API | A lower role calls a higher-role endpoint (API5:2023) or reads another record by changing its ID (BOLA, API1:2023) | Role read from the database on every request; central deny-by-default RBAC dependency; test that fails if any route lacks a permission; automated role × endpoint matrix (done, 21 tests). Object-level checks with the data endpoints (W4) | SR-04 · TC-04 to TC-06 | M/H **High** |
+| T-28 | Admin role | Admin changes roles, including their own, or hides the evidence | Role changes logged as high-risk; admin cannot change own role or disable self (done, tested). Admin cannot alter audit data (W5) | SR-05 · TC-15 | L/H **Med** |
 | T-29 | API container | Break-out from the container to the host | Non-root user (uid 10001); data mounted read-only (done). Read-only file system, dropped capabilities, `no-new-privileges` (W5) | SR-16 | L/H **Med** |
 
 ---
@@ -221,7 +221,7 @@ Modelling the running prototype, not only the design, found the following issues
 | F-04 | Medium | Security events exist only in the container log: they are lost on `docker compose down` and can be edited by anyone with host access. | `docker compose logs api` is the only record. | `SecurityEvent` and `AuditEvent` tables, append-only, hash-chained and anchored. | W5 |
 | F-05 | Medium | No rate limiting yet: password spraying and Argon2 memory exhaustion are possible. | No limiter on `/auth/login`. | SlowAPI in the app (W4), Nginx limits (W5). | W4 |
 | F-06 | Medium | Secrets are environment variables, visible to `docker inspect` and to every process in the container. | `env_file: .env` in `docker-compose.yml`. | Docker secrets mounted as files under `/run/secrets`. | W5 |
-| F-07 | Low | Anyone who knows a username can lock that account on purpose. Accepted trade-off of lockout. | Lockout test. | Keep the lock short; add per-client rate limit, admin unlock and an alert. | W4–6 |
+| F-07 | Low | Anyone who knows a username can lock that account on purpose. Accepted trade-off of lockout. | Lockout test. | Keep the lock short; admin unlock (done 28 Sep); per-client rate limit (W4) and an alert (W6). | Partly fixed |
 | F-08 | Low | The revoked-token list is never cleaned up and grows over time. | `app.revoked_tokens` has no clean-up. | Maintenance job deletes entries whose token has already expired. | W5–6 |
 
 ---
@@ -242,7 +242,7 @@ Modelling the running prototype, not only the design, found the following issues
 |---|---|---|---|---|---|---|
 | R-S1 | HMAC or audit key compromised, allowing undetectable forgery | M | H | High | Planned W5: keys as Docker secrets, key separation, rotation | Med |
 | R-S2 | Insider with database superuser access rewrites records and the audit chain | L | H | Med | Partial: separate DB roles done; digests and anchors W5 | Low |
-| R-S3 | Broken object- or function-level authorisation | M | H | High | Partial: role from DB done; RBAC matrix W4 | Low |
+| R-S3 | Broken object- or function-level authorisation | M | H | High | Partial: role from DB, central RBAC and route-coverage test done; object-level checks W4 | Low |
 | R-S4 | JWT misconfiguration (weak secret, long expiry, unexpected algorithm) | M | H | High | **Done**: fixed algorithm, secret length check, 15 min, revocation; 6 tests | Low |
 | R-S5 | Data leakage via Git, reports, screenshots or a shared dashboard | M | H | High | Partial: synthetic data, `.gitignore`, screenshot review; gitleaks W7 | Low |
 | R-S6 | Synthetic data unintentionally mirrors real sites | L | M | Low | Done: invented names and IDs, random coordinates; supervisor sample review pending | Low |
@@ -262,8 +262,8 @@ Modelling the running prototype, not only the design, found the following issues
 | SR-01 | Argon2id passwords, no plaintext | `app/security.py` (`hash_password`, `password_problems`) | `test_password_is_stored_as_argon2id_hash`, `test_weak_passwords_are_rejected` | Done |
 | SR-02 | Short-lived, fixed-algorithm tokens; logout revokes | `app/security.py`, `app/auth.py`, migration `0002` | 6 token tests incl. `test_alg_none_token_is_rejected`, `test_logout_revokes_the_token` | Done |
 | SR-03 | Lockout and rate limiting | Lockout in `app/auth.py` | `test_account_locks_after_five_failed_attempts` | Partial (rate limit W4) |
-| SR-04 | Deny-by-default server-side authorisation | `get_current_user`; role and active flag read from DB | `test_request_without_token_is_rejected`, `test_role_comes_from_database_not_from_token`, `test_disabled_user_is_rejected_immediately` | Partial (RBAC W4) |
-| SR-05 | Separation of duties; admin actions audited | — | — | Planned W4–5 (groundwork: F-01 fixed) |
+| SR-04 | Deny-by-default server-side authorisation | `get_current_user`; `app/permissions.py` matrix; `require()` dependency on every protected route | `test_every_route_is_public_session_or_protected`, `test_every_role_against_every_protected_route`, `test_code_matrix_matches_design_document` | Partial (object-level checks W4) |
+| SR-05 | Separation of duties; admin actions audited | SoD-4 in `app/admin.py`; admin actions logged | `test_admin_cannot_change_own_role_or_disable_self`, `test_role_change_applies_at_once_and_is_logged` | Partial (SoD-1 W4, SoD-3 W5) |
 | SR-06 | HMAC-SHA256 record integrity, key outside DB | — | — | Planned W5 |
 | SR-07 | Append-only, hash-chained audit log, UTC | Security log with UTC timestamps (`ran_security`) | Manual log check, 27 Sep | Partial (W5) |
 | SR-08 | TLS; database not reachable from outside | No DB port; API bound to 127.0.0.1 | `docker-compose.yml` | Partial (TLS W5) |
@@ -276,7 +276,7 @@ Modelling the running prototype, not only the design, found the following issues
 | SR-15 | No unresolved high-severity dependency issues | Pinned versions | — | Planned W7 (pip-audit) |
 | SR-16 | Non-root containers; least-privilege DB roles; no default credentials | `appuser` (uid 10001); `ran_app` grants; statement timeout; admin password only in `migrate` | `python -m app.db_checks`: 13/13; `test_hardening.py` | Done |
 
-**Summary:** 4 done, 8 partial, 4 planned.
+**Summary:** 4 done, 9 partial, 3 planned.
 
 ---
 
