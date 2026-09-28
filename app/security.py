@@ -76,7 +76,7 @@ def create_access_token(user_id: int, username: str, role: str) -> tuple:
         "iat": now, "exp": expires_at, "jti": jti,
         "iss": JWT_ISSUER, "aud": JWT_AUDIENCE,
     }
-    token = jwt.encode(claims, settings.jwt_secret.get_secret_value(), algorithm=JWT_ALGORITHM)
+    token = jwt.encode(claims, settings.jwt_signing_key(), algorithm=JWT_ALGORITHM)
     return token, jti, expires_at
 
 
@@ -84,7 +84,7 @@ def decode_access_token(token: str) -> dict:
     """Validate signature, expiry, issuer and audience. Raises jwt.InvalidTokenError."""
     return jwt.decode(
         token,
-        settings.jwt_secret.get_secret_value(),
+        settings.jwt_signing_key(),
         algorithms=[JWT_ALGORITHM],          # only this algorithm is ever accepted
         issuer=JWT_ISSUER,
         audience=JWT_AUDIENCE,

@@ -1,4 +1,12 @@
-# Starts the whole lab with one command:  docker compose up --build
+# Starts the whole lab with one command:  docker compose up --build -d
+#
+# Key separation (threat model F-01): values come from the local .env file, but
+# each service receives ONLY the secrets it needs.
+#
+#   service   admin DB password   app DB password   JWT signing key
+#   db               yes                 -                  -
+#   migrate          yes                yes                 -
+#   api               -                 yes                yes
 services:
 
   db:
@@ -19,12 +27,38 @@ services:
     # No "ports:" on purpose. The database is reachable only inside the
     # Docker network, never from your laptop's network (security requirement SR-08).
 
-  api:
+  # One-off job: creates/updates tables and the limited "ran_app" account, then exits.
+  # It is the ONLY service that holds the database administrator password.
+  migrate:
     build: .
-    env_file: .env
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      APP_DB_USER: ${APP_DB_USER:-ran_app}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
     depends_on:
       db:
         condition: service_healthy
+    networks:
+      - backend
+    restart: "no"
+
+  api:
+    build: .
+    # Explicit list instead of the whole .env: the API never sees the admin password
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      APP_DB_USER: ${APP_DB_USER:-ran_app}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      ENABLE_DOCS: ${ENABLE_DOCS:-false}
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     ports:
       # 127.0.0.1 = only your own laptop can open the API, not other devices on Wi-Fi
       - "127.0.0.1:8000:8000"

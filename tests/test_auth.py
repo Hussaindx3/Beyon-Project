@@ -55,7 +55,7 @@ def bearer(token):
 
 
 def signed(claims, secret=None, algorithm="HS256"):
-    secret = secret or settings.jwt_secret.get_secret_value()
+    secret = secret or settings.jwt_signing_key()
     return jwt.encode(claims, secret, algorithm=algorithm)
 
 

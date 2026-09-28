@@ -47,21 +47,21 @@
 | Timeline | 8 weeks, 24 Sep – 18 Nov 2026 | To confirm |
 
 ## 8. Environment and progress (evidence)
-- Private GitHub repository, Docker Compose lab (API + PostgreSQL), **28 automated tests passing**, **12/12 database permission checks passing**.
+- Private GitHub repository, Docker Compose lab (API + PostgreSQL), **38 automated tests passing**, **13/13 database permission checks passing**.
 - Database: raw data (`staging`, insert-only) kept apart from validated data (`core`, with constraints); 16,500 synthetic rows loaded.
 - Login completed early (planned for Week 2): Argon2id password hashing, 15-minute tokens, account lockout after 5 failures, logout that revokes the token, and a security log of every login attempt.
 - Security measures already in place: secrets in `.env` (not in Git), database not exposed outside Docker, API bound to localhost, non-root container, least-privilege database account for the application, generic error messages, 5-second database connection timeout.
-- Screenshots to attach: `/health` and `/health/db` responses, test results (28 passed), `db_checks` output (12/12), `/auth/me` response, security log lines, GitHub repository (showing Private), baseline output. Never include passwords or tokens.
+- Screenshots to attach: `/health` and `/health/db` responses, test results (38 passed), `db_checks` output (13/13), `/auth/me` response, security log lines, GitHub repository (showing Private), baseline output. Never include passwords or tokens.
 
 ## 9. Issues and risks so far
 - Finding: without a timeout, a request could hang for about 2 minutes if the database was down (availability risk) → fixed with a 5-second connection timeout.
 - Finding: the first data load failed because the loader tried to update a raw-data record, which the database refuses by design (insert-only staging). The whole load rolled back with no partial data → fixed the loader. This showed that least privilege works as intended.
-- The draft threat model (D2) found that the API container can read the database administrator password → fix planned before M2.
+- The draft threat model (D2), applied to the running system, found three issues: the API container could read the database administrator password, validation errors echoed the submitted password back, and the server announced its software. All three were fixed on 28 Sep, with regression tests (38 tests now pass).
 - Pending: mentor feedback on the data dictionary; supervisor feedback on the proposal.
 
 ## 10. Next steps (Week 2: 1–7 October)
 - Finalise the STRIDE threat model and security architecture (D2); draft started early (`docs/threat_model.md`).
-- Fix the first threat-model findings (administrator password kept out of the API, generic validation errors).
+- Close the remaining threat-model findings as their weeks arrive (rate limiting W4; audit chain and Docker secrets W5).
 - Database schema and roles, API design, RBAC matrix, test plan (D3).
 
 ---
