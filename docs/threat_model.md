@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.6 draft, 29 September 2026 (rule catalogue T-30, T-31; upload endpoint built) |
+| **Version** | 0.7 draft, 29 September 2026 (correction workflow: four-eyes rule, BOLA protection, masking) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Method** | Data-flow diagram + STRIDE per element (Shostack, 2014), risk rating by likelihood × impact |
 
@@ -178,7 +178,7 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 | ID | Element | Threat | Controls | Refs | Risk |
 |---|---|---|---|---|---|
 | T-15 | API | A user denies logging in or making a change | Authentication events logged with username, reason and UTC time (done). Attributed, chained audit event for every data change (W5) | SR-07 · TC-08, EM-06 | M/M **Med** |
-| T-16 | Corrections | A user approves their own correction | Four-eyes rule enforced on the server (W4) | SR-05 · TC-15 | M/M **Med** |
+| T-16 | Corrections | A user approves their own correction, or edits a proposal after it was approved | Four-eyes rule checked by the API and by a database constraint; the API may change only the decision columns, so a proposal cannot be edited; every attempt logged (done, tested, `db_checks`) | SR-05 · TC-15 | M/M **Med** |
 
 ### 6.4 Information disclosure
 
@@ -187,7 +187,7 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 | T-17 | DF-2 | Error responses reveal internals: stack traces, database details, validation rules or echoed input | Generic 401 and 503 messages, no stack traces (done, tested). **Fixed (F-02):** validation errors return field names only, never values or rules (done, 3 tests) | SR-13 | M/M **Med** |
 | T-18 | DF-2 | Technology fingerprinting through the `server` header, `/docs` or `/openapi.json` | Documentation pages off unless `ENABLE_DOCS=true` (done). **Fixed (F-03):** no `server` header. Security headers (W5) | SR-13 | M/L **Low** |
 | T-19 | DF-7 secrets | Secrets leaked through Git, the image, logs or the process environment | `.env` excluded from Git and image; `SecretStr`; passwords and tokens never logged (done). **Open: F-06**, environment variables visible to `docker inspect` → Docker secrets (W5). gitleaks (W7) | SR-14 | M/H **High** |
-| T-20 | `core` data | Precise coordinates or serial numbers seen by roles that do not need them | Property-level filtering and masking by role; pgcrypto encryption (W5) | SR-09 · TC-06, TC-14 | M/M **Med** |
+| T-20 | `core` data | Precise coordinates or serial numbers seen by roles that do not need them | Masking by role on the server for corrections; report messages rounded to about 1 km; only Engineers may propose sensitive values (done). Sites endpoint masking and pgcrypto encryption (W5) | SR-09 · TC-06, TC-14 | M/M **Med** |
 | T-21 | DF-1 to DF-3 | Credentials and tokens captured on the network | API bound to 127.0.0.1 only (done). TLS 1.2+ at Nginx (W5) | SR-08 | L/H **Med** |
 | T-22 | TB-5 | Data leaked through exports, reports, screenshots or Git | Synthetic data only; `data/` and `*.csv` excluded from Git; screenshots reviewed (done). Masked exports (W6) | R-S5 | M/H **High** |
 
@@ -244,7 +244,7 @@ Modelling the running prototype, not only the design, found the following issues
 |---|---|---|---|---|---|---|
 | R-S1 | HMAC or audit key compromised, allowing undetectable forgery | M | H | High | Planned W5: keys as Docker secrets, key separation, rotation | Med |
 | R-S2 | Insider with database superuser access rewrites records and the audit chain | L | H | Med | Partial: separate DB roles done; digests and anchors W5 | Low |
-| R-S3 | Broken object- or function-level authorisation | M | H | High | Partial: role from DB, central RBAC and route-coverage test done; object-level checks W4 | Low |
+| R-S3 | Broken object- or function-level authorisation | M | H | High | Mostly done: central RBAC, route-coverage and role matrix tests, object-level check on corrections (404); sites endpoint W4 | Low |
 | R-S4 | JWT misconfiguration (weak secret, long expiry, unexpected algorithm) | M | H | High | **Done**: fixed algorithm, secret length check, 15 min, revocation; 6 tests | Low |
 | R-S5 | Data leakage via Git, reports, screenshots or a shared dashboard | M | H | High | Partial: synthetic data, `.gitignore`, screenshot review; gitleaks W7 | Low |
 | R-S6 | Synthetic data unintentionally mirrors real sites | L | M | Low | Done: invented names and IDs, random coordinates; supervisor sample review pending | Low |
@@ -265,11 +265,11 @@ Modelling the running prototype, not only the design, found the following issues
 | SR-02 | Short-lived, fixed-algorithm tokens; logout revokes | `app/security.py`, `app/auth.py`, migrations `0002` and `0003` (sessions end on password change) | 6 token tests incl. `test_alg_none_token_is_rejected`, `test_logout_revokes_the_token`; `test_change_password_ends_every_session` | Done |
 | SR-03 | Lockout and rate limiting | Lockout in `app/auth.py`; SlowAPI limit in `app/ratelimit.py` | `test_account_locks_after_five_failed_attempts`, `test_login_is_rate_limited_per_client` | Done (Nginx layer W5) |
 | SR-04 | Deny-by-default server-side authorisation | `get_current_user`; `app/permissions.py` matrix; `require()` dependency on every protected route | `test_every_route_is_public_session_or_protected`, `test_every_role_against_every_protected_route`, `test_code_matrix_matches_design_document` | Partial (object-level checks W4) |
-| SR-05 | Separation of duties; admin actions audited | SoD-4 in `app/admin.py`; admin actions logged | `test_admin_cannot_change_own_role_or_disable_self`, `test_role_change_applies_at_once_and_is_logged` | Partial (SoD-1 W4, SoD-3 W5) |
+| SR-05 | Separation of duties; admin actions audited | SoD-1 (API + DB constraint `ck_correction_four_eyes`) and SoD-4 in the API; admin actions logged | `test_nobody_approves_their_own_correction`, `test_database_itself_refuses_self_approval`, `test_admin_cannot_change_own_role_or_disable_self`; `db_checks` | Partial (SoD-3 audit evidence W5) |
 | SR-06 | HMAC-SHA256 record integrity, key outside DB | — | — | Planned W5 |
 | SR-07 | Append-only, hash-chained audit log, UTC | Security log with UTC timestamps (`ran_security`) | Manual log check, 27 Sep | Partial (W5) |
 | SR-08 | TLS; database not reachable from outside | No DB port; API bound to 127.0.0.1 | `docker-compose.yml` | Partial (TLS W5) |
-| SR-09 | Encryption at rest; masking by role | — | — | Planned W5 |
+| SR-09 | Encryption at rest; masking by role | `app/masking.py` (coordinates to 2 decimals, serials to last 4) | `test_sensitive_fields_are_engineer_only_and_masked`, `test_reports_never_show_precise_coordinates` | Partial (encryption W5) |
 | SR-10 | Input validation; upload limits | Pydantic schemas with unknown fields refused; shared file checks in `app/loader.py`; size limit before reading in `app/datasets.py` | 5 loader tests, 9 upload tests, filter validation tests | Done |
 | SR-11 | Parameterised queries only | SQLAlchemy Core throughout | Code review; Bandit W7 | Done (scan W7) |
 | SR-12 | CSV-injection-safe exports | Formula text stored as plain text | `test_formula_text_is_stored_as_plain_text` | Partial (exports W6) |
@@ -278,7 +278,7 @@ Modelling the running prototype, not only the design, found the following issues
 | SR-15 | No unresolved high-severity dependency issues | Pinned versions | — | Planned W7 (pip-audit) |
 | SR-16 | Non-root containers; least-privilege DB roles; no default credentials | `appuser` (uid 10001); `ran_app` grants; statement timeout; admin password only in `migrate` | `python -m app.db_checks`: 13/13; `test_hardening.py` | Done |
 
-**Summary:** 6 done, 7 partial, 3 planned.
+**Summary:** 6 done, 8 partial, 2 planned.
 
 ---
 

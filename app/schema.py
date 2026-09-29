@@ -191,6 +191,9 @@ validation_run = Table(
     Column("catalogue_version", String(20), nullable=False),
     Column("catalogue_sha256", String(64), nullable=False),      # exactly which rules produced the result
     Column("issue_count", Integer, nullable=False),
+    Column("kind", String(10), nullable=False, server_default="raw"),     # raw | corrected
+    Column("corrections_applied", Integer, nullable=False, server_default="0"),
+    CheckConstraint("kind IN ('raw', 'corrected')", name="ck_run_kind"),
     schema=APP,
 )
 
@@ -212,5 +215,35 @@ validation_issue = Table(
     CheckConstraint("severity IN ('High', 'Medium', 'Low')", name="ck_issue_severity"),
     CheckConstraint("status IN ('Open', 'Resolved', 'Accepted')", name="ck_issue_status"),
     Index("ix_issue_run_rule", "run_id", "rule_id"),
+    schema=APP,
+)
+
+# Correction requests (FR-05): a change to RAN data is only a PROPOSAL until a second
+# engineer approves it. Raw data in staging is never changed; approved corrections are
+# applied on top of it when the data is checked again or published.
+correction_request = Table(
+    "correction_request", metadata,
+    Column("request_id", BigId, Identity(), primary_key=True),
+    Column("batch_id", BigInteger, ForeignKey(f"{STAGING}.load_batch.batch_id"), nullable=False),
+    Column("table_name", String(20), nullable=False),
+    Column("record_id", Text, nullable=False),
+    Column("action", String(10), nullable=False),          # update | exclude | rename
+    Column("field", Text, nullable=False, server_default=""),
+    Column("old_value", Text),
+    Column("proposed_value", Text),
+    Column("source_reference", Text, nullable=False),     # where the correct value comes from
+    Column("justification", Text, nullable=False),
+    Column("issue_id", BigInteger, ForeignKey(f"{APP}.validation_issue.issue_id")),
+    Column("proposed_by", String(50), nullable=False),
+    Column("proposed_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
+    Column("status", String(10), nullable=False, server_default="pending"),
+    Column("decided_by", String(50)),
+    Column("decided_at", DateTime(timezone=True)),
+    Column("decision_note", Text),
+    CheckConstraint("action IN ('update', 'exclude', 'rename')", name="ck_correction_action"),
+    CheckConstraint("status IN ('pending', 'approved', 'rejected')", name="ck_correction_status"),
+    # Four-eyes rule (SoD-1) enforced by the database itself, not only by the API
+    CheckConstraint("decided_by IS NULL OR decided_by <> proposed_by", name="ck_correction_four_eyes"),
+    Index("ix_correction_batch_status", "batch_id", "status"),
     schema=APP,
 )
