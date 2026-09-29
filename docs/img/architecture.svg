@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="830" viewBox="0 0 1000 830" font-family="Calibri, Carlito, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#333"/>
+    </marker>
+  </defs>
+  <rect width="1000" height="830" fill="#ffffff"/>
+
+  <!-- Zones (trust areas) -->
+  <rect x="20" y="20" width="330" height="210" rx="8" fill="#FDF3E3" stroke="#C9822B" stroke-width="2"/>
+  <text x="35" y="45" font-size="17" font-weight="bold" fill="#8A5314">User workstation · untrusted client</text>
+
+  <rect x="20" y="270" width="330" height="410" rx="8" fill="#EEF2F7" stroke="#6B7A90" stroke-width="2"/>
+  <text x="35" y="295" font-size="17" font-weight="bold" fill="#3B4A5E">Host and administrator</text>
+
+  <rect x="420" y="20" width="560" height="660" rx="8" fill="#E6F2F2" stroke="#0E6E6E" stroke-width="2"/>
+  <text x="435" y="45" font-size="17" font-weight="bold" fill="#0E6E6E">Docker lab · internal network</text>
+
+  <rect x="20" y="705" width="400" height="110" rx="8" fill="#F4F4F4" stroke="#888" stroke-width="2" stroke-dasharray="2 0"/>
+  <text x="35" y="728" font-size="17" font-weight="bold" fill="#555">Outside world · TB-5: git push, code only</text>
+
+  <!-- Workstation nodes -->
+  <rect x="45" y="65" width="280" height="48" rx="24" fill="#fff" stroke="#C9822B" stroke-width="1.5"/>
+  <text x="185" y="95" font-size="17" text-anchor="middle">User (5 roles)</text>
+  <rect x="45" y="160" width="280" height="48" rx="4" fill="#fff" stroke="#C9822B" stroke-width="1.5"/>
+  <text x="185" y="190" font-size="17" text-anchor="middle">Browser or API client</text>
+
+  <!-- Host nodes -->
+  <rect x="45" y="320" width="280" height="48" rx="4" fill="#fff" stroke="#6B7A90" stroke-width="1.5"/>
+  <text x="185" y="350" font-size="17" text-anchor="middle">Security log</text>
+  <rect x="45" y="410" width="280" height="48" rx="24" fill="#fff" stroke="#6B7A90" stroke-width="1.5"/>
+  <text x="185" y="440" font-size="17" text-anchor="middle">Administrator</text>
+  <rect x="45" y="500" width="280" height="48" rx="4" fill="#fff" stroke="#6B7A90" stroke-width="1.5"/>
+  <text x="185" y="530" font-size="17" text-anchor="middle">Synthetic CSV files (read-only)</text>
+  <rect x="45" y="590" width="280" height="48" rx="4" fill="#fff" stroke="#6B7A90" stroke-width="1.5"/>
+  <text x="185" y="620" font-size="17" text-anchor="middle">Secrets (.env file)</text>
+
+  <!-- Lab nodes -->
+  <rect x="450" y="60" width="230" height="72" rx="4" fill="#fff" stroke="#0E6E6E" stroke-width="1.5" stroke-dasharray="6 4"/>
+  <text x="565" y="88" font-size="17" text-anchor="middle">Nginx proxy: TLS, rate limit</text>
+  <text x="565" y="112" font-size="15" text-anchor="middle" fill="#666">planned, Week 5</text>
+
+  <rect x="450" y="230" width="230" height="90" rx="4" fill="#fff" stroke="#0E6E6E" stroke-width="2"/>
+  <text x="565" y="262" font-size="18" font-weight="bold" text-anchor="middle">FastAPI application</text>
+  <text x="565" y="287" font-size="15" text-anchor="middle">login, RBAC, validation</text>
+  <text x="565" y="307" font-size="15" text-anchor="middle">DB account: ran_app</text>
+
+  <rect x="720" y="230" width="230" height="90" rx="4" fill="#fff" stroke="#0E6E6E" stroke-width="2"/>
+  <text x="835" y="262" font-size="18" font-weight="bold" text-anchor="middle">Migration service</text>
+  <text x="835" y="287" font-size="15" text-anchor="middle">runs once, then stops</text>
+  <text x="835" y="307" font-size="15" text-anchor="middle">only holder of admin password</text>
+
+  <!-- PostgreSQL cylinder -->
+  <path d="M585,485 L585,575 A115,18 0 0 0 815,575 L815,485" fill="#fff" stroke="#0E6E6E" stroke-width="2"/>
+  <ellipse cx="700" cy="485" rx="115" ry="18" fill="#fff" stroke="#0E6E6E" stroke-width="2"/>
+  <text x="700" y="522" font-size="18" font-weight="bold" text-anchor="middle">PostgreSQL 17</text>
+  <text x="700" y="545" font-size="15" text-anchor="middle">staging · core · app</text>
+  <text x="700" y="566" font-size="15" text-anchor="middle">no published port</text>
+
+  <!-- GitHub cylinder -->
+  <path d="M110,750 L110,790 A75,11 0 0 0 260,790 L260,750" fill="#fff" stroke="#888" stroke-width="1.5"/>
+  <ellipse cx="185" cy="750" rx="75" ry="11" fill="#fff" stroke="#888" stroke-width="1.5"/>
+  <text x="185" y="781" font-size="16" text-anchor="middle">Private GitHub repo</text>
+
+  <!-- Arrows: solid = built, dashed = planned -->
+  <g stroke="#333" stroke-width="1.8" fill="none" marker-end="url(#arr)">
+    <line x1="185" y1="113" x2="185" y2="158"/>
+    <line x1="325" y1="190" x2="498" y2="229"/>
+    <line x1="325" y1="172" x2="448" y2="100" stroke-dasharray="6 4"/>
+    <line x1="565" y1="132" x2="565" y2="228" stroke-dasharray="6 4"/>
+    <line x1="450" y1="255" x2="328" y2="344"/>
+    <line x1="325" y1="434" x2="448" y2="287"/>
+    <line x1="325" y1="524" x2="474" y2="321"/>
+    <line x1="325" y1="608" x2="520" y2="322"/>
+    <polyline points="325,628 900,628 900,322"/>
+    <line x1="835" y1="320" x2="765" y2="470"/>
+    <polyline points="45,440 32,440 32,760 108,760"/>
+  </g>
+  <!-- API <-> DB (two-headed) -->
+  <line x1="580" y1="322" x2="652" y2="466" stroke="#333" stroke-width="1.8" marker-start="url(#arr)" marker-end="url(#arr)"/>
+
+  <!-- Edge labels (white halo keeps them readable over lines) -->
+  <g font-size="14" fill="#1F3864" font-weight="bold" paint-order="stroke" stroke="#ffffff" stroke-width="5" stroke-linejoin="round">
+    <text x="360" y="178">TB-1: login, requests</text>
+    <text x="430" y="152" fill="#666" font-weight="normal">HTTPS (planned)</text>
+    <text x="322" y="313" text-anchor="end" font-weight="normal">events from the API</text>
+    <text x="322" y="403" text-anchor="end">TB-4: CLI commands</text>
+    <text x="322" y="493" text-anchor="end">TB-2: CSV load</text>
+    <text x="322" y="583" text-anchor="end">TB-4: app secrets</text>
+    <text x="560" y="650">TB-4: admin password (migration only)</text>
+    <text x="640" y="405">TB-3: SQL</text>
+    <text x="802" y="405" font-weight="normal">schema, roles</text>
+  </g>
+
+  <!-- Legend -->
+  <g font-size="15" fill="#333">
+    <line x1="440" y1="740" x2="490" y2="740" stroke="#333" stroke-width="1.8"/>
+    <text x="500" y="745">built</text>
+    <line x1="560" y1="740" x2="610" y2="740" stroke="#333" stroke-width="1.8" stroke-dasharray="6 4"/>
+    <text x="620" y="745">planned</text>
+    <text x="440" y="785" fill="#555">TB = trust boundary (see threat model D2, section 3.2)</text>
+  </g>
+</svg>
