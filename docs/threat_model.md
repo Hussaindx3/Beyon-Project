@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.5 draft, 29 September 2026 (validation rule catalogue added: T-30, T-31) |
+| **Version** | 0.6 draft, 29 September 2026 (rule catalogue T-30, T-31; upload endpoint built) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Method** | Data-flow diagram + STRIDE per element (Shostack, 2014), risk rating by likelihood × impact |
 
@@ -167,7 +167,7 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 | T-08 | `core` tables | Records changed directly in the database, bypassing the API | `ran_app` has no DDL, DELETE or TRUNCATE (done, `db_checks`). HMAC-SHA256 digest per record, key outside the database, verified on read and by sweep (W5) | SR-06 · TC-07 | M/H **High** |
 | T-09 | `staging` tables | Raw imported data edited to hide what was originally received | Staging is insert-only for `ran_app`: UPDATE, DELETE and TRUNCATE refused (done, `db_checks`) | SR-16 | L/M **Low** |
 | T-10 | DF-8 evidence | Security or audit evidence altered or deleted | Today only the container log (see F-04). Append-only audit table (privileges + trigger), HMAC hash chain, external anchors (W5) | SR-07 · TC-08, TC-09 | M/H **High** |
-| T-11 | DF-6 files | Malicious file: formula payload, wrong structure, oversized | Exact header check, extra values rejected, 50 MB and 500,000-row limits, content stored as text and never executed (done, 5 tests). Export neutralisation (W6) | SR-10, SR-12 · TC-10, TC-11 | M/M **Med** |
+| T-11 | DF-6 files | Malicious file: formula payload, wrong structure, oversized | Same checks for command line and upload: exact file names (path parts ignored, nothing saved to disk), exact headers, UTF-8 text only, no binary data, 50 MB and 500,000-row limits, content stored as text and never executed, error messages never repeat file content (done, 14 tests). Export neutralisation (W6) | SR-10, SR-12 · TC-10, TC-11 | M/M **Med** |
 | T-12 | DF-3, DF-4 | SQL injection through parameters or file content | SQLAlchemy Core with bound parameters only; no SQL text built from input (done). Bandit and ZAP (W7) | SR-11 · TC-12 | M/H **High** |
 | T-13 | Build | Compromised or vulnerable dependency or base image | Pinned versions; official slim image (done). pip-audit (W7) | SR-15 | L/H **Med** |
 | T-14 | API container | Code running inside the API uses the administrator password to change schemas, roles or (later) audit triggers | **Fixed (F-01):** only the one-off `migrate` service holds the administrator password; the API gets an explicit list of variables and cannot run migrations (done, 4 tests + `db_checks`) | SR-05, SR-16 | M/H **High** |
@@ -198,7 +198,7 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 | T-23 | DF-1 login | Login flood: each Argon2id check uses 64 MiB of memory, so parallel requests can exhaust memory and CPU | Rate limit on login and password change in the app (done). Nginx limit and container memory limits (W5) | SR-03 · TC-13 | M/M **Med** |
 | T-24 | DF-1 login | Attacker locks a real user out by failing logins on purpose | Lock is temporary, 15 min; per-client rate limit slows the attacker; admin unlock and password reset (done). Alert on repeated locks (W6). See F-07 | SR-03 | M/L **Low** |
 | T-25 | DF-4 | Slow or stuck database hangs requests | 5 s connection timeout; 30 s statement timeout for `ran_app` (done, tested) | NFR-01 | L/M **Low** |
-| T-26 | DF-6 | Oversized file exhausts memory | 50 MB and 500,000-row limits (done). Upload endpoint limits (W3) | SR-10 · TC-10 | M/M **Med** |
+| T-26 | DF-6 | Oversized upload exhausts memory or disk | Size checked from the request header before the body is read (HTTP 413, logged); per-file and row limits; all-or-nothing load (done, tested). Nginx body limit (W5) | SR-10 · TC-10 | M/M **Med** |
 
 ### 6.6 Elevation of privilege
 
@@ -248,7 +248,7 @@ Modelling the running prototype, not only the design, found the following issues
 | R-S4 | JWT misconfiguration (weak secret, long expiry, unexpected algorithm) | M | H | High | **Done**: fixed algorithm, secret length check, 15 min, revocation; 6 tests | Low |
 | R-S5 | Data leakage via Git, reports, screenshots or a shared dashboard | M | H | High | Partial: synthetic data, `.gitignore`, screenshot review; gitleaks W7 | Low |
 | R-S6 | Synthetic data unintentionally mirrors real sites | L | M | Low | Done: invented names and IDs, random coordinates; supervisor sample review pending | Low |
-| R-S7 | Malicious upload (oversized, malformed, formula payloads) | M | M | Med | Partial: loader checks done; upload endpoint W3; export W6 | Low |
+| R-S7 | Malicious upload (oversized, malformed, formula payloads) | M | M | Med | Partial: loader and upload checks done; export neutralisation W6 | Low |
 | R-S8 | Brute-force or credential-stuffing attack on login | M | M | Med | **Done**: lockout, rate limiting, generic errors; Nginx layer W5 | Low |
 | R-S9 | Container or database misconfiguration (exposed port, default password, root) | M | H | High | Partial: no DB port, non-root API, generated passwords, admin password kept out of the API (F-01 fixed) | Low |
 | R-S10 | ML false positives treated as evidence of misconduct | M | M | Med | Planned W6 | Low |
@@ -270,7 +270,7 @@ Modelling the running prototype, not only the design, found the following issues
 | SR-07 | Append-only, hash-chained audit log, UTC | Security log with UTC timestamps (`ran_security`) | Manual log check, 27 Sep | Partial (W5) |
 | SR-08 | TLS; database not reachable from outside | No DB port; API bound to 127.0.0.1 | `docker-compose.yml` | Partial (TLS W5) |
 | SR-09 | Encryption at rest; masking by role | — | — | Planned W5 |
-| SR-10 | Input validation; upload limits | `LoginRequest` schema; loader header, size and row limits | 5 loader tests | Partial (upload endpoint W3) |
+| SR-10 | Input validation; upload limits | Pydantic schemas with unknown fields refused; shared file checks in `app/loader.py`; size limit before reading in `app/datasets.py` | 5 loader tests, 9 upload tests, filter validation tests | Done |
 | SR-11 | Parameterised queries only | SQLAlchemy Core throughout | Code review; Bandit W7 | Done (scan W7) |
 | SR-12 | CSV-injection-safe exports | Formula text stored as plain text | `test_formula_text_is_stored_as_plain_text` | Partial (exports W6) |
 | SR-13 | Security headers, CORS, generic errors | Generic errors; input never echoed; no server header; docs off by default | `test_db_down_returns_generic_error`, `test_wrong_password_and_unknown_user_get_the_same_generic_error`, `test_invalid_input_is_not_echoed_back` | Partial (headers and CORS W5) |
@@ -278,7 +278,7 @@ Modelling the running prototype, not only the design, found the following issues
 | SR-15 | No unresolved high-severity dependency issues | Pinned versions | — | Planned W7 (pip-audit) |
 | SR-16 | Non-root containers; least-privilege DB roles; no default credentials | `appuser` (uid 10001); `ran_app` grants; statement timeout; admin password only in `migrate` | `python -m app.db_checks`: 13/13; `test_hardening.py` | Done |
 
-**Summary:** 5 done, 8 partial, 3 planned.
+**Summary:** 6 done, 7 partial, 3 planned.
 
 ---
 
