@@ -18,3 +18,5 @@ pyjwt==2.15.0
 # Rate limiting of login attempts (SlowAPI and its limits engine)
 slowapi==0.1.10
 limits==5.8.0
+# Rule catalogue for the validation engine (read with yaml.safe_load only)
+pyyaml==6.0.3
