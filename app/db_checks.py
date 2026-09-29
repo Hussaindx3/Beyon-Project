@@ -31,6 +31,13 @@ CHECKS = [
     ("Delete validation issues",                "DELETE FROM app.validation_issue", False),
     ("Rewrite the text of an issue",            "UPDATE app.validation_issue SET message = 'x'", False),
     ("Change the status of an issue",           "UPDATE app.validation_issue SET status = status", True),
+    ("Edit a correction after it was proposed", "UPDATE app.correction_request SET proposed_value = 'x'", False),
+    ("Record a decision on a correction",       "UPDATE app.correction_request SET status = status", True),
+    ("Delete a correction request",             "DELETE FROM app.correction_request", False),
+    ("Store a self-approved correction (four-eyes rule)",
+     "INSERT INTO app.correction_request (batch_id, table_name, record_id, action, source_reference, "
+     "justification, proposed_by, status, decided_by) SELECT max(batch_id), 'sites', 'X', 'exclude', "
+     "'check', 'check', 'same', 'approved', 'same' FROM staging.load_batch", False),
 ]
 
 
