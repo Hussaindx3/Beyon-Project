@@ -149,3 +149,12 @@ def test_reports_never_show_precise_coordinates():
     tables = {"sites": [{"site_id": "BH-CAP-0001", "latitude": "27.123456", "longitude": "50.654321"}]}
     message = [i for i in validate(tables, load_catalogue(), date.today()) if i.rule_id == "VR-02"][0].message
     assert "27.12" in message and "27.1234" not in message
+
+
+def test_docs_page_offers_file_pickers():
+    """/docs shows a "Choose File" button only for fields marked format: binary (regression test)."""
+    from app.main import app
+    spec = app.openapi()
+    body = spec["paths"]["/datasets/upload"]["post"]["requestBody"]["content"]["multipart/form-data"]["schema"]
+    component = spec["components"]["schemas"][body["$ref"].split("/")[-1]]
+    assert component["properties"]["files"]["items"] == {"type": "string", "format": "binary"}
