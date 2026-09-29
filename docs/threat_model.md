@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.3 draft, 28 September 2026 (F-01, F-02, F-03 fixed; RBAC core built) |
+| **Version** | 0.4 draft, 28 September 2026 (F-01, F-02, F-03 fixed; RBAC built; login rate-limited) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Method** | Data-flow diagram + STRIDE per element (Shostack, 2014), risk rating by likelihood × impact |
 
@@ -152,10 +152,10 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 
 | ID | Element | Threat | Controls | Refs | Risk |
 |---|---|---|---|---|---|
-| T-01 | DF-1 login | Online password guessing or credential stuffing against one account | Argon2id hashes; 15+ character policy with common-password block; lockout after 5 failures for 15 min (done). Rate limiting (W4) | SR-01, SR-03 · TC-01, TC-13 | M/H **High** |
-| T-02 | DF-1 login | Password spraying: one common password tried against many usernames, staying under the per-account lockout | Common passwords blocked (done). Per-client rate limit (W4); failed-login burst rule (W6) | SR-03 · TC-13 | M/M **Med** |
+| T-01 | DF-1 login | Online password guessing or credential stuffing against one account | Argon2id hashes; 15+ character policy with common-password block; lockout after 5 failures for 15 min; rate limit of 10 login attempts per minute per client (done, tested). Nginx limit (W5) | SR-01, SR-03 · TC-01, TC-13 | M/H **High** |
+| T-02 | DF-1 login | Password spraying: one common password tried against many usernames, staying under the per-account lockout | Common passwords blocked; per-client rate limit counts every username (done, `test_spraying_many_usernames_is_also_limited`). Failed-login burst rule (W6) | SR-03 · TC-13 | M/M **Med** |
 | T-03 | DF-3 token | Forged token: `alg: none`, algorithm swap, edited role claim, or signed with another key | Algorithm fixed to HS256; signature, expiry, issuer, audience and required claims checked; secret ≥ 32 characters; role always read from the database (done, 5 tests) | SR-02 · TC-03 | M/H **High** |
-| T-04 | DF-2, DF-3 | Stolen or replayed token (from browser, screenshot, log or network) | 15-minute expiry; logout revokes the token by `jti`; tokens never logged (done). TLS (W5) | SR-02, SR-08 · TC-02 | M/H **High** |
+| T-04 | DF-2, DF-3 | Stolen or replayed token (from browser, screenshot, log or network) | 15-minute expiry; logout revokes the token by `jti`; tokens never logged; a password change or admin reset ends every older session (done). TLS (W5) | SR-02, SR-08 · TC-02 | M/H **High** |
 | T-05 | DF-1 login | Username enumeration through different messages or response times | One generic message; dummy Argon2 check for unknown and locked users (done, tested) | SR-13 | M/L **Low** |
 | T-06 | DF-4 database | Direct login to PostgreSQL with a guessed or default password | No published database port; generated unique passwords; no default credentials (done). Docker secrets (W5) | SR-08, SR-16 | L/H **Med** |
 
@@ -194,8 +194,8 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 
 | ID | Element | Threat | Controls | Refs | Risk |
 |---|---|---|---|---|---|
-| T-23 | DF-1 login | Login flood: each Argon2id check uses 64 MiB of memory, so parallel requests can exhaust memory and CPU | Rate limiting in the app (W4) and at Nginx (W5); container memory limits (W5). **Open: F-05** | SR-03 · TC-13 | M/M **Med** |
-| T-24 | DF-1 login | Attacker locks a real user out by failing logins on purpose | Lock is temporary, 15 min (done). Per-client rate limit, admin unlock (W4); alert on repeated locks (W6). See F-07 | SR-03 | M/L **Low** |
+| T-23 | DF-1 login | Login flood: each Argon2id check uses 64 MiB of memory, so parallel requests can exhaust memory and CPU | Rate limit on login and password change in the app (done). Nginx limit and container memory limits (W5) | SR-03 · TC-13 | M/M **Med** |
+| T-24 | DF-1 login | Attacker locks a real user out by failing logins on purpose | Lock is temporary, 15 min; per-client rate limit slows the attacker; admin unlock and password reset (done). Alert on repeated locks (W6). See F-07 | SR-03 | M/L **Low** |
 | T-25 | DF-4 | Slow or stuck database hangs requests | 5 s connection timeout; 30 s statement timeout for `ran_app` (done, tested) | NFR-01 | L/M **Low** |
 | T-26 | DF-6 | Oversized file exhausts memory | 50 MB and 500,000-row limits (done). Upload endpoint limits (W3) | SR-10 · TC-10 | M/M **Med** |
 
@@ -219,9 +219,9 @@ Modelling the running prototype, not only the design, found the following issues
 | F-02 | Medium | Validation errors (HTTP 422) echo the submitted values, **including the password**, and reveal validation rules such as the username pattern. | `POST /auth/login` with an invalid username and a 130-character password returned both values under `"input"` plus the regex. | Custom validation-error handler that returns only field names and generic messages; rejected requests logged without values. | **Fixed 28 Sep** (`test_hardening.py`) |
 | F-03 | Low | Responses carry `server: uvicorn`, which helps an attacker fingerprint the stack. | Response headers seen in `/docs` on 27 Sep. | Start Uvicorn with `--no-server-header`; security headers at Nginx (W5). | **Fixed 28 Sep** |
 | F-04 | Medium | Security events exist only in the container log: they are lost on `docker compose down` and can be edited by anyone with host access. | `docker compose logs api` is the only record. | `SecurityEvent` and `AuditEvent` tables, append-only, hash-chained and anchored. | W5 |
-| F-05 | Medium | No rate limiting yet: password spraying and Argon2 memory exhaustion are possible. | No limiter on `/auth/login`. | SlowAPI in the app (W4), Nginx limits (W5). | W4 |
+| F-05 | Medium | No rate limiting yet: password spraying and Argon2 memory exhaustion are possible. | No limiter on `/auth/login`. | SlowAPI rate limit on login and password change, HTTP 429 and a `rate_limited` log entry (app); Nginx limits (W5). | **Fixed 28 Sep** (app layer) |
 | F-06 | Medium | Secrets are environment variables, visible to `docker inspect` and to every process in the container. | `env_file: .env` in `docker-compose.yml`. | Docker secrets mounted as files under `/run/secrets`. | W5 |
-| F-07 | Low | Anyone who knows a username can lock that account on purpose. Accepted trade-off of lockout. | Lockout test. | Keep the lock short; admin unlock (done 28 Sep); per-client rate limit (W4) and an alert (W6). | Partly fixed |
+| F-07 | Low | Anyone who knows a username can lock that account on purpose. Accepted trade-off of lockout. | Lockout test. | Keep the lock short; admin unlock and per-client rate limit (done 28 Sep); alert (W6). | Mostly fixed |
 | F-08 | Low | The revoked-token list is never cleaned up and grows over time. | `app.revoked_tokens` has no clean-up. | Maintenance job deletes entries whose token has already expired. | W5–6 |
 
 ---
@@ -247,7 +247,7 @@ Modelling the running prototype, not only the design, found the following issues
 | R-S5 | Data leakage via Git, reports, screenshots or a shared dashboard | M | H | High | Partial: synthetic data, `.gitignore`, screenshot review; gitleaks W7 | Low |
 | R-S6 | Synthetic data unintentionally mirrors real sites | L | M | Low | Done: invented names and IDs, random coordinates; supervisor sample review pending | Low |
 | R-S7 | Malicious upload (oversized, malformed, formula payloads) | M | M | Med | Partial: loader checks done; upload endpoint W3; export W6 | Low |
-| R-S8 | Brute-force or credential-stuffing attack on login | M | M | Med | Partial: lockout done; rate limiting W4 | Low |
+| R-S8 | Brute-force or credential-stuffing attack on login | M | M | Med | **Done**: lockout, rate limiting, generic errors; Nginx layer W5 | Low |
 | R-S9 | Container or database misconfiguration (exposed port, default password, root) | M | H | High | Partial: no DB port, non-root API, generated passwords, admin password kept out of the API (F-01 fixed) | Low |
 | R-S10 | ML false positives treated as evidence of misconduct | M | M | Med | Planned W6 | Low |
 | **R-S11** | API compromise gives full database control through the superuser password (F-01) | M | H | High | **Fixed 28 Sep**: separate `migrate` service | Low |
@@ -260,8 +260,8 @@ Modelling the running prototype, not only the design, found the following issues
 | SR | Requirement (short) | Implementation today | Evidence | Status |
 |---|---|---|---|---|
 | SR-01 | Argon2id passwords, no plaintext | `app/security.py` (`hash_password`, `password_problems`) | `test_password_is_stored_as_argon2id_hash`, `test_weak_passwords_are_rejected` | Done |
-| SR-02 | Short-lived, fixed-algorithm tokens; logout revokes | `app/security.py`, `app/auth.py`, migration `0002` | 6 token tests incl. `test_alg_none_token_is_rejected`, `test_logout_revokes_the_token` | Done |
-| SR-03 | Lockout and rate limiting | Lockout in `app/auth.py` | `test_account_locks_after_five_failed_attempts` | Partial (rate limit W4) |
+| SR-02 | Short-lived, fixed-algorithm tokens; logout revokes | `app/security.py`, `app/auth.py`, migrations `0002` and `0003` (sessions end on password change) | 6 token tests incl. `test_alg_none_token_is_rejected`, `test_logout_revokes_the_token`; `test_change_password_ends_every_session` | Done |
+| SR-03 | Lockout and rate limiting | Lockout in `app/auth.py`; SlowAPI limit in `app/ratelimit.py` | `test_account_locks_after_five_failed_attempts`, `test_login_is_rate_limited_per_client` | Done (Nginx layer W5) |
 | SR-04 | Deny-by-default server-side authorisation | `get_current_user`; `app/permissions.py` matrix; `require()` dependency on every protected route | `test_every_route_is_public_session_or_protected`, `test_every_role_against_every_protected_route`, `test_code_matrix_matches_design_document` | Partial (object-level checks W4) |
 | SR-05 | Separation of duties; admin actions audited | SoD-4 in `app/admin.py`; admin actions logged | `test_admin_cannot_change_own_role_or_disable_self`, `test_role_change_applies_at_once_and_is_logged` | Partial (SoD-1 W4, SoD-3 W5) |
 | SR-06 | HMAC-SHA256 record integrity, key outside DB | — | — | Planned W5 |
@@ -276,7 +276,7 @@ Modelling the running prototype, not only the design, found the following issues
 | SR-15 | No unresolved high-severity dependency issues | Pinned versions | — | Planned W7 (pip-audit) |
 | SR-16 | Non-root containers; least-privilege DB roles; no default credentials | `appuser` (uid 10001); `ran_app` grants; statement timeout; admin password only in `migrate` | `python -m app.db_checks`: 13/13; `test_hardening.py` | Done |
 
-**Summary:** 4 done, 9 partial, 3 planned.
+**Summary:** 5 done, 8 partial, 3 planned.
 
 ---
 

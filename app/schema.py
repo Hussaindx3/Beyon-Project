@@ -159,6 +159,8 @@ users = Table(
     Column("is_active", Boolean, server_default="true", nullable=False),
     Column("failed_attempts", SmallInteger, server_default="0", nullable=False),
     Column("locked_until", DateTime(timezone=True)),
+    # Tokens issued before this moment are refused (set when the password changes)
+    Column("tokens_valid_after", DateTime(timezone=True)),
     Column("created_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
     CheckConstraint("role IN ('Admin', 'RAN Engineer', 'Data Analyst', 'Auditor', 'Intern')",
                     name="ck_user_role"),

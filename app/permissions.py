@@ -46,7 +46,7 @@ PERMISSIONS: dict[str, frozenset] = {
 # Routes anyone may call without signing in. Every other route must require a
 # signed-in user, and (except the user's own session routes) a permission.
 PUBLIC_ROUTES = frozenset({"/health", "/health/db", "/auth/login"})
-SESSION_ROUTES = frozenset({"/auth/me", "/auth/logout"})
+SESSION_ROUTES = frozenset({"/auth/me", "/auth/logout", "/auth/change-password"})
 
 
 def is_allowed(role: str, permission: str) -> bool:

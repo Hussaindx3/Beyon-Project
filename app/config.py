@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     jwt_expire_minutes: int = 15         # short-lived tokens limit the damage if one is stolen
     lockout_threshold: int = 5           # failed logins before the account is locked
     lockout_minutes: int = 15            # how long the lock lasts
+    login_rate_limit: str = "10/minute"  # login attempts allowed per client address (then HTTP 429)
 
     @field_validator("jwt_secret")
     @classmethod

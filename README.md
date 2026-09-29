@@ -90,7 +90,9 @@ docker compose exec api python -m app.users create --username admin1 --role Admi
 ```
 
 After that, the Admin manages accounts through the API (`/admin/users`: list, create,
-disable, enable, unlock, change role). An Admin can never change their own role or disable
+disable, enable, unlock, reset password, change role). A reset gives a random temporary
+password shown once; the user then chooses their own with `POST /auth/change-password`.
+Changing or resetting a password ends every older session of that user. An Admin can never change their own role or disable
 their own account (separation of duties), and every admin action is logged.
 
 ## Generate synthetic data
@@ -137,6 +139,7 @@ python -m venv .venv
 - Each container gets only the secrets it needs: the API never sees the database
   administrator password, and the `migrate` service never sees the token signing key.
 - The API does not announce its server software (no `server` header).
+- Login is limited to 10 attempts per minute per client (HTTP 429), on top of the account lockout.
 - All database access goes through SQLAlchemy (parameterised queries).
 
 The full threat model (data-flow diagram, STRIDE analysis, risk register, open
