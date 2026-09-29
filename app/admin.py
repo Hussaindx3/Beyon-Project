@@ -8,22 +8,25 @@ their own access.
 The very first Admin is created from the command line (python -m app.users).
 """
 import logging
+import secrets
 from datetime import datetime, timezone
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 from sqlalchemy.engine import Connection
 
-from app.auth import AuthContext
+from app.auth import AuthContext, sessions_cutoff
 from app.authz import NOT_ALLOWED, require, route_template
 from app.db import get_connection
+from app.responses import CONFLICT, FORBIDDEN, INVALID, NOT_FOUND, UNAUTHORIZED
 from app.schema import ROLES, users
-from app.security import password_problems
+from app.security import hash_password, password_problems
 from app.users import create_user
 
-router = APIRouter(prefix="/admin", tags=["Administration"])
+router = APIRouter(prefix="/admin", tags=["Administration"],
+                   responses={**UNAUTHORIZED, **FORBIDDEN, **INVALID})
 security_log = logging.getLogger("ran_security")
 
 USERNAME = Field(min_length=3, max_length=50, pattern=r"^[A-Za-z0-9_.-]+$")
@@ -50,6 +53,12 @@ class NewUser(_Strict):
 
 class RoleChange(_Strict):
     role: RoleName
+
+
+class TemporaryPassword(BaseModel):
+    user_id: int
+    username: str
+    temporary_password: str
 
 
 class UserSummary(BaseModel):
@@ -96,7 +105,7 @@ def list_users(current: AuthContext = Depends(require("users:manage")),
     return [_summary(row) for row in rows]   # password hashes are never returned
 
 
-@router.post("/users", response_model=UserSummary, status_code=status.HTTP_201_CREATED)
+@router.post("/users", response_model=UserSummary, status_code=status.HTTP_201_CREATED, responses=CONFLICT)
 def add_user(body: NewUser, current: AuthContext = Depends(require("users:manage")),
              conn: Connection = Depends(get_connection)) -> UserSummary:
     problems = password_problems(body.password, body.username)
@@ -110,7 +119,7 @@ def add_user(body: NewUser, current: AuthContext = Depends(require("users:manage
     return _summary(_get_user(conn, user_id))
 
 
-@router.patch("/users/{user_id}/role", response_model=UserSummary)
+@router.patch("/users/{user_id}/role", response_model=UserSummary, responses=NOT_FOUND)
 def change_role(user_id: int, body: RoleChange, request: Request,
                 current: AuthContext = Depends(require("users:change_role")),
                 conn: Connection = Depends(get_connection)) -> UserSummary:
@@ -130,7 +139,7 @@ def _set_flags(conn: Connection, user_id: int, **values) -> UserSummary:
     return _summary(_get_user(conn, user_id))
 
 
-@router.post("/users/{user_id}/disable", response_model=UserSummary)
+@router.post("/users/{user_id}/disable", response_model=UserSummary, responses=NOT_FOUND)
 def disable_user(user_id: int, request: Request,
                  current: AuthContext = Depends(require("users:manage")),
                  conn: Connection = Depends(get_connection)) -> UserSummary:
@@ -141,7 +150,7 @@ def disable_user(user_id: int, request: Request,
     return result
 
 
-@router.post("/users/{user_id}/enable", response_model=UserSummary)
+@router.post("/users/{user_id}/enable", response_model=UserSummary, responses=NOT_FOUND)
 def enable_user(user_id: int, current: AuthContext = Depends(require("users:manage")),
                 conn: Connection = Depends(get_connection)) -> UserSummary:
     target = _get_user(conn, user_id)
@@ -150,10 +159,30 @@ def enable_user(user_id: int, current: AuthContext = Depends(require("users:mana
     return result
 
 
-@router.post("/users/{user_id}/unlock", response_model=UserSummary)
+@router.post("/users/{user_id}/unlock", response_model=UserSummary, responses=NOT_FOUND)
 def unlock_user(user_id: int, current: AuthContext = Depends(require("users:manage")),
                 conn: Connection = Depends(get_connection)) -> UserSummary:
     target = _get_user(conn, user_id)
     result = _set_flags(conn, user_id, failed_attempts=0, locked_until=None)
     _audit("unlock_user", current.username, target["username"])
     return result
+
+
+@router.post("/users/{user_id}/reset-password", response_model=TemporaryPassword, responses=NOT_FOUND)
+def reset_password(user_id: int, request: Request, response: Response,
+                   current: AuthContext = Depends(require("users:manage")),
+                   conn: Connection = Depends(get_connection)) -> TemporaryPassword:
+    """Give a user a new random password (shown once), unlock the account and end all their sessions.
+
+    The user should then choose their own password with POST /auth/change-password.
+    """
+    _not_self(request, current, user_id, "reset_password")   # admins change their own password themselves
+    target = _get_user(conn, user_id)
+    temporary = secrets.token_urlsafe(18)                     # 24 random characters, never logged
+    conn.execute(update(users).where(users.c.user_id == user_id).values(
+        password_hash=hash_password(temporary), failed_attempts=0, locked_until=None,
+        tokens_valid_after=sessions_cutoff()))
+    conn.commit()
+    _audit("reset_password", current.username, target["username"])
+    response.headers["Cache-Control"] = "no-store"            # browsers and proxies must not keep the password
+    return TemporaryPassword(user_id=user_id, username=target["username"], temporary_password=temporary)

@@ -7,9 +7,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
+from slowapi.errors import RateLimitExceeded
+
 from app import admin, auth
 from app.config import settings
 from app.db import engine
+from app.ratelimit import limiter, too_many_requests
+from app.responses import UNAVAILABLE
 
 # Security events (logins, lockouts, rejected tokens) are written to the container log
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -26,6 +30,8 @@ app = FastAPI(
     redoc_url=None,
     openapi_url="/openapi.json" if settings.enable_docs else None,
 )
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, too_many_requests)
 app.include_router(auth.router)
 app.include_router(admin.router)
 
@@ -58,7 +64,7 @@ def health() -> dict:
     return {"status": "ok"}
 
 
-@app.get("/health/db")
+@app.get("/health/db", responses=UNAVAILABLE)
 def health_db() -> dict:
     """Shows that the API can reach the database."""
     try:
