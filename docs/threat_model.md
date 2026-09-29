@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.4 draft, 28 September 2026 (F-01, F-02, F-03 fixed; RBAC built; login rate-limited) |
+| **Version** | 0.5 draft, 29 September 2026 (validation rule catalogue added: T-30, T-31) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Method** | Data-flow diagram + STRIDE per element (Shostack, 2014), risk rating by likelihood × impact |
 
@@ -171,6 +171,7 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 | T-12 | DF-3, DF-4 | SQL injection through parameters or file content | SQLAlchemy Core with bound parameters only; no SQL text built from input (done). Bandit and ZAP (W7) | SR-11 · TC-12 | M/H **High** |
 | T-13 | Build | Compromised or vulnerable dependency or base image | Pinned versions; official slim image (done). pip-audit (W7) | SR-15 | L/H **Med** |
 | T-14 | API container | Code running inside the API uses the administrator password to change schemas, roles or (later) audit triggers | **Fixed (F-01):** only the one-off `migrate` service holds the administrator password; the API gets an explicit list of variables and cannot run migrations (done, 4 tests + `db_checks`) | SR-05, SR-16 | M/H **High** |
+| T-30 | Rule catalogue | Someone edits the rule catalogue to hide bad data (switch a rule off, loosen a threshold) | Catalogue kept in Git and changed only through a reviewed pull request; strict schema, invalid catalogue refused (fail closed); SHA-256 fingerprint and version written into every report (done, tested). Fingerprint stored in the audit log (W5) | SR-07, NFR-04 | L/H **Med** |
 
 ### 6.3 Repudiation
 
@@ -206,6 +207,7 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 | T-27 | API | A lower role calls a higher-role endpoint (API5:2023) or reads another record by changing its ID (BOLA, API1:2023) | Role read from the database on every request; central deny-by-default RBAC dependency; test that fails if any route lacks a permission; automated role × endpoint matrix (done, 21 tests). Object-level checks with the data endpoints (W4) | SR-04 · TC-04 to TC-06 | M/H **High** |
 | T-28 | Admin role | Admin changes roles, including their own, or hides the evidence | Role changes logged as high-risk; admin cannot change own role or disable self (done, tested). Admin cannot alter audit data (W5) | SR-05 · TC-15 | L/H **Med** |
 | T-29 | API container | Break-out from the container to the host | Non-root user (uid 10001); data mounted read-only (done). Read-only file system, dropped capabilities, `no-new-privileges` (W5) | SR-16 | L/H **Med** |
+| T-31 | Rule catalogue | A crafted catalogue file runs code when it is loaded (unsafe YAML deserialisation, CWE-502) | Loaded only with `yaml.safe_load`, which cannot create Python objects (done, `test_catalogue_cannot_run_code`) | SR-10 | L/H **Med** |
 
 ---
 
