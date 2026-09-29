@@ -27,6 +27,10 @@ CHECKS = [
     ("Create a table in public schema",         "CREATE TABLE public.intruder (x int)", False),
     ("Create a new database role",              "CREATE ROLE intruder", False),
     ("Read password hashes of database roles",  "SELECT rolpassword FROM pg_authid", False),
+    ("Change a stored validation result",       "UPDATE app.validation_run SET issue_count = 0", False),
+    ("Delete validation issues",                "DELETE FROM app.validation_issue", False),
+    ("Rewrite the text of an issue",            "UPDATE app.validation_issue SET message = 'x'", False),
+    ("Change the status of an issue",           "UPDATE app.validation_issue SET status = status", True),
 ]
 
 

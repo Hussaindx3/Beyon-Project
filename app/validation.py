@@ -1,0 +1,170 @@
+"""Validation runs (FR-02, FR-03): check a stored batch with the rule catalogue.
+
+A run reads one batch from the staging area, applies every enabled rule from
+quality/rule_catalogue.yaml and stores each issue. The run records who started
+it, the reference date, and the catalogue version and SHA-256 fingerprint, so
+every result can be traced to the exact rules that produced it.
+
+Runs are append-only for the API (INSERT and SELECT only). Issues can later
+change only their status, through the correction workflow.
+"""
+import logging
+from collections import Counter
+from datetime import datetime, timezone
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import func, insert, select
+from sqlalchemy.engine import Connection
+
+from app.auth import AuthContext
+from app.authz import require
+from app.db import get_connection
+from app.responses import FORBIDDEN, INVALID, NOT_FOUND, UNAUTHORIZED, UNAVAILABLE
+from app.schema import RAN_COLUMNS, load_batch, staging_tables, validation_issue, validation_run
+from quality.engine import CatalogueError, load_catalogue, validate
+
+router = APIRouter(prefix="/validation", tags=["Validation"], responses={**UNAUTHORIZED, **FORBIDDEN, **INVALID})
+security_log = logging.getLogger("ran_security")
+logger = logging.getLogger("ran_api")
+
+
+class RunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    batch_id: int = Field(gt=0)
+
+
+class RunSummary(BaseModel):
+    run_id: int
+    batch_id: int
+    started_by: str
+    as_of: str
+    catalogue_version: str
+    catalogue_sha256: str
+    issue_count: int
+    by_rule: dict[str, int] = {}
+    by_severity: dict[str, int] = {}
+
+
+class IssueOut(BaseModel):
+    issue_id: int
+    rule_id: str
+    rule_name: str
+    severity: str
+    dimension: str
+    table_name: str
+    record_id: str
+    field: str
+    message: str
+    action: str
+    related_id: str
+    status: str
+
+
+class IssuePage(BaseModel):
+    run_id: int
+    total: int
+    limit: int
+    offset: int
+    items: list[IssueOut]
+
+
+def _summary(conn: Connection, run) -> RunSummary:
+    counts = conn.execute(select(validation_issue.c.rule_id, validation_issue.c.severity, func.count())
+                          .where(validation_issue.c.run_id == run["run_id"])
+                          .group_by(validation_issue.c.rule_id, validation_issue.c.severity)).all()
+    by_rule, by_severity = Counter(), Counter()
+    for rule_id, severity, count in counts:
+        by_rule[rule_id] += count
+        by_severity[severity] += count
+    return RunSummary(run_id=run["run_id"], batch_id=run["batch_id"], started_by=run["started_by"],
+                      as_of=str(run["as_of"]), catalogue_version=run["catalogue_version"],
+                      catalogue_sha256=run["catalogue_sha256"], issue_count=run["issue_count"],
+                      by_rule=dict(sorted(by_rule.items())), by_severity=dict(by_severity))
+
+
+def _get_run(conn: Connection, run_id: int):
+    run = conn.execute(select(validation_run).where(validation_run.c.run_id == run_id)).mappings().first()
+    if run is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Validation run not found")
+    return run
+
+
+@router.post("/runs", response_model=RunSummary, status_code=status.HTTP_201_CREATED,
+             responses={**NOT_FOUND, **UNAVAILABLE})
+def start_run(body: RunRequest, current: AuthContext = Depends(require("validation:run")),
+              conn: Connection = Depends(get_connection)) -> RunSummary:
+    """Check one uploaded batch with every enabled rule and store the issues."""
+    if conn.execute(select(load_batch.c.batch_id).where(load_batch.c.batch_id == body.batch_id)).first() is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Dataset not found")
+    try:
+        catalogue = load_catalogue()
+    except CatalogueError:
+        logger.exception("Rule catalogue could not be loaded")          # details in the server log only
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Rule catalogue unavailable")
+
+    tables = {}
+    for name, columns in RAN_COLUMNS.items():
+        table = staging_tables[name]
+        rows = conn.execute(select(*[table.c[col] for col in columns])
+                            .where(table.c.batch_id == body.batch_id).order_by(table.c.row_id)).mappings()
+        tables[name] = [dict(row) for row in rows]
+    as_of = datetime.now(timezone.utc).date()
+    issues = validate(tables, catalogue, as_of)
+
+    run_id = conn.execute(insert(validation_run).values(
+        batch_id=body.batch_id, started_by=current.username, as_of=as_of,
+        catalogue_version=catalogue.version, catalogue_sha256=catalogue.sha256, issue_count=len(issues),
+    ).returning(validation_run.c.run_id)).scalar_one()
+    if issues:
+        conn.execute(insert(validation_issue), [{
+            "run_id": run_id, "rule_id": i.rule_id, "rule_name": i.rule_name, "dimension": i.dimension,
+            "severity": i.severity, "table_name": i.table, "record_id": i.record_id, "field": i.field,
+            "message": i.message, "action": i.action, "related_id": i.related_id,
+        } for i in issues])
+    conn.commit()
+    security_log.info("validation_run run=%s batch=%s username=%s issues=%s catalogue=%s",
+                      run_id, body.batch_id, current.username, len(issues), catalogue.sha256[:12])
+    return _summary(conn, _get_run(conn, run_id))
+
+
+@router.get("/runs", response_model=list[RunSummary])
+def list_runs(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+              current: AuthContext = Depends(require("validation:read")),
+              conn: Connection = Depends(get_connection)) -> list[RunSummary]:
+    """Validation runs, newest first (totals only; open a run for the breakdown)."""
+    rows = conn.execute(select(validation_run).order_by(validation_run.c.run_id.desc())
+                        .limit(limit).offset(offset)).mappings().all()
+    return [RunSummary(run_id=r["run_id"], batch_id=r["batch_id"], started_by=r["started_by"],
+                       as_of=str(r["as_of"]), catalogue_version=r["catalogue_version"],
+                       catalogue_sha256=r["catalogue_sha256"], issue_count=r["issue_count"]) for r in rows]
+
+
+@router.get("/runs/{run_id}", response_model=RunSummary, responses=NOT_FOUND)
+def get_run(run_id: int, current: AuthContext = Depends(require("validation:read")),
+            conn: Connection = Depends(get_connection)) -> RunSummary:
+    return _summary(conn, _get_run(conn, run_id))
+
+
+@router.get("/issues", response_model=IssuePage, responses=NOT_FOUND)
+def list_issues(run_id: int = Query(gt=0),
+                rule_id: str | None = Query(None, pattern=r"^VR-\d{2}$"),
+                severity: Literal["High", "Medium", "Low"] | None = None,
+                table: Literal[tuple(RAN_COLUMNS)] | None = None,
+                limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+                current: AuthContext = Depends(require("validation:read")),
+                conn: Connection = Depends(get_connection)) -> IssuePage:
+    """Issues of one run, filtered and paged (at most 100 per page)."""
+    _get_run(conn, run_id)
+    query = select(validation_issue).where(validation_issue.c.run_id == run_id)
+    if rule_id:
+        query = query.where(validation_issue.c.rule_id == rule_id)
+    if severity:
+        query = query.where(validation_issue.c.severity == severity)
+    if table:
+        query = query.where(validation_issue.c.table_name == table)
+    total = conn.execute(select(func.count()).select_from(query.subquery())).scalar_one()
+    rows = conn.execute(query.order_by(validation_issue.c.issue_id).limit(limit).offset(offset)).mappings().all()
+    items = [IssueOut(**{k: row[k] for k in IssueOut.model_fields}) for row in rows]
+    return IssuePage(run_id=run_id, total=total, limit=limit, offset=offset, items=items)

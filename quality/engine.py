@@ -185,7 +185,7 @@ def check_bounding_box(tables, p, as_of):
             yield table, rid, f"{p['latitude']},{p['longitude']}", "Coordinates are not valid numbers.", ""
         elif not (p["min_latitude"] <= lat <= p["max_latitude"] and p["min_longitude"] <= lon <= p["max_longitude"]):
             yield table, rid, f"{p['latitude']},{p['longitude']}", \
-                f"Coordinates ({lat:.4f}, {lon:.4f}) are outside the national boundary.", ""
+                f"Coordinates (about {lat:.2f}, {lon:.2f}) are outside the national boundary.", ""  # 2 decimals: no precise location in reports
 
 
 def check_allowed_values(tables, p, as_of):
