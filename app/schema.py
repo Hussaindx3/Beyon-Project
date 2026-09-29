@@ -11,11 +11,14 @@ The database has three areas ("schemas"):
 Keeping raw and clean data apart means bad data never reaches the trusted tables.
 """
 from sqlalchemy import (BigInteger, Boolean, CheckConstraint, Column, Date, DateTime,
-                        ForeignKey, Identity, Integer, MetaData, Numeric, SmallInteger,
+                        ForeignKey, Identity, Index, Integer, MetaData, Numeric, SmallInteger,
                         String, Table, Text, func)
 
 STAGING, CORE, APP = "staging", "core", "app"
 metadata = MetaData()
+
+# 64-bit IDs in PostgreSQL; plain INTEGER in the SQLite test database so IDs still auto-increment
+BigId = BigInteger().with_variant(Integer, "sqlite")
 
 # Columns of each RAN file (must match the CSV headers exactly)
 RAN_COLUMNS = {
@@ -33,7 +36,7 @@ RAN_COLUMNS = {
 
 load_batch = Table(
     "load_batch", metadata,
-    Column("batch_id", BigInteger, Identity(), primary_key=True),
+    Column("batch_id", BigId, Identity(), primary_key=True),
     Column("source", Text, nullable=False),
     Column("loaded_by", Text, nullable=False),
     Column("loaded_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
@@ -44,7 +47,7 @@ load_batch = Table(
 staging_tables = {
     name: Table(
         name, metadata,
-        Column("row_id", BigInteger, Identity(), primary_key=True),
+        Column("row_id", BigId, Identity(), primary_key=True),
         Column("batch_id", BigInteger, ForeignKey(f"{STAGING}.load_batch.batch_id"), nullable=False),
         *[Column(col, Text) for col in columns],
         schema=STAGING,
@@ -173,5 +176,41 @@ revoked_tokens = Table(
     Column("user_id", Integer, ForeignKey(f"{APP}.users.user_id"), nullable=False),
     Column("revoked_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
     Column("expires_at", DateTime(timezone=True), nullable=False),
+    schema=APP,
+)
+
+# --------------------------------------------------------------------------- app (data quality)
+
+validation_run = Table(
+    "validation_run", metadata,
+    Column("run_id", BigId, Identity(), primary_key=True),
+    Column("batch_id", BigInteger, ForeignKey(f"{STAGING}.load_batch.batch_id"), nullable=False),
+    Column("started_by", String(50), nullable=False),
+    Column("started_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
+    Column("as_of", Date, nullable=False),                       # reference date for currentness rules
+    Column("catalogue_version", String(20), nullable=False),
+    Column("catalogue_sha256", String(64), nullable=False),      # exactly which rules produced the result
+    Column("issue_count", Integer, nullable=False),
+    schema=APP,
+)
+
+validation_issue = Table(
+    "validation_issue", metadata,
+    Column("issue_id", BigId, Identity(), primary_key=True),
+    Column("run_id", BigInteger, ForeignKey(f"{APP}.validation_run.run_id"), nullable=False),
+    Column("rule_id", String(10), nullable=False),
+    Column("rule_name", String(80), nullable=False),
+    Column("dimension", String(30), nullable=False),
+    Column("severity", String(10), nullable=False),
+    Column("table_name", String(20), nullable=False),
+    Column("record_id", Text, nullable=False),
+    Column("field", Text, nullable=False),
+    Column("message", Text, nullable=False),
+    Column("action", Text, nullable=False),
+    Column("related_id", Text, nullable=False, server_default=""),
+    Column("status", String(20), nullable=False, server_default="Open"),
+    CheckConstraint("severity IN ('High', 'Medium', 'Low')", name="ck_issue_severity"),
+    CheckConstraint("status IN ('Open', 'Resolved', 'Accepted')", name="ck_issue_status"),
+    Index("ix_issue_run_rule", "run_id", "rule_id"),
     schema=APP,
 )

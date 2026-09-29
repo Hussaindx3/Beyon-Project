@@ -20,3 +20,5 @@ slowapi==0.1.10
 limits==5.8.0
 # Rule catalogue for the validation engine (read with yaml.safe_load only)
 pyyaml==6.0.3
+# File uploads through the API (multipart/form-data)
+python-multipart==0.0.32
