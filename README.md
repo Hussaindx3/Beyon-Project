@@ -135,6 +135,19 @@ This writes `data/validation_report.md` (summary per rule) and `data/validation_
 data comes with an answer key, the report also shows each rule's recall and false alarms.
 On the seed-42 dataset every one of the 361 injected errors is found, with no false alarms.
 
+## Upload and validate through the API
+
+In `/docs` (signed in as a RAN Engineer or Data Analyst):
+
+1. `POST /datasets/upload`: choose the six CSV files from `data/` (sites, sectors, cells,
+   equipment, controllers, transmission). Every file is checked before anything is stored;
+   the answer shows the new `batch_id`.
+2. `POST /validation/runs` with `{"batch_id": <id>}`: runs every enabled rule and stores the issues.
+3. `GET /validation/issues?run_id=<id>`: read the issues, filtered by `rule_id`, `severity`
+   or `table` (Engineers, Analysts and Auditors).
+
+Uploads larger than 100 MB are refused before they are read (HTTP 413).
+
 ## Run the tests
 
 ```powershell

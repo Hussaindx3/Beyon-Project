@@ -9,7 +9,7 @@ from sqlalchemy import text
 
 from slowapi.errors import RateLimitExceeded
 
-from app import admin, auth
+from app import admin, auth, datasets, validation
 from app.config import settings
 from app.db import engine
 from app.ratelimit import limiter, too_many_requests
@@ -34,6 +34,31 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, too_many_requests)
 app.include_router(auth.router)
 app.include_router(admin.router)
+app.include_router(datasets.router)
+app.include_router(validation.router)
+app.add_middleware(datasets.UploadSizeLimit)
+
+
+def openapi_with_file_pickers() -> dict:
+    """The /docs page shows a file picker only for fields marked "format: binary".
+
+    FastAPI describes uploaded files the OpenAPI 3.1 way (contentMediaType), which
+    the bundled Swagger UI shows as plain text boxes; mark them as binary instead.
+    """
+    if app.openapi_schema:
+        return app.openapi_schema
+    schema = FastAPI.openapi(app)
+    for component in schema.get("components", {}).get("schemas", {}).values():
+        for prop in component.get("properties", {}).values():
+            for target in (prop, prop.get("items", {})):
+                if target.get("contentMediaType") == "application/octet-stream":
+                    target.pop("contentMediaType")
+                    target["format"] = "binary"
+    app.openapi_schema = schema
+    return schema
+
+
+app.openapi = openapi_with_file_pickers
 
 _REQUEST_PARTS = {"body", "query", "path", "header", "cookie"}
 

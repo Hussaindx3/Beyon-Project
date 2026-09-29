@@ -13,6 +13,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
+# The validation engine and its rule catalogue
+COPY quality ./quality
 COPY alembic.ini .
 COPY migrations ./migrations
 
