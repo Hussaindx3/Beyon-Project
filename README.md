@@ -119,6 +119,22 @@ Prints completeness and issue counts and saves them to `data/baseline.json` and
 `data/baseline.md`. These "before" numbers are compared with the "after cleaning" numbers
 at the end of the project.
 
+## Validate the data (rules VR-01 to VR-10)
+
+The rules live in `quality/rule_catalogue.yaml` (versioned configuration, not code):
+severity, thresholds and allowed values can be reviewed and changed there, and a
+rule can be switched off with `enabled: false`. The engine refuses to run if the
+catalogue is invalid, and records its SHA-256 fingerprint with every report.
+
+```powershell
+.venv\Scripts\python -m quality.validate --data data
+```
+
+This writes `data/validation_report.md` (summary per rule) and `data/validation_report.json`
+(every issue with its severity, message and suggested action). Because the synthetic
+data comes with an answer key, the report also shows each rule's recall and false alarms.
+On the seed-42 dataset every one of the 361 injected errors is found, with no false alarms.
+
 ## Run the tests
 
 ```powershell

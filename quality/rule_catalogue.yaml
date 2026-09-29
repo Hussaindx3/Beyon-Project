@@ -1,0 +1,152 @@
+# Validation rule catalogue (proposal section 11.2, requirement NFR-04)
+#
+# The rules live here, in versioned configuration, not in the code. Engineers can
+# review a rule, change a threshold or switch a rule off without redeploying.
+# Every change goes through a reviewed pull request, and each validation run
+# records the catalogue version and its SHA-256 fingerprint.
+#
+# Fields of each rule:
+#   id         VR-nn, unique
+#   name       short name shown in reports
+#   dimension  ISO/IEC 25012 quality dimension
+#   severity   High | Medium | Low
+#   check      which built-in check runs the rule (see quality/engine.py)
+#   enabled    false switches the rule off
+#   action     suggested next step, in plain language (NFR-03)
+#   params     settings for the check
+
+version: "1.0"
+updated: 2026-09-29
+
+rules:
+  - id: VR-01
+    name: Mandatory fields present
+    dimension: Completeness
+    severity: High
+    check: required_fields
+    enabled: true
+    action: Fill the missing value from an authoritative source (site survey or planning record) through a correction request.
+    params:
+      fields:
+        sites: [site_id, site_name, region, latitude, longitude, site_type, status, num_sectors, last_updated]
+        sectors: [sector_id, site_id, sector_number, azimuth]
+        cells: [cell_id, sector_id, technology, band, status]
+        equipment: [equipment_id, site_id, equipment_type, vendor, model, serial_number, supported_technologies, status]
+        controllers: [controller_id, controller_type, region, status]
+        transmission: [link_id, site_id, far_end_id, medium, capacity_mbps, status]
+
+  - id: VR-02
+    name: Coordinates inside Bahrain
+    dimension: Validity
+    severity: High
+    check: bounding_box
+    enabled: true
+    action: Check the coordinates against the site survey; they may have been typed wrongly or swapped.
+    params:
+      table: sites
+      latitude: latitude
+      longitude: longitude
+      min_latitude: 25.55
+      max_latitude: 26.35
+      min_longitude: 50.35
+      max_longitude: 50.85
+
+  - id: VR-03
+    name: Technology and band are allowed values
+    dimension: Validity
+    severity: Medium
+    check: allowed_values
+    enabled: true
+    action: Replace the value with one from the allowed list; confirm the correct value with the RAN engineer.
+    params:
+      table: cells
+      field: technology
+      allowed: ["2G", "3G", "4G", "5G"]
+      dependent_field: band
+      allowed_by_value:
+        "2G": ["900", "1800"]
+        "3G": ["2100"]
+        "4G": ["800", "1800", "2600"]
+        "5G": ["3500"]
+
+  - id: VR-04
+    name: Technology matches its controller
+    dimension: Consistency
+    severity: High
+    check: technology_controller
+    enabled: true
+    action: Link 2G cells to a BSC and 3G cells to an RNC; remove the controller from 4G and 5G cells.
+    params:
+      required_controller:
+        "2G": BSC
+        "3G": RNC
+        "4G": null
+        "5G": null
+
+  - id: VR-05
+    name: Declared sector count matches linked sectors
+    dimension: Consistency
+    severity: Medium
+    check: sector_count
+    enabled: true
+    action: Either correct the declared number of sectors or add the missing sector records.
+    params: {}
+
+  - id: VR-06
+    name: Every record points to an existing parent
+    dimension: Referential integrity
+    severity: High
+    check: references
+    enabled: true
+    action: Link the record to an existing parent, or confirm with the engineer whether it should be removed.
+    params:
+      links:
+        - {table: sectors, field: site_id, parent: sites, parent_field: site_id}
+        - {table: cells, field: sector_id, parent: sectors, parent_field: sector_id}
+        - {table: cells, field: controller_id, parent: controllers, parent_field: controller_id}
+        - {table: equipment, field: site_id, parent: sites, parent_field: site_id}
+        - {table: transmission, field: site_id, parent: sites, parent_field: site_id}
+
+  - id: VR-07
+    name: No duplicate sites
+    dimension: Uniqueness
+    severity: High
+    check: duplicate_sites
+    enabled: true
+    action: Confirm with the engineer which record is correct, then merge the two through a correction request.
+    params:
+      max_distance_m: 100
+
+  - id: VR-08
+    name: Identifiers follow the naming convention
+    dimension: Standardisation
+    severity: Low
+    check: naming
+    enabled: true
+    action: Rename the identifier to the agreed format; update linked records in the same correction.
+    params:
+      patterns:
+        - {table: sites, field: site_id, regex: "^BH-(CAP|MUH|NOR|SOU)-[0-9]{4}$", example: BH-CAP-0147}
+
+  - id: VR-09
+    name: Active site has working equipment
+    dimension: Currentness
+    severity: Medium
+    check: status_conflict
+    enabled: true
+    action: Check whether the site is really active; update either the site status or the equipment status.
+    params:
+      active_status: Active
+      retired_status: Decommissioned
+
+  - id: VR-10
+    name: Record reviewed recently
+    dimension: Currentness
+    severity: Low
+    check: stale_records
+    enabled: true
+    action: Ask the responsible engineer to review the record and confirm it is still correct.
+    params:
+      table: sites
+      field: last_updated
+      max_age_days: 730
