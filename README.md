@@ -148,6 +148,22 @@ In `/docs` (signed in as a RAN Engineer or Data Analyst):
 
 Uploads larger than 100 MB are refused before they are read (HTTP 413).
 
+## Correct the data (four-eyes rule)
+
+Raw uploaded data is never changed. A correction is a request that a **different**
+engineer must approve:
+
+1. `POST /corrections` (Engineer or Analyst): `update` a field, `exclude` a record (for
+   example the second copy of a duplicate site) or `rename` a site (its sectors, equipment
+   and links follow). A source reference and a justification are required.
+2. `POST /corrections/{id}/approve` or `/reject` (Engineer, never on their own request).
+3. `POST /validation/runs` with `{"batch_id": <id>, "apply_corrections": true}` checks the
+   data with the approved corrections applied, giving the "after" figures.
+
+The database itself refuses a self-approved correction, and a proposal cannot be edited
+once submitted. Data Analysts see only their own requests; precise coordinates and serial
+numbers are masked for every role except RAN Engineer.
+
 ## Run the tests
 
 ```powershell

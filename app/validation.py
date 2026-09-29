@@ -5,6 +5,10 @@ quality/rule_catalogue.yaml and stores each issue. The run records who started
 it, the reference date, and the catalogue version and SHA-256 fingerprint, so
 every result can be traced to the exact rules that produced it.
 
+With "apply_corrections": true, the approved corrections for the batch are laid
+over the raw data first (staging itself never changes), so the run shows what
+is left after cleaning: the "after" figures for EM-01 to EM-03.
+
 Runs are append-only for the API (INSERT and SELECT only). Issues can later
 change only their status, through the correction workflow.
 """
@@ -22,7 +26,9 @@ from app.auth import AuthContext
 from app.authz import require
 from app.db import get_connection
 from app.responses import FORBIDDEN, INVALID, NOT_FOUND, UNAUTHORIZED, UNAVAILABLE
-from app.schema import RAN_COLUMNS, load_batch, staging_tables, validation_issue, validation_run
+from app.schema import (RAN_COLUMNS, correction_request, load_batch, staging_tables, validation_issue,
+                        validation_run)
+from quality.corrections import apply_corrections
 from quality.engine import CatalogueError, load_catalogue, validate
 
 router = APIRouter(prefix="/validation", tags=["Validation"], responses={**UNAUTHORIZED, **FORBIDDEN, **INVALID})
@@ -33,6 +39,7 @@ logger = logging.getLogger("ran_api")
 class RunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     batch_id: int = Field(gt=0)
+    apply_corrections: bool = Field(False, description="Check the data with its approved corrections applied")
 
 
 class RunSummary(BaseModel):
@@ -43,6 +50,8 @@ class RunSummary(BaseModel):
     catalogue_version: str
     catalogue_sha256: str
     issue_count: int
+    kind: str = "raw"
+    corrections_applied: int = 0
     by_rule: dict[str, int] = {}
     by_severity: dict[str, int] = {}
 
@@ -81,6 +90,7 @@ def _summary(conn: Connection, run) -> RunSummary:
     return RunSummary(run_id=run["run_id"], batch_id=run["batch_id"], started_by=run["started_by"],
                       as_of=str(run["as_of"]), catalogue_version=run["catalogue_version"],
                       catalogue_sha256=run["catalogue_sha256"], issue_count=run["issue_count"],
+                      kind=run["kind"], corrections_applied=run["corrections_applied"],
                       by_rule=dict(sorted(by_rule.items())), by_severity=dict(by_severity))
 
 
@@ -89,6 +99,25 @@ def _get_run(conn: Connection, run_id: int):
     if run is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Validation run not found")
     return run
+
+
+def read_batch(conn: Connection, batch_id: int) -> dict:
+    """All rows of one batch, per table, in load order (values as stored: text or None)."""
+    tables = {}
+    for name, columns in RAN_COLUMNS.items():
+        table = staging_tables[name]
+        rows = conn.execute(select(*[table.c[col] for col in columns])
+                            .where(table.c.batch_id == batch_id).order_by(table.c.row_id)).mappings()
+        tables[name] = [dict(row) for row in rows]
+    return tables
+
+
+def approved_corrections(conn: Connection, batch_id: int) -> list:
+    """Approved corrections of a batch, in the order they were approved."""
+    rows = conn.execute(select(correction_request)
+                        .where(correction_request.c.batch_id == batch_id, correction_request.c.status == "approved")
+                        .order_by(correction_request.c.decided_at, correction_request.c.request_id)).mappings()
+    return [dict(row) for row in rows]
 
 
 @router.post("/runs", response_model=RunSummary, status_code=status.HTTP_201_CREATED,
@@ -104,18 +133,16 @@ def start_run(body: RunRequest, current: AuthContext = Depends(require("validati
         logger.exception("Rule catalogue could not be loaded")          # details in the server log only
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Rule catalogue unavailable")
 
-    tables = {}
-    for name, columns in RAN_COLUMNS.items():
-        table = staging_tables[name]
-        rows = conn.execute(select(*[table.c[col] for col in columns])
-                            .where(table.c.batch_id == body.batch_id).order_by(table.c.row_id)).mappings()
-        tables[name] = [dict(row) for row in rows]
+    tables, applied = read_batch(conn, body.batch_id), 0
+    if body.apply_corrections:
+        tables, applied = apply_corrections(tables, approved_corrections(conn, body.batch_id))
     as_of = datetime.now(timezone.utc).date()
     issues = validate(tables, catalogue, as_of)
 
     run_id = conn.execute(insert(validation_run).values(
         batch_id=body.batch_id, started_by=current.username, as_of=as_of,
         catalogue_version=catalogue.version, catalogue_sha256=catalogue.sha256, issue_count=len(issues),
+        kind="corrected" if body.apply_corrections else "raw", corrections_applied=applied,
     ).returning(validation_run.c.run_id)).scalar_one()
     if issues:
         conn.execute(insert(validation_issue), [{
@@ -124,8 +151,9 @@ def start_run(body: RunRequest, current: AuthContext = Depends(require("validati
             "message": i.message, "action": i.action, "related_id": i.related_id,
         } for i in issues])
     conn.commit()
-    security_log.info("validation_run run=%s batch=%s username=%s issues=%s catalogue=%s",
-                      run_id, body.batch_id, current.username, len(issues), catalogue.sha256[:12])
+    security_log.info("validation_run run=%s batch=%s kind=%s corrections=%s username=%s issues=%s catalogue=%s",
+                      run_id, body.batch_id, "corrected" if body.apply_corrections else "raw", applied,
+                      current.username, len(issues), catalogue.sha256[:12])
     return _summary(conn, _get_run(conn, run_id))
 
 
@@ -138,7 +166,8 @@ def list_runs(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)
                         .limit(limit).offset(offset)).mappings().all()
     return [RunSummary(run_id=r["run_id"], batch_id=r["batch_id"], started_by=r["started_by"],
                        as_of=str(r["as_of"]), catalogue_version=r["catalogue_version"],
-                       catalogue_sha256=r["catalogue_sha256"], issue_count=r["issue_count"]) for r in rows]
+                       catalogue_sha256=r["catalogue_sha256"], issue_count=r["issue_count"],
+                       kind=r["kind"], corrections_applied=r["corrections_applied"]) for r in rows]
 
 
 @router.get("/runs/{run_id}", response_model=RunSummary, responses=NOT_FOUND)
