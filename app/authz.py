@@ -8,6 +8,11 @@ Usage in an endpoint:
 The check runs on the server for every request (deny by default). A missing
 permission gives HTTP 403 with a generic message, and the denial is written to
 the security log without any request values.
+
+A user still on a temporary password gets 403 "Password change required" on
+every endpoint that uses this dependency, whatever their role (threat model
+F-09). Only the session endpoints (/auth/me, /auth/logout, /auth/change-password)
+stay open to them, so the one thing they can do is choose their own password.
 """
 import logging
 
@@ -19,6 +24,7 @@ from app.permissions import PERMISSIONS, is_allowed
 security_log = logging.getLogger("ran_security")
 
 NOT_ALLOWED = "Not allowed"
+CHANGE_PASSWORD_FIRST = "Password change required"
 
 
 def route_template(request: Request) -> str:
@@ -32,6 +38,10 @@ def require(permission: str):
         raise ValueError(f"Unknown permission '{permission}'")   # a typo must fail at start-up, not allow access
 
     def check(request: Request, current: AuthContext = Depends(get_current_user)) -> AuthContext:
+        if current.must_change_password:
+            security_log.warning("access_denied reason=password_change_required username=%s route=%s",
+                                 current.username, route_template(request))
+            raise HTTPException(status.HTTP_403_FORBIDDEN, CHANGE_PASSWORD_FIRST)
         if not is_allowed(current.role, permission):
             security_log.warning("access_denied username=%s role=%s permission=%s route=%s",
                                  current.username, current.role, permission, route_template(request))

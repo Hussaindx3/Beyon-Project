@@ -13,7 +13,9 @@ class InvalidRequest(BaseModel):
 
 UNAUTHORIZED = {401: {"model": ErrorMessage,
                       "description": "Not signed in, or the token is invalid, expired or revoked"}}
-FORBIDDEN = {403: {"model": ErrorMessage, "description": "Your role does not have the required permission"}}
+FORBIDDEN = {403: {"model": ErrorMessage,
+                   "description": "Your role does not have the required permission, "
+                                  "or you must first replace a temporary password"}}
 NOT_FOUND = {404: {"model": ErrorMessage, "description": "No such record"}}
 CONFLICT = {409: {"model": ErrorMessage, "description": "The record already exists"}}
 INVALID = {422: {"model": InvalidRequest,
