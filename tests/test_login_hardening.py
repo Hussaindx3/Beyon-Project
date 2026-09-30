@@ -1,14 +1,17 @@
 """Login hardening: rate limiting, password reset and change, documented error answers.
 
 Covers SR-02 (sessions end on password change), SR-03 and TC-13 (rate limiting),
-threat-model findings F-05 and F-07.
+threat-model findings F-05, F-07 and F-09 (temporary passwords).
 """
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from sqlalchemy import select, update
 
 from app.config import settings
 from app.main import app
+from app.schema import users
+from app.users import create_user
 from tests.test_auth import PASSWORD, bearer, client, db, login, signed  # noqa: F401
 from tests.test_rbac import ids, people, token_for  # noqa: F401
 from app.security import JWT_AUDIENCE, JWT_ISSUER
@@ -79,6 +82,69 @@ def test_admin_cannot_reset_own_password(client, people):
     admin_token = token_for(client, "admin1")
     admin_id = client.get("/auth/me", headers=bearer(admin_token)).json()["user_id"]
     assert client.post(f"/admin/users/{admin_id}/reset-password", headers=bearer(admin_token)).status_code == 403
+
+
+# --------------------------------------------------------------------------- temporary passwords (F-09)
+
+def reset(client, username: str) -> dict:
+    """Admin resets the account (the user ID is looked up by the admin, not by signing in as the user)."""
+    admin = bearer(token_for(client, "admin1"))
+    user_id = next(u["user_id"] for u in client.get("/admin/users", headers=admin).json() if u["username"] == username)
+    return client.post(f"/admin/users/{user_id}/reset-password", headers=admin).json()
+
+
+def test_temporary_password_only_lets_the_user_change_it(client, people, caplog):
+    """Found in manual testing: a temporary password could stay the user's password for ever."""
+    caplog.set_level("INFO", logger="ran_security")
+    issued = reset(client, "analyst1")
+    hours = (datetime.fromisoformat(issued["expires_at"]) - datetime.now(timezone.utc)).total_seconds() / 3600
+    assert settings.temp_password_hours - 0.1 < hours <= settings.temp_password_hours
+
+    signed_in = login(client, username="analyst1", password=issued["temporary_password"]).json()
+    assert signed_in["password_change_required"] is True
+    temp = bearer(signed_in["access_token"])
+    refused = client.get("/validation/runs", headers=temp)          # a route the role is normally allowed
+    assert refused.status_code == 403 and refused.json() == {"detail": "Password change required"}
+    assert any("access_denied reason=password_change_required username=analyst1 route=/validation/runs"
+               in r.getMessage() for r in caplog.records)
+    assert client.get("/auth/me", headers=temp).json()["must_change_password"] is True   # session routes stay open
+
+    body = {"current_password": issued["temporary_password"], "new_password": NEW_PASSWORD}
+    assert client.post("/auth/change-password", json=body, headers=temp).status_code == 204
+    after = login(client, username="analyst1", password=NEW_PASSWORD).json()
+    assert after["password_change_required"] is False
+    assert client.get("/validation/runs", headers=bearer(after["access_token"])).status_code == 200
+
+
+def test_temporary_password_cannot_be_kept_as_the_new_one(client, people):
+    issued = reset(client, "analyst1")
+    token = login(client, username="analyst1", password=issued["temporary_password"]).json()["access_token"]
+    body = {"current_password": issued["temporary_password"], "new_password": issued["temporary_password"]}
+    response = client.post("/auth/change-password", json=body, headers=bearer(token))
+    assert response.status_code == 422 and "different from the current password" in response.text
+
+
+def test_expired_temporary_password_no_longer_signs_in(client, people, db, caplog):
+    caplog.set_level("INFO", logger="ran_security")
+    issued = reset(client, "analyst1")
+    with db.connect() as conn:                                        # 25 hours later, still not changed
+        conn.execute(update(users).where(users.c.username == "analyst1")
+                     .values(temp_password_expires_at=datetime.now(timezone.utc) - timedelta(hours=1)))
+        conn.commit()
+    response = login(client, username="analyst1", password=issued["temporary_password"])
+    assert response.status_code == 401 and response.json() == {"detail": "Invalid username or password"}
+    assert any("login_failed reason=temporary_password_expired username=analyst1" in r.getMessage()
+               for r in caplog.records)
+    assert reset(client, "analyst1")["temporary_password"]           # the way back: a fresh reset
+
+
+def test_generated_accounts_start_with_a_temporary_password(db):
+    with db.connect() as conn:
+        create_user(conn, "newintern", "Intern", "a-generated-password-123", temporary=True)
+        create_user(conn, "ownadmin", "Admin", "an-operator-chosen-pass-1")
+        rows = dict(conn.execute(select(users.c.username, users.c.must_change_password)
+                                 .where(users.c.username.in_(["newintern", "ownadmin"]))).all())
+    assert rows == {"newintern": True, "ownadmin": False}
 
 
 # --------------------------------------------------------------------------- change own password

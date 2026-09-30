@@ -164,6 +164,9 @@ users = Table(
     Column("locked_until", DateTime(timezone=True)),
     # Tokens issued before this moment are refused (set when the password changes)
     Column("tokens_valid_after", DateTime(timezone=True)),
+    # Temporary password (set by an admin or generated): must be changed at first sign-in, before it expires
+    Column("must_change_password", Boolean, server_default="false", nullable=False),
+    Column("temp_password_expires_at", DateTime(timezone=True)),
     Column("created_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
     CheckConstraint("role IN ('Admin', 'RAN Engineer', 'Data Analyst', 'Auditor', 'Intern')",
                     name="ck_user_role"),

@@ -9,7 +9,10 @@ Security behaviour:
   changed role takes effect immediately, not when the token expires;
 * logout revokes the token (its ID is stored and refused from then on);
 * login is rate-limited per client address (HTTP 429), on top of the lockout;
-* changing a password signs the user out everywhere (older tokens are refused).
+* changing a password signs the user out everywhere (older tokens are refused);
+* a temporary password (set by an admin or generated) only lets the user change
+  it: every other endpoint answers 403 until they do, and after
+  TEMP_PASSWORD_HOURS it no longer signs in at all (threat model F-09).
 """
 import logging
 from datetime import datetime, timedelta, timezone
@@ -55,6 +58,7 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     expires_in: int
+    password_change_required: bool = False   # true: call /auth/change-password before anything else
 
 
 class CurrentUser(BaseModel):
@@ -65,12 +69,14 @@ class CurrentUser(BaseModel):
 
 class MeResponse(CurrentUser):
     permissions: list[str]
+    must_change_password: bool = False
 
 
 class AuthContext(CurrentUser):
     """The logged-in user plus details of the token used for this request."""
     jti: str
     expires_at: datetime
+    must_change_password: bool = False
 
 
 def _utc(value):
@@ -119,12 +125,21 @@ def login(request: Request, body: LoginRequest, conn: Connection = Depends(get_c
         security_log.warning("login_failed reason=%s username=%s attempt=%s", reason, body.username, attempts)
         raise _unauthorized(INVALID_LOGIN)
 
+    temp_expires = _utc(user["temp_password_expires_at"])
+    if user["must_change_password"] and temp_expires is not None and temp_expires <= now:
+        # Right password, but it was temporary and nobody replaced it in time: an admin must reset it
+        security_log.warning("login_failed reason=temporary_password_expired username=%s", body.username)
+        raise _unauthorized(INVALID_LOGIN)
+
     conn.execute(update(users).where(users.c.user_id == user["user_id"])
                  .values(failed_attempts=0, locked_until=None))
     conn.commit()
     token, _, _ = create_access_token(user["user_id"], user["username"], user["role"])
-    security_log.info("login_success username=%s role=%s", user["username"], user["role"])
-    return TokenResponse(access_token=token, expires_in=settings.jwt_expire_minutes * 60)
+    change_required = bool(user["must_change_password"])
+    security_log.info("login_success username=%s role=%s password_change_required=%s",
+                      user["username"], user["role"], str(change_required).lower())
+    return TokenResponse(access_token=token, expires_in=settings.jwt_expire_minutes * 60,
+                         password_change_required=change_required)
 
 
 def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(bearer),
@@ -148,14 +163,15 @@ def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(bearer)
         raise _unauthorized("Invalid or expired token")
     # The role always comes from the database, never only from the token
     return AuthContext(user_id=user["user_id"], username=user["username"], role=user["role"],
-                       jti=claims["jti"], expires_at=datetime.fromtimestamp(claims["exp"], tz=timezone.utc))
+                       jti=claims["jti"], expires_at=datetime.fromtimestamp(claims["exp"], tz=timezone.utc),
+                       must_change_password=bool(user["must_change_password"]))
 
 
 @router.get("/me", response_model=MeResponse, responses=UNAUTHORIZED)
 def me(current: AuthContext = Depends(get_current_user)) -> MeResponse:
     """The signed-in user, their role and every permission that role holds."""
     return MeResponse(user_id=current.user_id, username=current.username, role=current.role,
-                      permissions=permissions_for(current.role))
+                      permissions=permissions_for(current.role), must_change_password=current.must_change_password)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT, responses=UNAUTHORIZED)
@@ -185,7 +201,8 @@ def change_password(request: Request, body: PasswordChange,
     if problems:
         raise HTTPException(422, "Password does not meet the policy: " + "; ".join(problems))
     conn.execute(update(users).where(users.c.user_id == current.user_id).values(
-        password_hash=hash_password(body.new_password), tokens_valid_after=sessions_cutoff()))
+        password_hash=hash_password(body.new_password), tokens_valid_after=sessions_cutoff(),
+        must_change_password=False, temp_password_expires_at=None))
     conn.commit()
     security_log.info("password_changed username=%s", current.username)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

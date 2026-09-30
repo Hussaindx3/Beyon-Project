@@ -63,7 +63,8 @@ account is used only by the `migrate` service.
 
 ```powershell
 # Create a user (roles: Admin, "RAN Engineer", "Data Analyst", Auditor, Intern).
-# --generate creates a strong random password and shows it once.
+# --generate creates a strong random password and shows it once. It is temporary:
+# the user must change it at first sign-in, within 24 hours.
 docker compose exec api python -m app.users create --username eng1 --role "RAN Engineer" --generate
 ```
 
@@ -92,7 +93,13 @@ docker compose exec api python -m app.users create --username admin1 --role Admi
 After that, the Admin manages accounts through the API (`/admin/users`: list, create,
 disable, enable, unlock, reset password, change role). A reset gives a random temporary
 password shown once; the user then chooses their own with `POST /auth/change-password`.
-Changing or resetting a password ends every older session of that user. An Admin can never change their own role or disable
+Changing or resetting a password ends every older session of that user.
+
+Temporary passwords (a reset, an account created by an Admin, or `--generate`) must be
+changed before anything else: the login answer says `"password_change_required": true`,
+and every other endpoint answers 403 "Password change required" until the user calls
+`POST /auth/change-password`. A temporary password that is not changed within 24 hours
+(`TEMP_PASSWORD_HOURS`) no longer signs in; the Admin must reset it again (finding F-09). An Admin can never change their own role or disable
 their own account (separation of duties), and every admin action is logged.
 
 ## Generate synthetic data

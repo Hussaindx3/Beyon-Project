@@ -149,8 +149,11 @@ def test_admin_creates_a_user_who_can_sign_in(client, people):
     admin = bearer(token_for(client, "admin1"))
     response = client.post("/admin/users", json=NEW_USER, headers=admin)
     assert response.status_code == 201
-    assert response.json()["role"] == "Intern" and "password" not in response.text
-    assert login(client, username="newuser", password=NEW_USER["password"]).status_code == 200
+    created = response.json()
+    assert created["role"] == "Intern" and created["must_change_password"] is True
+    assert NEW_USER["password"] not in response.text and "hash" not in response.text and "$argon2" not in response.text
+    signed_in = login(client, username="newuser", password=NEW_USER["password"])
+    assert signed_in.status_code == 200 and signed_in.json()["password_change_required"] is True
 
 
 def test_duplicate_username_is_rejected(client, people):
@@ -218,7 +221,8 @@ def test_admin_cannot_change_own_role_or_disable_self(client, people, caplog):
 def test_user_list_never_contains_password_hashes(client, people):
     response = client.get("/admin/users", headers=bearer(token_for(client, "admin1")))
     assert response.status_code == 200 and len(response.json()) == 5
-    assert "argon2" not in response.text and "password" not in response.text
+    assert "argon2" not in response.text and "password_hash" not in response.text
+    assert set(response.json()[0]) == {"user_id", "username", "role", "is_active", "locked", "must_change_password"}
 
 
 def test_unknown_user_gives_404(client, people):
