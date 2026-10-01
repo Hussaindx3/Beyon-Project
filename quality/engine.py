@@ -67,6 +67,7 @@ class Rule(BaseModel):
     severity: Literal["High", "Medium", "Low"]
     check: str
     enabled: bool = True
+    blocks_publication: bool          # required: every rule must say whether it stops publication
     action: str = Field(min_length=10, max_length=300)
     params: dict = {}
 

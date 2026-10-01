@@ -12,11 +12,15 @@
 #   severity   High | Medium | Low
 #   check      which built-in check runs the rule (see quality/engine.py)
 #   enabled    false switches the rule off
+#   blocks_publication
+#              true: a record with this issue (and every record that depends on it)
+#              is held back from the trusted core tables; false: published with a warning.
+#              Required for every rule, so a forgotten setting refuses the catalogue.
 #   action     suggested next step, in plain language (NFR-03)
 #   params     settings for the check
 
-version: "1.0"
-updated: 2026-09-29
+version: "1.1"
+updated: 2026-10-01
 
 rules:
   - id: VR-01
@@ -25,6 +29,7 @@ rules:
     severity: High
     check: required_fields
     enabled: true
+    blocks_publication: true
     action: Fill the missing value from an authoritative source (site survey or planning record) through a correction request.
     params:
       fields:
@@ -41,6 +46,7 @@ rules:
     severity: High
     check: bounding_box
     enabled: true
+    blocks_publication: true
     action: Check the coordinates against the site survey; they may have been typed wrongly or swapped.
     params:
       table: sites
@@ -57,6 +63,7 @@ rules:
     severity: Medium
     check: allowed_values
     enabled: true
+    blocks_publication: true
     action: Replace the value with one from the allowed list; confirm the correct value with the RAN engineer.
     params:
       table: cells
@@ -75,6 +82,7 @@ rules:
     severity: High
     check: technology_controller
     enabled: true
+    blocks_publication: true
     action: Link 2G cells to a BSC and 3G cells to an RNC; remove the controller from 4G and 5G cells.
     params:
       required_controller:
@@ -89,6 +97,7 @@ rules:
     severity: Medium
     check: sector_count
     enabled: true
+    blocks_publication: false
     action: Either correct the declared number of sectors or add the missing sector records.
     params: {}
 
@@ -98,6 +107,7 @@ rules:
     severity: High
     check: references
     enabled: true
+    blocks_publication: true
     action: Link the record to an existing parent, or confirm with the engineer whether it should be removed.
     params:
       links:
@@ -113,6 +123,7 @@ rules:
     severity: High
     check: duplicate_sites
     enabled: true
+    blocks_publication: true
     action: Confirm with the engineer which record is correct, then merge the two through a correction request.
     params:
       max_distance_m: 100
@@ -123,6 +134,7 @@ rules:
     severity: Low
     check: naming
     enabled: true
+    blocks_publication: true
     action: Rename the identifier to the agreed format; update linked records in the same correction.
     params:
       patterns:
@@ -134,6 +146,7 @@ rules:
     severity: Medium
     check: status_conflict
     enabled: true
+    blocks_publication: false
     action: Check whether the site is really active; update either the site status or the equipment status.
     params:
       active_status: Active
@@ -145,6 +158,7 @@ rules:
     severity: Low
     check: stale_records
     enabled: true
+    blocks_publication: false
     action: Ask the responsible engineer to review the record and confirm it is still correct.
     params:
       table: sites

@@ -79,7 +79,7 @@ role is always read from the database. Security events are written to the API lo
 
 ## Roles and permissions
 
-Five roles (Admin, RAN Engineer, Data Analyst, Auditor, Intern) and 20 permissions are
+Five roles (Admin, RAN Engineer, Data Analyst, Auditor, Intern) and 21 permissions are
 defined in `app/permissions.py`, the single source of truth for the RBAC table in
 `docs/design_spec.md`. Every endpoint is protected by one dependency, `require("<permission>")`;
 anything not listed is denied (HTTP 403) and the denial is logged. `GET /auth/me` shows
@@ -170,6 +170,24 @@ engineer must approve:
 The database itself refuses a self-approved correction, and a proposal cannot be edited
 once submitted. Data Analysts see only their own requests; precise coordinates and serial
 numbers are masked for every role except RAN Engineer.
+
+## Publish to the trusted tables (core)
+
+After reviewing a corrected run, a RAN Engineer publishes it:
+
+1. `POST /publications` with `{"run_id": <id of the corrected run>}`.
+2. Records with a blocking issue (rules marked `blocks_publication: true` in the catalogue:
+   VR-01 to VR-04 and VR-06 to VR-08), duplicate IDs or values that `core` would refuse are
+   **held back**, together with every record that depends on them. Warnings (VR-05, VR-09,
+   VR-10) do not stop a record.
+3. The answer shows how many records were published and held back per table, the reasons,
+   and the before/after figures (completeness, duplicate sites, issues: EM-01 to EM-03).
+4. `GET /publications/{id}/held-back?reason=VR-02` lists what was held back and why;
+   `GET /sites` shows the published sites (coordinates masked unless you are a RAN Engineer).
+
+Publication is refused (HTTP 409) if the rules or the approved corrections changed since
+the run, or if the run was already published, so what was reviewed is exactly what is
+published. It is all or nothing: if the database refuses one record, nothing is published.
 
 ## Run the tests
 

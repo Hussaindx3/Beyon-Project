@@ -25,6 +25,7 @@ PERMISSIONS: dict[str, frozenset] = {
     "corrections:propose":   frozenset({ENGINEER, ANALYST}),
     "corrections:read":      frozenset({ENGINEER, ANALYST, AUDITOR}),  # Analyst: own requests only
     "corrections:approve":   frozenset({ENGINEER}),                    # never own request (SoD-1)
+    "core:publish":          frozenset({ENGINEER}),                    # move reviewed data into core
     # Integrity, audit and security monitoring
     "integrity:verify":      frozenset({ADMIN, AUDITOR}),
     "integrity:read_alerts": frozenset({ADMIN, AUDITOR}),

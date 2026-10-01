@@ -13,8 +13,9 @@ from sqlalchemy.pool import StaticPool
 from app.config import settings
 from app.db import get_connection
 from app.main import app
-from app.schema import (correction_request, load_batch, revoked_tokens, staging_tables, users,
-                        validation_issue, validation_run)
+from app.schema import (cells, controllers, correction_request, equipment, load_batch, publication,
+                        publication_holdback, revoked_tokens, sectors, sites, staging_tables, transmission,
+                        users, validation_issue, validation_run)
 from app.security import JWT_AUDIENCE, JWT_ISSUER, create_access_token
 from app.users import create_user
 
@@ -29,9 +30,12 @@ def db():
     def attach_schema(dbapi_connection, _):
         dbapi_connection.execute("ATTACH DATABASE ':memory:' AS app")
         dbapi_connection.execute("ATTACH DATABASE ':memory:' AS staging")
+        dbapi_connection.execute("ATTACH DATABASE ':memory:' AS core")
 
     users.metadata.create_all(engine, tables=[users, revoked_tokens, load_batch, *staging_tables.values(),
-                                              validation_run, validation_issue, correction_request])
+                                              validation_run, validation_issue, correction_request,
+                                              controllers, sites, sectors, cells, equipment, transmission,
+                                              publication, publication_holdback])
 
     def override():
         with engine.connect() as conn:
