@@ -3,10 +3,10 @@
 # Key separation (threat model F-01): values come from the local .env file, but
 # each service receives ONLY the secrets it needs.
 #
-#   service   admin DB password   app DB password   JWT signing key
-#   db               yes                 -                  -
-#   migrate          yes                yes                 -
-#   api               -                 yes                yes
+#   service   admin DB password   app DB password   JWT signing key   record seal key
+#   db               yes                 -                  -                 -
+#   migrate          yes                yes                 -                 -
+#   api               -                 yes                yes               yes
 services:
 
   db:
@@ -53,6 +53,9 @@ services:
       APP_DB_USER: ${APP_DB_USER:-ran_app}
       APP_DB_PASSWORD: ${APP_DB_PASSWORD}
       JWT_SECRET: ${JWT_SECRET}
+      # Integrity seal key: required; the database never sees it (see .env.example)
+      RECORD_HMAC_KEY: ${RECORD_HMAC_KEY:?RECORD_HMAC_KEY is missing in .env - see .env.example}
+      RECORD_HMAC_KEY_ID: ${RECORD_HMAC_KEY_ID:-k1}
       ENABLE_DOCS: ${ENABLE_DOCS:-false}
       LOGIN_RATE_LIMIT: ${LOGIN_RATE_LIMIT:-10/minute}
     depends_on:

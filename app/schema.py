@@ -14,7 +14,7 @@ from sqlalchemy import (JSON, BigInteger, Boolean, CheckConstraint, Column, Date
                         ForeignKey, Identity, Index, Integer, MetaData, Numeric, SmallInteger,
                         String, Table, Text, func)
 
-STAGING, CORE, APP = "staging", "core", "app"
+STAGING, CORE, APP, AUDIT = "staging", "core", "app", "audit"
 metadata = MetaData()
 
 # 64-bit IDs in PostgreSQL; plain INTEGER in the SQLite test database so IDs still auto-increment
@@ -162,6 +162,10 @@ transmission = Table(
     schema=CORE,
 )
 
+# The six trusted tables by name, parents first (the order records are published in)
+core_tables = {"controllers": controllers, "sites": sites, "sectors": sectors, "cells": cells,
+               "equipment": equipment, "transmission": transmission}
+
 # --------------------------------------------------------------------------- app (users)
 
 ROLES = ("Admin", "RAN Engineer", "Data Analyst", "Auditor", "Intern")
@@ -295,4 +299,55 @@ publication_holdback = Table(
     Column("reasons", Text, nullable=False),               # rule IDs and codes only, never data values
     Index("ix_holdback_publication_table", "publication_id", "table_name"),
     schema=APP,
+)
+
+
+# --------------------------------------------------------------------------- audit (evidence)
+# Append-only for the API: INSERT and SELECT only, and a trigger refuses UPDATE, DELETE and
+# TRUNCATE even for an account that was given more rights by mistake (SoD-3, SR-07).
+
+# Integrity seal (SR-06): HMAC-SHA256 of a record's content, made with a key the database never
+# sees. A record changed outside the publication process no longer matches its latest seal.
+integrity_seal = Table(
+    "integrity_seal", metadata,
+    Column("seal_id", BigId, Identity(), primary_key=True),
+    Column("table_name", String(20), nullable=False),
+    Column("record_id", Text, nullable=False),
+    Column("publication_id", BigInteger),                  # the publication that wrote this version
+    Column("algorithm", String(20), nullable=False, server_default="HMAC-SHA256"),
+    Column("key_id", String(20), nullable=False),
+    Column("digest", String(64), nullable=False),
+    Column("sealed_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
+    Index("ix_seal_record", "table_name", "record_id", "seal_id"),
+    schema=AUDIT,
+)
+
+# One verification sweep over every trusted record, and what it found
+integrity_check = Table(
+    "integrity_check", metadata,
+    Column("check_id", BigId, Identity(), primary_key=True),
+    Column("started_by", String(50), nullable=False),
+    Column("checked_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
+    Column("key_id", String(20), nullable=False),
+    Column("records_checked", Integer, nullable=False),
+    Column("verified", Integer, nullable=False),
+    Column("mismatched", Integer, nullable=False),          # changed after sealing
+    Column("unsealed", Integer, nullable=False),            # in core without any seal
+    Column("missing", Integer, nullable=False),             # sealed, but no longer in core
+    Column("unknown_key", Integer, nullable=False),         # sealed with a key this API does not hold
+    schema=AUDIT,
+)
+
+integrity_alert = Table(
+    "integrity_alert", metadata,
+    Column("alert_id", BigId, Identity(), primary_key=True),
+    Column("check_id", BigInteger, ForeignKey(f"{AUDIT}.integrity_check.check_id")),   # empty: found on read
+    Column("table_name", String(20), nullable=False),
+    Column("record_id", Text, nullable=False),
+    Column("kind", String(20), nullable=False),
+    Column("detected_by", String(50), nullable=False),
+    Column("detected_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
+    CheckConstraint("kind IN ('mismatch', 'unsealed', 'missing', 'unknown_key')", name="ck_alert_kind"),
+    Index("ix_alert_check", "check_id", "kind"),
+    schema=AUDIT,
 )

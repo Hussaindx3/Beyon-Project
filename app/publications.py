@@ -14,6 +14,8 @@ Security behaviour:
 * all or nothing: one database transaction; if the database refuses anything,
   nothing at all is published;
 * the publication record and its held-back list are insert-only for the API;
+* every published record is sealed (HMAC-SHA256) in the same transaction, so any
+  later change outside publication is detected (see app/integrity.py);
 * the raw upload in staging is never changed.
 """
 import logging
@@ -30,9 +32,9 @@ from sqlalchemy.exc import DBAPIError
 from app.auth import AuthContext
 from app.authz import require
 from app.db import get_connection
-from app.responses import CONFLICT, FORBIDDEN, INVALID, NOT_FOUND, UNAUTHORIZED, UNAVAILABLE
-from app.schema import (RAN_COLUMNS, controllers, cells, equipment, publication, publication_holdback,
-                        sectors, sites, transmission, validation_run)
+from app.integrity import seal_publication
+from app.responses import FORBIDDEN, INVALID, NOT_FOUND, UNAUTHORIZED, UNAVAILABLE, ErrorMessage
+from app.schema import RAN_COLUMNS, core_tables, publication, publication_holdback, validation_run
 from app.validation import approved_corrections, read_batch
 from quality.corrections import apply_corrections
 from quality.engine import PRIMARY_KEY, CatalogueError, load_catalogue, validate
@@ -43,8 +45,9 @@ router = APIRouter(prefix="/publications", tags=["Publication"],
 security_log = logging.getLogger("ran_security")
 logger = logging.getLogger("ran_api")
 
-CORE_TABLES = {"controllers": controllers, "sites": sites, "sectors": sectors, "cells": cells,
-               "equipment": equipment, "transmission": transmission}
+REFUSED = {409: {"model": ErrorMessage,
+                  "description": "Refused: the run was already published, the rules or approved corrections "
+                                 "changed since the run, or the database refused a record (nothing published)"}}
 
 
 class PublishRequest(BaseModel):
@@ -129,7 +132,7 @@ def _upsert(conn: Connection, table, rows: list) -> None:
 
 
 @router.post("", response_model=PublicationOut, status_code=status.HTTP_201_CREATED,
-             responses={**NOT_FOUND, **CONFLICT, **UNAVAILABLE})
+             responses={**NOT_FOUND, **REFUSED, **UNAVAILABLE})
 def publish(body: PublishRequest, current: AuthContext = Depends(require("core:publish")),
             conn: Connection = Depends(get_connection)) -> PublicationOut:
     """Publish a reviewed corrected run into core. Blocked records are held back and listed."""
@@ -162,7 +165,7 @@ def publish(body: PublishRequest, current: AuthContext = Depends(require("core:p
                       body.run_id, current)
 
     blocking = {rule.id for rule in catalogue.rules if rule.enabled and rule.blocks_publication}
-    existing = {name: set(conn.execute(select(CORE_TABLES[name].c[PRIMARY_KEY[name]])).scalars())
+    existing = {name: set(conn.execute(select(core_tables[name].c[PRIMARY_KEY[name]])).scalars())
                 for name in ("controllers", "sites", "sectors")}
     plan = plan_publication(corrected, issues, blocking, existing)
 
@@ -187,8 +190,9 @@ def publish(body: PublishRequest, current: AuthContext = Depends(require("core:p
             by_table=plan.counts(), held_back_reasons=plan.reasons(), metrics=metrics.model_dump(),
         ).returning(publication.c.publication_id)).scalar_one()
         for name in PUBLISH_ORDER:                                    # parents first
-            _upsert(conn, CORE_TABLES[name], [{**row, "last_publication_id": publication_id}
+            _upsert(conn, core_tables[name], [{**row, "last_publication_id": publication_id}
                                               for row in plan.rows.get(name, [])])
+        sealed = seal_publication(conn, publication_id)              # same transaction: sealed or nothing
         if plan.held_back:
             conn.execute(insert(publication_holdback), [
                 {"publication_id": publication_id, "table_name": table, "record_id": rid, "reasons": reasons}
@@ -200,9 +204,9 @@ def publish(body: PublishRequest, current: AuthContext = Depends(require("core:p
         security_log.warning("publication_failed run=%s username=%s", body.run_id, current.username)
         raise HTTPException(status.HTTP_409_CONFLICT, "The database refused the publication; nothing was changed")
 
-    security_log.info("publication id=%s run=%s batch=%s published=%s held_back=%s username=%s catalogue=%s",
-                      publication_id, body.run_id, run["batch_id"], published_count, len(plan.held_back),
-                      current.username, catalogue.sha256[:12])
+    security_log.info("publication id=%s run=%s batch=%s published=%s held_back=%s sealed=%s username=%s "
+                      "catalogue=%s", publication_id, body.run_id, run["batch_id"], published_count,
+                      len(plan.held_back), sealed, current.username, catalogue.sha256[:12])
     return _out(_get(conn, publication_id))
 
 

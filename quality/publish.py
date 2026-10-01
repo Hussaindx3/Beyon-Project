@@ -21,7 +21,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from quality.engine import PRIMARY_KEY, as_float, as_int, blank, record_id
 
@@ -64,7 +64,7 @@ class CoreField:
             number = as_float(raw)
             if number is None or not self.low <= number <= self.high:
                 raise ValueError("out of range")
-            return Decimal(str(raw)).quantize(Decimal("0.000001"))
+            return Decimal(str(raw)).quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)   # as PostgreSQL rounds
         if self.kind == "date":
             return date.fromisoformat(str(raw))
         text = str(raw)

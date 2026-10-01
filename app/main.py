@@ -9,7 +9,7 @@ from sqlalchemy import text
 
 from slowapi.errors import RateLimitExceeded
 
-from app import admin, auth, corrections, datasets, publications, sites, validation
+from app import admin, auth, corrections, datasets, integrity, publications, sites, validation
 from app.config import settings
 from app.db import engine
 from app.ratelimit import limiter, too_many_requests
@@ -20,8 +20,9 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 logger = logging.getLogger("ran_api")
 security_log = logging.getLogger("ran_security")
 
-# Fail fast: the API must never start without its token signing key
+# Fail fast: the API must never start without its token signing key or its record seal key
 settings.jwt_signing_key()
+settings.record_signing_key()
 
 app = FastAPI(
     title="RAN Data Security Framework",
@@ -39,6 +40,7 @@ app.include_router(validation.router)
 app.include_router(corrections.router)
 app.include_router(publications.router)
 app.include_router(sites.router)
+app.include_router(integrity.router)
 app.add_middleware(datasets.UploadSizeLimit)
 
 

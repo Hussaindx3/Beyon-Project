@@ -39,6 +39,25 @@ def test_migrate_service_does_not_receive_token_key():
     assert "JWT_SECRET" not in compose_service("migrate")["environment"]
 
 
+def test_record_seal_key_goes_only_to_the_api():
+    """Key separation (SR-06): the database and the migration job never receive the seal key."""
+    services = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]
+    holders = {name for name, svc in services.items() if "RECORD_HMAC_KEY" in svc.get("environment", {})}
+    assert holders == {"api"}
+    assert ":?" in services["api"]["environment"]["RECORD_HMAC_KEY"]       # compose refuses to start without it
+
+
+def test_record_seal_key_must_be_long_and_separate(monkeypatch):
+    base = dict(_env_file=None, postgres_db="randb", app_db_password="x" * 20, jwt_secret="j" * 40)
+    with pytest.raises(ValidationError, match="RECORD_HMAC_KEY must be at least 32"):
+        Settings(**base, record_hmac_key="short")
+    with pytest.raises(ValidationError, match="different from JWT_SECRET"):
+        Settings(**base, record_hmac_key="j" * 40)
+    monkeypatch.delenv("RECORD_HMAC_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="RECORD_HMAC_KEY is not set"):
+        Settings(**base).record_signing_key()
+
+
 def test_settings_without_admin_credentials_refuse_admin_access(monkeypatch):
     monkeypatch.delenv("POSTGRES_USER", raising=False)
     monkeypatch.delenv("POSTGRES_PASSWORD", raising=False)
