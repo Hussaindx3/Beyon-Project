@@ -38,6 +38,11 @@ CHECKS = [
      "INSERT INTO app.correction_request (batch_id, table_name, record_id, action, source_reference, "
      "justification, proposed_by, status, decided_by) SELECT max(batch_id), 'sites', 'X', 'exclude', "
      "'check', 'check', 'same', 'approved', 'same' FROM staging.load_batch", False),
+    ("Change a publication record",             "UPDATE app.publication SET records_published = 0", False),
+    ("Delete the held-back list",               "DELETE FROM app.publication_holdback", False),
+    ("Store a site that breaks a core rule",
+     "INSERT INTO core.sites (site_id, site_name, region, latitude, longitude, site_type, status, num_sectors, "
+     "last_updated) VALUES ('bad_id_1', 'x', 'Capital', 26.2, 50.6, 'Macro', 'Active', 1, current_date)", False),
 ]
 
 

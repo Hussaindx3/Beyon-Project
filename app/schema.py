@@ -10,7 +10,7 @@ The database has three areas ("schemas"):
 
 Keeping raw and clean data apart means bad data never reaches the trusted tables.
 """
-from sqlalchemy import (BigInteger, Boolean, CheckConstraint, Column, Date, DateTime,
+from sqlalchemy import (JSON, BigInteger, Boolean, CheckConstraint, Column, Date, DateTime,
                         ForeignKey, Identity, Index, Integer, MetaData, Numeric, SmallInteger,
                         String, Table, Text, func)
 
@@ -59,6 +59,11 @@ staging_tables = {
 
 REGIONS = "('Capital', 'Muharraq', 'Northern', 'Southern')"
 
+
+def published_in() -> Column:
+    """Which publication last wrote the record (traceability back to the run, batch and rules)."""
+    return Column("last_publication_id", BigInteger)
+
 controllers = Table(
     "controllers", metadata,
     Column("controller_id", String(20), primary_key=True),
@@ -67,6 +72,7 @@ controllers = Table(
     Column("status", String(20), nullable=False),
     CheckConstraint("controller_type IN ('BSC', 'RNC')", name="ck_controller_type"),
     CheckConstraint(f"region IN {REGIONS}", name="ck_controller_region"),
+    published_in(),
     schema=CORE,
 )
 
@@ -82,13 +88,16 @@ sites = Table(
     Column("num_sectors", SmallInteger, nullable=False),
     Column("on_air_date", Date),
     Column("last_updated", Date, nullable=False),
-    CheckConstraint("site_id ~ '^BH-(CAP|MUH|NOR|SOU)-[0-9]{4}$'", name="ck_site_id_format"),
+    # Regular expressions are PostgreSQL syntax; the in-memory test database skips this one check
+    CheckConstraint("site_id ~ '^BH-(CAP|MUH|NOR|SOU)-[0-9]{4}$'", name="ck_site_id_format")
+    .ddl_if(dialect="postgresql"),
     CheckConstraint(f"region IN {REGIONS}", name="ck_site_region"),
     CheckConstraint("latitude BETWEEN 25.55 AND 26.35 AND longitude BETWEEN 50.35 AND 50.85",
                     name="ck_site_in_bahrain"),
     CheckConstraint("site_type IN ('Macro', 'Micro', 'Indoor', 'Small Cell')", name="ck_site_type"),
     CheckConstraint("status IN ('Planned', 'Active', 'Decommissioned')", name="ck_site_status"),
     CheckConstraint("num_sectors BETWEEN 1 AND 4", name="ck_site_num_sectors"),
+    published_in(),
     schema=CORE,
 )
 
@@ -100,6 +109,7 @@ sectors = Table(
     Column("azimuth", SmallInteger, nullable=False),
     CheckConstraint("sector_number BETWEEN 1 AND 4", name="ck_sector_number"),
     CheckConstraint("azimuth BETWEEN 0 AND 359", name="ck_sector_azimuth"),
+    published_in(),
     schema=CORE,
 )
 
@@ -117,6 +127,7 @@ cells = Table(
                     "(technology IN ('4G', '5G') AND controller_id IS NULL)",
                     name="ck_cell_controller_rule"),
     CheckConstraint("status IN ('Active', 'Locked', 'Decommissioned')", name="ck_cell_status"),
+    published_in(),
     schema=CORE,
 )
 
@@ -132,6 +143,7 @@ equipment = Table(
     Column("status", String(20), nullable=False),
     CheckConstraint("equipment_type IN ('Baseband', 'Radio Unit', 'Antenna')", name="ck_equipment_type"),
     CheckConstraint("status IN ('Active', 'Spare', 'Decommissioned')", name="ck_equipment_status"),
+    published_in(),
     schema=CORE,
 )
 
@@ -146,6 +158,7 @@ transmission = Table(
     CheckConstraint("medium IN ('Fibre', 'Microwave')", name="ck_tx_medium"),
     CheckConstraint("capacity_mbps BETWEEN 100 AND 10000", name="ck_tx_capacity"),
     CheckConstraint("status IN ('Active', 'Decommissioned')", name="ck_tx_status"),
+    published_in(),
     schema=CORE,
 )
 
@@ -248,5 +261,38 @@ correction_request = Table(
     # Four-eyes rule (SoD-1) enforced by the database itself, not only by the API
     CheckConstraint("decided_by IS NULL OR decided_by <> proposed_by", name="ck_correction_four_eyes"),
     Index("ix_correction_batch_status", "batch_id", "status"),
+    schema=APP,
+)
+
+
+# Publication (moving checked, corrected data into core). One row per publication, never
+# changed afterwards; the records that were held back are listed with their reasons.
+publication = Table(
+    "publication", metadata,
+    Column("publication_id", BigId, Identity(), primary_key=True),
+    Column("run_id", BigInteger, ForeignKey(f"{APP}.validation_run.run_id"), nullable=False,
+           unique=True),                                   # a reviewed run is published at most once
+    Column("batch_id", BigInteger, nullable=False),
+    Column("published_by", String(50), nullable=False),
+    Column("published_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
+    Column("catalogue_version", String(20), nullable=False),
+    Column("catalogue_sha256", String(64), nullable=False),
+    Column("corrections_applied", Integer, nullable=False),
+    Column("records_published", Integer, nullable=False),
+    Column("records_held_back", Integer, nullable=False),
+    Column("by_table", JSON, nullable=False),               # {table: {published, held_back}}
+    Column("held_back_reasons", JSON, nullable=False),      # {reason: count}
+    Column("metrics", JSON, nullable=False),                # before/after figures (EM-01 to EM-03)
+    schema=APP,
+)
+
+publication_holdback = Table(
+    "publication_holdback", metadata,
+    Column("holdback_id", BigId, Identity(), primary_key=True),
+    Column("publication_id", BigInteger, ForeignKey(f"{APP}.publication.publication_id"), nullable=False),
+    Column("table_name", String(20), nullable=False),
+    Column("record_id", Text, nullable=False),
+    Column("reasons", Text, nullable=False),               # rule IDs and codes only, never data values
+    Index("ix_holdback_publication_table", "publication_id", "table_name"),
     schema=APP,
 )

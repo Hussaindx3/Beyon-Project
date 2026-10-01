@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.8 draft, 30 September 2026 (F-09 fixed: temporary passwords must be changed and expire) |
+| **Version** | 0.9 draft, 1 October 2026 (publication to `core` behind a quality gate; sites endpoint with masking) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Method** | Data-flow diagram + STRIDE per element (Shostack, 2014), risk rating by likelihood × impact |
 
@@ -164,7 +164,7 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 
 | ID | Element | Threat | Controls | Refs | Risk |
 |---|---|---|---|---|---|
-| T-07 | API → `core` | Unauthorised role changes RAN records through the API | CHECK constraints reject invalid values (done). Central deny-by-default RBAC (W4) | SR-04 · TC-04, TC-05 | M/H **High** |
+| T-07 | API → `core` | Unauthorised role changes RAN records through the API | No endpoint edits `core` directly: records reach it only through publication (Engineer only, `core:publish`) of approved corrections; central deny-by-default RBAC; CHECK constraints reject invalid values (done, tested) | SR-04 · TC-04, TC-05 | M/H **High** |
 | T-08 | `core` tables | Records changed directly in the database, bypassing the API | `ran_app` has no DDL, DELETE or TRUNCATE (done, `db_checks`). HMAC-SHA256 digest per record, key outside the database, verified on read and by sweep (W5) | SR-06 · TC-07 | M/H **High** |
 | T-09 | `staging` tables | Raw imported data edited to hide what was originally received | Staging is insert-only for `ran_app`: UPDATE, DELETE and TRUNCATE refused (done, `db_checks`) | SR-16 | L/M **Low** |
 | T-10 | DF-8 evidence | Security or audit evidence altered or deleted | Today only the container log (see F-04). Append-only audit table (privileges + trigger), HMAC hash chain, external anchors (W5) | SR-07 · TC-08, TC-09 | M/H **High** |
@@ -172,6 +172,7 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 | T-12 | DF-3, DF-4 | SQL injection through parameters or file content | SQLAlchemy Core with bound parameters only; no SQL text built from input (done). Bandit and ZAP (W7) | SR-11 · TC-12 | M/H **High** |
 | T-13 | Build | Compromised or vulnerable dependency or base image | Pinned versions; official slim image (done). pip-audit (W7) | SR-15 | L/H **Med** |
 | T-14 | API container | Code running inside the API uses the administrator password to change schemas, roles or (later) audit triggers | **Fixed (F-01):** only the one-off `migrate` service holds the administrator password; the API gets an explicit list of variables and cannot run migrations (done, 4 tests + `db_checks`) | SR-05, SR-16 | M/H **High** |
+| T-33 | DF-4 → `core` | Unchecked or unreviewed data enters the trusted `core` tables: a record with a blocking issue, a run published after the rules or the approved corrections changed (time-of-check/time-of-use), the same run published twice, or half a publication left behind after an error | Publication gate: every rule must state whether it blocks; blocked records and their dependants held back with reasons; publication refused (409, logged) if the catalogue fingerprint, approved corrections or result changed since the reviewed run, or if the run was already published; one transaction (all or nothing); `core` CHECK and foreign-key constraints as the last layer; publication records insert-only (done, 8 tests, `db_checks` 24/24, live check on PostgreSQL) | SR-04, NFR-04 · TC-19, TC-20 | M/H **High** |
 | T-30 | Rule catalogue | Someone edits the rule catalogue to hide bad data (switch a rule off, loosen a threshold) | Catalogue kept in Git and changed only through a reviewed pull request; strict schema, invalid catalogue refused (fail closed); SHA-256 fingerprint and version written into every report (done, tested). Fingerprint stored in the audit log (W5) | SR-07, NFR-04 | L/H **Med** |
 
 ### 6.3 Repudiation
@@ -188,7 +189,7 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 | T-17 | DF-2 | Error responses reveal internals: stack traces, database details, validation rules or echoed input | Generic 401 and 503 messages, no stack traces (done, tested). **Fixed (F-02):** validation errors return field names only, never values or rules (done, 3 tests) | SR-13 | M/M **Med** |
 | T-18 | DF-2 | Technology fingerprinting through the `server` header, `/docs` or `/openapi.json` | Documentation pages off unless `ENABLE_DOCS=true` (done). **Fixed (F-03):** no `server` header. Security headers (W5) | SR-13 | M/L **Low** |
 | T-19 | DF-7 secrets | Secrets leaked through Git, the image, logs or the process environment | `.env` excluded from Git and image; `SecretStr`; passwords and tokens never logged (done). **Open: F-06**, environment variables visible to `docker inspect` → Docker secrets (W5). gitleaks (W7) | SR-14 | M/H **High** |
-| T-20 | `core` data | Precise coordinates or serial numbers seen by roles that do not need them | Masking by role on the server for corrections; report messages rounded to about 1 km; only Engineers may propose sensitive values (done). Sites endpoint masking and pgcrypto encryption (W5) | SR-09 · TC-06, TC-14 | M/M **Med** |
+| T-20 | `core` data | Precise coordinates or serial numbers seen by roles that do not need them | Masking by role on the server for corrections and for the sites endpoint; report messages rounded to about 1 km; only Engineers may propose sensitive values (done, tested). pgcrypto encryption (W5) | SR-09 · TC-06, TC-14 | M/M **Med** |
 | T-21 | DF-1 to DF-3 | Credentials and tokens captured on the network | API bound to 127.0.0.1 only (done). TLS 1.2+ at Nginx (W5) | SR-08 | L/H **Med** |
 | T-22 | TB-5 | Data leaked through exports, reports, screenshots or Git | Synthetic data only; `data/` and `*.csv` excluded from Git; screenshots reviewed (done). Masked exports (W6) | R-S5 | M/H **High** |
 
@@ -246,7 +247,7 @@ Modelling the running prototype, not only the design, found the following issues
 |---|---|---|---|---|---|---|
 | R-S1 | HMAC or audit key compromised, allowing undetectable forgery | M | H | High | Planned W5: keys as Docker secrets, key separation, rotation | Med |
 | R-S2 | Insider with database superuser access rewrites records and the audit chain | L | H | Med | Partial: separate DB roles done; digests and anchors W5 | Low |
-| R-S3 | Broken object- or function-level authorisation | M | H | High | Mostly done: central RBAC, route-coverage and role matrix tests, object-level check on corrections (404); sites endpoint W4 | Low |
+| R-S3 | Broken object- or function-level authorisation | M | H | High | **Done**: central RBAC, route-coverage and role matrix tests (new endpoints included automatically), object-level check on corrections (404), property-level masking on sites | Low |
 | R-S4 | JWT misconfiguration (weak secret, long expiry, unexpected algorithm) | M | H | High | **Done**: fixed algorithm, secret length check, 15 min, revocation; 6 tests | Low |
 | R-S5 | Data leakage via Git, reports, screenshots or a shared dashboard | M | H | High | Partial: synthetic data, `.gitignore`, screenshot review; gitleaks W7 | Low |
 | R-S6 | Synthetic data unintentionally mirrors real sites | L | M | Low | Done: invented names and IDs, random coordinates; supervisor sample review pending | Low |
@@ -267,12 +268,12 @@ Modelling the running prototype, not only the design, found the following issues
 | SR-01 | Argon2id passwords, no plaintext | `app/security.py` (`hash_password`, `password_problems`); temporary passwords must be changed at first sign-in and expire after 24 h (F-09, migration `0006`) | `test_password_is_stored_as_argon2id_hash`, `test_weak_passwords_are_rejected`, `test_temporary_password_only_lets_the_user_change_it`, `test_expired_temporary_password_no_longer_signs_in` | Done |
 | SR-02 | Short-lived, fixed-algorithm tokens; logout revokes | `app/security.py`, `app/auth.py`, migrations `0002` and `0003` (sessions end on password change) | 6 token tests incl. `test_alg_none_token_is_rejected`, `test_logout_revokes_the_token`; `test_change_password_ends_every_session` | Done |
 | SR-03 | Lockout and rate limiting | Lockout in `app/auth.py`; SlowAPI limit in `app/ratelimit.py` | `test_account_locks_after_five_failed_attempts`, `test_login_is_rate_limited_per_client` | Done (Nginx layer W5) |
-| SR-04 | Deny-by-default server-side authorisation | `get_current_user`; `app/permissions.py` matrix; `require()` dependency on every protected route | `test_every_route_is_public_session_or_protected`, `test_every_role_against_every_protected_route`, `test_code_matrix_matches_design_document` | Partial (object-level checks W4) |
+| SR-04 | Deny-by-default server-side authorisation | `get_current_user`; `app/permissions.py` matrix; `require()` dependency on every protected route | `test_every_route_is_public_session_or_protected`, `test_every_role_against_every_protected_route`, `test_code_matrix_matches_design_document`, `test_analyst_sees_only_own_requests` | Done |
 | SR-05 | Separation of duties; admin actions audited | SoD-1 (API + DB constraint `ck_correction_four_eyes`) and SoD-4 in the API; admin actions logged | `test_nobody_approves_their_own_correction`, `test_database_itself_refuses_self_approval`, `test_admin_cannot_change_own_role_or_disable_self`; `db_checks` | Partial (SoD-3 audit evidence W5) |
 | SR-06 | HMAC-SHA256 record integrity, key outside DB | — | — | Planned W5 |
 | SR-07 | Append-only, hash-chained audit log, UTC | Security log with UTC timestamps (`ran_security`) | Manual log check, 27 Sep | Partial (W5) |
 | SR-08 | TLS; database not reachable from outside | No DB port; API bound to 127.0.0.1 | `docker-compose.yml` | Partial (TLS W5) |
-| SR-09 | Encryption at rest; masking by role | `app/masking.py` (coordinates to 2 decimals, serials to last 4) | `test_sensitive_fields_are_engineer_only_and_masked`, `test_reports_never_show_precise_coordinates` | Partial (encryption W5) |
+| SR-09 | Encryption at rest; masking by role | `app/masking.py` (coordinates to 2 decimals, serials to last 4), used by corrections and the sites endpoint | `test_sensitive_fields_are_engineer_only_and_masked`, `test_reports_never_show_precise_coordinates`, `test_published_coordinates_are_masked_by_role` | Partial (encryption W5) |
 | SR-10 | Input validation; upload limits | Pydantic schemas with unknown fields refused; shared file checks in `app/loader.py`; size limit before reading in `app/datasets.py` | 5 loader tests, 9 upload tests, filter validation tests | Done |
 | SR-11 | Parameterised queries only | SQLAlchemy Core throughout | Code review; Bandit W7 | Done (scan W7) |
 | SR-12 | CSV-injection-safe exports | Formula text stored as plain text | `test_formula_text_is_stored_as_plain_text` | Partial (exports W6) |
@@ -281,7 +282,7 @@ Modelling the running prototype, not only the design, found the following issues
 | SR-15 | No unresolved high-severity dependency issues | Pinned versions | — | Planned W7 (pip-audit) |
 | SR-16 | Non-root containers; least-privilege DB roles; no default credentials | `appuser` (uid 10001); `ran_app` grants; statement timeout; admin password only in `migrate` | `python -m app.db_checks`: 13/13; `test_hardening.py` | Done |
 
-**Summary:** 6 done, 8 partial, 2 planned.
+**Summary:** 7 done, 7 partial, 2 planned.
 
 ---
 

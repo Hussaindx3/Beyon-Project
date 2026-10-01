@@ -40,8 +40,10 @@ def write_catalogue(tmp_path, text: str) -> Path:
 
 def test_catalogue_has_the_ten_agreed_rules(catalogue):
     assert [rule.id for rule in catalogue.rules] == [f"VR-{n:02d}" for n in range(1, 11)]
-    assert catalogue.version == "1.0"
+    assert catalogue.version == "1.1"
     assert len(catalogue.sha256) == 64
+    blocking = {rule.id for rule in catalogue.rules if rule.blocks_publication}
+    assert blocking == {"VR-01", "VR-02", "VR-03", "VR-04", "VR-06", "VR-07", "VR-08"}
 
 
 def test_catalogue_cannot_run_code(tmp_path):
@@ -57,6 +59,7 @@ def test_catalogue_cannot_run_code(tmp_path):
     (("id: VR-10", "id: VR-09"), "unique"),
     (("max_age_days: 730", "max_age_days: 730\n      surprise: true\n    unexpected: 1"), "Extra inputs"),
     (("      max_age_days: 730\n", ""), "missing settings"),
+    (("    blocks_publication: false\n", ""), "blocks_publication"),      # must be decided for every rule
 ])
 def test_invalid_catalogue_is_refused(tmp_path, change, message):
     """Fail closed: a broken catalogue stops validation instead of silently skipping rules."""
