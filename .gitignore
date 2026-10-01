@@ -23,3 +23,6 @@ htmlcov/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Temporary lock files that Word and Excel create while a document is open
+~$*

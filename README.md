@@ -189,6 +189,20 @@ Publication is refused (HTTP 409) if the rules or the approved corrections chang
 the run, or if the run was already published, so what was reviewed is exactly what is
 published. It is all or nothing: if the database refuses one record, nothing is published.
 
+## Integrity seals (detect changes made outside the system)
+
+Every published record is sealed with HMAC-SHA256 using `RECORD_HMAC_KEY`, a key that only
+the API holds (add it to `.env`, see `.env.example`; it must differ from `JWT_SECRET`).
+
+- `POST /integrity/verify` (Admin or Auditor) checks every trusted record against its seal.
+- `GET /integrity/alerts` lists records that were changed (`mismatch`), added (`unsealed`) or
+  deleted (`missing`) outside publication. Alerts never show the data values.
+- `GET /sites` shows `"integrity": "verified"` or `"mismatch"` for each record it returns.
+
+Seals, checks and alerts are kept in the `audit` schema, where nothing can be changed or
+deleted: the API account may only add rows, and a trigger refuses changes even for the
+database superuser.
+
 ## Run the tests
 
 ```powershell

@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.8 draft, 1 October 2026 (publication to `core` behind a quality gate; sites endpoint with masking) |
+| **Version** | 0.9 draft, 1 October 2026 (integrity seals on trusted records; append-only `audit` schema) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Related** | D2 threat model (`docs/threat_model.md`), data dictionary (`docs/data_dictionary.md`) |
 
@@ -24,6 +24,7 @@ This document fixes the design decisions that the remaining build weeks depend o
 | DC-6 | Refresh tokens are not implemented; users sign in again after 15 minutes. | Keeps the token design simple and short-lived for the prototype; can be added later without changing the API. |
 | DC-7 | Passwords set by an admin (new account or reset) or generated on the command line are **temporary**: until the user replaces them, every endpoint except `/auth/me`, `/auth/logout` and `/auth/change-password` answers 403 "Password change required", and after 24 hours (`TEMP_PASSWORD_HOURS`) they no longer sign in. `POST /auth/login` returns `password_change_required`; test case TC-18 added. | Threat-model finding F-09 (found in manual testing, 29 Sep): an admin who knows a user's password could act under that user's name, for example approve a correction as an engineer, which would defeat the four-eyes rule. |
 | DC-8 | Data reaches `core` only through **publication** of a reviewed corrected run (`POST /publications`, Engineer only, new permission `core:publish`). Each rule in the catalogue states whether it blocks publication; blocked records and every record that depends on them are held back and listed with their reasons; the publication is refused if the rules or approved corrections changed since the run was reviewed. Test cases TC-19 and TC-20 added. | Keeps untrusted data out of the trusted tables (NFR-04 extended), and makes sure that what an engineer reviewed is exactly what is published (no time-of-check/time-of-use gap). |
+| DC-9 | `audit.integrity_record` (one row per record with a changing `verification_status`) is replaced by three append-only tables: `integrity_seal` (a new seal every time publication writes a record), `integrity_check` (one row per sweep) and `integrity_alert` (one row per problem found). Seals are made from what the database actually stored, in the publication transaction. | Evidence tables must never be updated (SoD-3), so verification results are added as new rows instead of overwriting old ones; sealing what was stored avoids false alarms from type conversion. |
 
 ---
 
@@ -36,18 +37,17 @@ This document fixes the design decisions that the remaining build weeks depend o
 | `staging` | Raw uploads exactly as received, all text; insert-only | Built |
 | `core` | Validated RAN data with types, keys, foreign keys and CHECK constraints | Built |
 | `app` | Users, revoked tokens, validation runs and issues, correction requests, publications | Built |
-| `audit` | Audit events, security events, integrity records; append-only | W5 |
+| `audit` | Evidence, append-only (INSERT and SELECT for `ran_app`, trigger refuses UPDATE, DELETE and TRUNCATE for everyone) | Integrity seals, checks and alerts built; audit and security events W5 |
 
 ### 2.2 Tables
 
 **Built** (see `app/schema.py` and `docs/data_dictionary.md` for every column):
-`staging.load_batch`, six `staging.*` tables, `core.controllers`, `core.sites`, `core.sectors`, `core.cells`, `core.equipment`, `core.transmission` (each with `last_publication_id`: which publication last wrote the record), `app.users`, `app.revoked_tokens`, `app.validation_run`, `app.validation_issue`, `app.correction_request`, `app.publication` (one per published run: who, when, catalogue version and fingerprint, counts, before/after figures) and `app.publication_holdback` (every record not published, with its reasons).
+`staging.load_batch`, six `staging.*` tables, `core.controllers`, `core.sites`, `core.sectors`, `core.cells`, `core.equipment`, `core.transmission` (each with `last_publication_id`: which publication last wrote the record), `app.users`, `app.revoked_tokens`, `app.validation_run`, `app.validation_issue`, `app.correction_request`, `app.publication` (one per published run: who, when, catalogue version and fingerprint, counts, before/after figures) and `app.publication_holdback` (every record not published, with its reasons), `audit.integrity_seal`, `audit.integrity_check` and `audit.integrity_alert` (section 5c).
 
 **Planned:**
 
 | Table | Key columns | Week |
 |---|---|---|
-| `audit.integrity_record` | entity, record_id, algorithm, key_id, digest, sealed_at, last_verified_at, verification_status | W5 |
 | `audit.audit_event` | event_id, actor, role, action, target, field, old_value (masked), new_value (masked), result, source, server_ts_utc, prev_hash, event_hash | W5 |
 | `audit.security_event` | event_id, type, username, source, severity, details, server_ts_utc, risk_score, status | W5 |
 | `audit.chain_anchor` | anchor_id, last_event_id, last_hash, event_count, anchored_at (copy written to a separate volume) | W5 |
@@ -160,7 +160,7 @@ The full machine-readable contract is generated by FastAPI at `/openapi.json` (d
 | Health | `GET /health`, `GET /health/db` | Public | Built |
 | Auth | `POST /auth/login` (rate-limited: 10 per minute per client, then 429; answer says `password_change_required` for a temporary password) | Public | Built |
 | Auth | `GET /auth/me` (returns the user's role, permissions and `must_change_password`), `POST /auth/logout`, `POST /auth/change-password` (ends every session; clears a temporary password) | Any signed-in user, including one on a temporary password | Built |
-| Sites | `GET /sites` (filters: region, status; 100 per page), `GET /sites/{site_id}`: published records only, coordinates masked by role | `sites:read` (+ `sites:read_sensitive` for precise values) | Built |
+| Sites | `GET /sites` (filters: region, status; 100 per page), `GET /sites/{site_id}`: published records only, coordinates masked by role, every record checked against its seal (`integrity`) | `sites:read` (+ `sites:read_sensitive` for precise values) | Built |
 | Datasets | `POST /datasets/upload` (six CSV files, 100 MB in total, all-or-nothing) | `datasets:upload` | Built |
 | Datasets | `GET /datasets`, `GET /datasets/{batch_id}` | `validation:read` | Built |
 | Validation | `POST /validation/runs` | `validation:run` | Built |
@@ -170,8 +170,8 @@ The full machine-readable contract is generated by FastAPI at `/openapi.json` (d
 | Corrections | `POST /corrections/{id}/approve`, `POST /corrections/{id}/reject` (note required) | `corrections:approve` (never own) | Built |
 | Publication | `POST /publications` (`{"run_id": …}`: a reviewed corrected run; once per run; refused if anything changed since) | `core:publish` | Built |
 | Publication | `GET /publications`, `GET /publications/{id}`, `GET /publications/{id}/held-back` (filters: table, reason; 100 per page) | `validation:read` | Built |
-| Integrity | `POST /integrity/verify` | `integrity:verify` | W5 |
-| Integrity | `GET /integrity/alerts` | `integrity:read_alerts` | W5 |
+| Integrity | `POST /integrity/verify` (checks every trusted record against its seal) | `integrity:verify` | Built |
+| Integrity | `GET /integrity/checks`, `GET /integrity/alerts` (filters: check, kind, table; 100 per page) | `integrity:read_alerts` | Built |
 | Audit | `GET /audit/events` | `audit:read` | W5 |
 | Audit | `GET /audit/verify-chain` | `audit:verify_chain` | W5 |
 | Security | `GET /security/events` | `security_events:read` | W5 |
@@ -210,6 +210,16 @@ A record is also held back if its ID appears twice in the batch (`duplicate-id`)
 
 **First result** (16,500-row dataset, one approved correction): 14,940 records published and 1,559 held back in 0.85 s on PostgreSQL. Completeness of mandatory fields 99.92% → 100% (EM-01); probable duplicate sites 20 → 0 (EM-02); issues 381 → 379 after the correction, and only 60 non-blocking warnings remain in the published data (EM-03). No record was stopped by the `core` checks alone, which shows that the rules and the database constraints agree.
 
+## 5c. Integrity seals (built 1 Oct)
+
+Every record that publication writes into `core` gets a seal: **HMAC-SHA256** over a canonical form of the record (table, ID, every business column and the publication that wrote it; JSON with sorted keys, decimals to 6 places, ISO dates). The key (`RECORD_HMAC_KEY`, at least 32 characters, different from `JWT_SECRET`) is given only to the API; the database stores seals but never the key. Seals are written in the publication transaction, from the values the database actually stored.
+
+A check (`POST /integrity/verify`, Admin or Auditor) recomputes every seal and compares it with the latest stored one, using a constant-time comparison. Each record is **verified**, **mismatch** (changed after sealing), **unsealed** (added outside publication), **missing** (deleted outside the API) or **unknown_key** (sealed with a key this API does not hold). Problems are stored as alerts that name the record but never its values, and logged. `GET /sites` performs the same check on every record it returns and shows the result in an `integrity` field.
+
+**First result** (PostgreSQL, 14,940 published records): sealing adds about 1.2 s to a publication; a full check takes 0.33 s. A change made directly in the database by the superuser was reported by the next check and on the next read of that site, and the superuser's attempt to delete the seal to hide it was refused by the trigger.
+
+**Limit:** whoever holds the key can make valid seals. The key is therefore separate from every other secret, given only to the API, and moves to a Docker secret in week 5; hardware-backed key storage is recommended for production (threat model, residual risk).
+
 ## 6. Test plan
 
 ### 6.1 Test levels
@@ -237,9 +247,9 @@ A record is also held back if its ID appears twice in the batch (`duplicate-id`)
 | TC-04 | Data Analyst approves a correction or calls an admin endpoint | 403; denial logged | ✅ `test_every_role_against_every_protected_route` (all endpoints, all roles) |
 | TC-05 | Analyst opens another user's correction by ID (BOLA) | 404; no data | ✅ `test_analyst_sees_only_own_requests` |
 | TC-06 | Intern requests a data-management endpoint or sensitive fields | 403, or fields masked | ✅ 403 on every data-management endpoint (`test_every_role_against_every_protected_route`); coordinates masked (`test_published_coordinates_are_masked_by_role`) |
-| TC-07 | Record changed directly in the database | Mismatch detected; integrity alert | W5 |
+| TC-07 | Record changed directly in the database | Mismatch detected; integrity alert | ✅ `test_direct_database_change_is_detected`, `test_a_forged_seal_without_the_key_does_not_help`, `test_records_added_or_removed_outside_publication_are_detected`; live check on PostgreSQL |
 | TC-08 | Audit event altered or deleted with elevated rights | Chain verification reports the exact break; anchor mismatch | W5 |
-| TC-09 | `ran_app` tries UPDATE or DELETE on an audit table | Permission denied | W5 (same check already passes for `staging`) |
+| TC-09 | `ran_app` tries UPDATE or DELETE on an audit table | Permission denied | ✅ `db_checks` (UPDATE, DELETE and TRUNCATE on `audit` refused); the trigger also refuses them for the database superuser (live check) |
 | TC-10 | Oversized, wrong-type or malformed upload | Rejected with a generic error | ✅ loader (5 tests) and upload endpoint (9 tests incl. 413 before reading the body) |
 | TC-11 | Formula payload in an uploaded cell, later exported | Neutralised in export | 🟡 stored as text ✅; export W6 |
 | TC-12 | SQL-injection payloads in search and filter parameters | Treated as data; no leakage | 🟡 filters validated, injection string refused (`test_issue_filters_are_validated`); ZAP W7 |
@@ -252,7 +262,7 @@ A record is also held back if its ID appears twice in the batch (`duplicate-id`)
 | **TC-19** | Publish a batch that contains records with blocking issues, duplicate IDs or invalid values; make the database refuse one record | Those records and everything that depends on them are held back with reasons; nothing orphaned; a database refusal publishes nothing | ✅ `test_blocked_records_and_their_children_are_held_back`, `test_gate_reasons`, `test_a_database_refusal_publishes_nothing`; `db_checks`: invalid site refused by `core` |
 | **TC-20** | Publish a raw run, a run reviewed before more corrections were approved or the rules changed, or the same run twice | 422 or 409; refusal logged | ✅ `test_only_a_reviewed_up_to_date_run_can_be_published` |
 
-**Summary:** 14 passing, 3 partly, 3 planned. 140 automated tests pass today.
+**Summary:** 16 passing, 3 partly, 1 planned. 150 automated tests pass today.
 
 ### 6.3 Entry and exit criteria
 

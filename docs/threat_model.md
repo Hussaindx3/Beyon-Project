@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.9 draft, 1 October 2026 (publication to `core` behind a quality gate; sites endpoint with masking) |
+| **Version** | 0.10 draft, 1 October 2026 (integrity seals on trusted records; append-only `audit` schema) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Method** | Data-flow diagram + STRIDE per element (Shostack, 2014), risk rating by likelihood × impact |
 
@@ -165,9 +165,9 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 | ID | Element | Threat | Controls | Refs | Risk |
 |---|---|---|---|---|---|
 | T-07 | API → `core` | Unauthorised role changes RAN records through the API | No endpoint edits `core` directly: records reach it only through publication (Engineer only, `core:publish`) of approved corrections; central deny-by-default RBAC; CHECK constraints reject invalid values (done, tested) | SR-04 · TC-04, TC-05 | M/H **High** |
-| T-08 | `core` tables | Records changed directly in the database, bypassing the API | `ran_app` has no DDL, DELETE or TRUNCATE (done, `db_checks`). HMAC-SHA256 digest per record, key outside the database, verified on read and by sweep (W5) | SR-06 · TC-07 | M/H **High** |
+| T-08 | `core` tables | Records changed directly in the database, bypassing the API | `ran_app` has no DDL, DELETE or TRUNCATE (done, `db_checks`). HMAC-SHA256 seal per record made at publication with a key the database never holds; checked by sweep (Admin, Auditor) and on every read of a site; mismatch, unsealed, missing and unknown-key alerts, logged (done, 8 tests, live check: a superuser change was detected). Key as Docker secret (W5) | SR-06 · TC-07 | M/H **High** |
 | T-09 | `staging` tables | Raw imported data edited to hide what was originally received | Staging is insert-only for `ran_app`: UPDATE, DELETE and TRUNCATE refused (done, `db_checks`) | SR-16 | L/M **Low** |
-| T-10 | DF-8 evidence | Security or audit evidence altered or deleted | Today only the container log (see F-04). Append-only audit table (privileges + trigger), HMAC hash chain, external anchors (W5) | SR-07 · TC-08, TC-09 | M/H **High** |
+| T-10 | DF-8 evidence | Security or audit evidence altered or deleted | `audit` schema is append-only: `ran_app` has INSERT and SELECT only, and a trigger refuses UPDATE, DELETE and TRUNCATE even for the superuser (done for integrity seals, checks and alerts; `db_checks` 28/28). Security events still only in the container log (F-04): audit event tables, hash chain and external anchors (W5) | SR-07 · TC-08, TC-09 | M/H **High** |
 | T-11 | DF-6 files | Malicious file: formula payload, wrong structure, oversized | Same checks for command line and upload: exact file names (path parts ignored, nothing saved to disk), exact headers, UTF-8 text only, no binary data, 50 MB and 500,000-row limits, content stored as text and never executed, error messages never repeat file content (done, 14 tests). Export neutralisation (W6) | SR-10, SR-12 · TC-10, TC-11 | M/M **Med** |
 | T-12 | DF-3, DF-4 | SQL injection through parameters or file content | SQLAlchemy Core with bound parameters only; no SQL text built from input (done). Bandit and ZAP (W7) | SR-11 · TC-12 | M/H **High** |
 | T-13 | Build | Compromised or vulnerable dependency or base image | Pinned versions; official slim image (done). pip-audit (W7) | SR-15 | L/H **Med** |
@@ -245,8 +245,8 @@ Modelling the running prototype, not only the design, found the following issues
 
 | ID | Risk | L | I | Rating | Status on 28 Sep | Residual |
 |---|---|---|---|---|---|---|
-| R-S1 | HMAC or audit key compromised, allowing undetectable forgery | M | H | High | Planned W5: keys as Docker secrets, key separation, rotation | Med |
-| R-S2 | Insider with database superuser access rewrites records and the audit chain | L | H | Med | Partial: separate DB roles done; digests and anchors W5 | Low |
+| R-S1 | HMAC or audit key compromised, allowing undetectable forgery | M | H | High | Partial: seal key given only to the API, must differ from the token key (checked at start-up), key ID stored with each seal for rotation; Docker secret W5 | Med |
+| R-S2 | Insider with database superuser access rewrites records and the audit chain | L | H | Med | Partial: separate DB roles; record seals detect direct changes; evidence tables refuse changes unless the trigger is first disabled; external anchors W5 | Low |
 | R-S3 | Broken object- or function-level authorisation | M | H | High | **Done**: central RBAC, route-coverage and role matrix tests (new endpoints included automatically), object-level check on corrections (404), property-level masking on sites | Low |
 | R-S4 | JWT misconfiguration (weak secret, long expiry, unexpected algorithm) | M | H | High | **Done**: fixed algorithm, secret length check, 15 min, revocation; 6 tests | Low |
 | R-S5 | Data leakage via Git, reports, screenshots or a shared dashboard | M | H | High | Partial: synthetic data, `.gitignore`, screenshot review; gitleaks W7 | Low |
@@ -270,8 +270,8 @@ Modelling the running prototype, not only the design, found the following issues
 | SR-03 | Lockout and rate limiting | Lockout in `app/auth.py`; SlowAPI limit in `app/ratelimit.py` | `test_account_locks_after_five_failed_attempts`, `test_login_is_rate_limited_per_client` | Done (Nginx layer W5) |
 | SR-04 | Deny-by-default server-side authorisation | `get_current_user`; `app/permissions.py` matrix; `require()` dependency on every protected route | `test_every_route_is_public_session_or_protected`, `test_every_role_against_every_protected_route`, `test_code_matrix_matches_design_document`, `test_analyst_sees_only_own_requests` | Done |
 | SR-05 | Separation of duties; admin actions audited | SoD-1 (API + DB constraint `ck_correction_four_eyes`) and SoD-4 in the API; admin actions logged | `test_nobody_approves_their_own_correction`, `test_database_itself_refuses_self_approval`, `test_admin_cannot_change_own_role_or_disable_self`; `db_checks` | Partial (SoD-3 audit evidence W5) |
-| SR-06 | HMAC-SHA256 record integrity, key outside DB | — | — | Planned W5 |
-| SR-07 | Append-only, hash-chained audit log, UTC | Security log with UTC timestamps (`ran_security`) | Manual log check, 27 Sep | Partial (W5) |
+| SR-06 | HMAC-SHA256 record integrity, key outside DB | `app/sealing.py`, `app/integrity.py`; seals written by publication; `POST /integrity/verify`; check on read in `GET /sites`; migration `0008` | `tests/test_integrity.py` (8 tests), `test_record_seal_key_goes_only_to_the_api`; `db_checks` 28/28 | Done (key as Docker secret W5) |
+| SR-07 | Append-only, hash-chained audit log, UTC | Security log with UTC timestamps (`ran_security`); append-only `audit` schema with a trigger (integrity evidence) | `db_checks` (audit changes refused); manual log checks | Partial (audit events and hash chain W5) |
 | SR-08 | TLS; database not reachable from outside | No DB port; API bound to 127.0.0.1 | `docker-compose.yml` | Partial (TLS W5) |
 | SR-09 | Encryption at rest; masking by role | `app/masking.py` (coordinates to 2 decimals, serials to last 4), used by corrections and the sites endpoint | `test_sensitive_fields_are_engineer_only_and_masked`, `test_reports_never_show_precise_coordinates`, `test_published_coordinates_are_masked_by_role` | Partial (encryption W5) |
 | SR-10 | Input validation; upload limits | Pydantic schemas with unknown fields refused; shared file checks in `app/loader.py`; size limit before reading in `app/datasets.py` | 5 loader tests, 9 upload tests, filter validation tests | Done |
@@ -282,7 +282,7 @@ Modelling the running prototype, not only the design, found the following issues
 | SR-15 | No unresolved high-severity dependency issues | Pinned versions | — | Planned W7 (pip-audit) |
 | SR-16 | Non-root containers; least-privilege DB roles; no default credentials | `appuser` (uid 10001); `ran_app` grants; statement timeout; admin password only in `migrate` | `python -m app.db_checks`: 13/13; `test_hardening.py` | Done |
 
-**Summary:** 7 done, 7 partial, 2 planned.
+**Summary:** 8 done, 7 partial, 1 planned.
 
 ---
 
@@ -305,7 +305,7 @@ Modelling the running prototype, not only the design, found the following issues
 | `JWT_SECRET` | Sign access tokens | API | Done (env → Docker secret W5) |
 | `APP_DB_PASSWORD` | API → database as `ran_app` | API | Done |
 | `POSTGRES_PASSWORD` (superuser) | Migrations only | Database and `migrate` service only; **not the API** | Done (F-01 fixed) |
-| Record HMAC key | Record integrity digests | API and integrity job, never the database | W5 |
+| `RECORD_HMAC_KEY` | Record integrity seals | API only; never the database or `migrate`; must differ from `JWT_SECRET` | Done (env → Docker secret W5) |
 | Audit chain key | Audit hash chain | API and chain verifier | W5 |
 | Pseudonymisation key | Keyed tokens for identifiers | API | W5 |
 

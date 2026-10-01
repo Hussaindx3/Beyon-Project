@@ -40,6 +40,11 @@ CHECKS = [
      "'check', 'check', 'same', 'approved', 'same' FROM staging.load_batch", False),
     ("Change a publication record",             "UPDATE app.publication SET records_published = 0", False),
     ("Delete the held-back list",               "DELETE FROM app.publication_holdback", False),
+    ("Add an integrity seal",                   "INSERT INTO audit.integrity_seal (table_name, record_id, key_id, digest) "
+                                                "VALUES ('check', 'check', 'check', 'check')", True),
+    ("Change an integrity seal",                "UPDATE audit.integrity_seal SET digest = 'x'", False),
+    ("Delete integrity alerts",                 "DELETE FROM audit.integrity_alert", False),
+    ("Empty the integrity seals (TRUNCATE)",    "TRUNCATE audit.integrity_seal", False),
     ("Store a site that breaks a core rule",
      "INSERT INTO core.sites (site_id, site_name, region, latitude, longitude, site_type, status, num_sectors, "
      "last_updated) VALUES ('bad_id_1', 'x', 'Capital', 26.2, 50.6, 'Macro', 'Active', 1, current_date)", False),
