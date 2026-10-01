@@ -45,6 +45,12 @@ CHECKS = [
     ("Change an integrity seal",                "UPDATE audit.integrity_seal SET digest = 'x'", False),
     ("Delete integrity alerts",                 "DELETE FROM audit.integrity_alert", False),
     ("Empty the integrity seals (TRUNCATE)",    "TRUNCATE audit.integrity_seal", False),
+    ("Add an audit event",                      "INSERT INTO audit.audit_event (occurred_at, severity, event_type, "
+                                                "message, key_id, prev_hash, event_hash) VALUES (now(), 'INFO', "
+                                                "'check', 'check', 'check', 'x', 'x')", True),
+    ("Rewrite an audit event",                  "UPDATE audit.audit_event SET message = 'x'", False),
+    ("Delete audit events",                     "DELETE FROM audit.audit_event", False),
+    ("Delete a chain anchor",                   "DELETE FROM audit.chain_anchor", False),
     ("Store a site that breaks a core rule",
      "INSERT INTO core.sites (site_id, site_name, region, latitude, longitude, site_type, status, num_sectors, "
      "last_updated) VALUES ('bad_id_1', 'x', 'Capital', 26.2, 50.6, 'Macro', 'Active', 1, current_date)", False),

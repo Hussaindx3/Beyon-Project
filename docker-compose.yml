@@ -3,10 +3,10 @@
 # Key separation (threat model F-01): values come from the local .env file, but
 # each service receives ONLY the secrets it needs.
 #
-#   service   admin DB password   app DB password   JWT signing key   record seal key
-#   db               yes                 -                  -                 -
-#   migrate          yes                yes                 -                 -
-#   api               -                 yes                yes               yes
+#   service   admin DB password   app DB password   JWT key   record seal key   audit chain key
+#   db               yes                 -              -             -                 -
+#   migrate          yes                yes             -             -                 -
+#   api               -                 yes            yes           yes               yes
 services:
 
   db:
@@ -56,6 +56,8 @@ services:
       # Integrity seal key: required; the database never sees it (see .env.example)
       RECORD_HMAC_KEY: ${RECORD_HMAC_KEY:?RECORD_HMAC_KEY is missing in .env - see .env.example}
       RECORD_HMAC_KEY_ID: ${RECORD_HMAC_KEY_ID:-k1}
+      # Audit chain key: required; different from every other key (see .env.example)
+      AUDIT_CHAIN_KEY: ${AUDIT_CHAIN_KEY:?AUDIT_CHAIN_KEY is missing in .env - see .env.example}
       ENABLE_DOCS: ${ENABLE_DOCS:-false}
       LOGIN_RATE_LIMIT: ${LOGIN_RATE_LIMIT:-10/minute}
     depends_on:
@@ -69,11 +71,14 @@ services:
     volumes:
       # Synthetic data folder, mounted READ-ONLY so the API can load but never change it
       - ./data:/data:ro
+      # Audit chain anchors: a copy of the chain head kept OUTSIDE the database volume
+      - anchors:/anchors
     networks:
       - backend
 
 volumes:
   db_data:
+  anchors:
 
 networks:
   backend:

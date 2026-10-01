@@ -1,0 +1,250 @@
+"""Tamper-evident audit log: every security event in a hash chain (SR-07, TC-08, finding F-04).
+
+Every line written to the "ran_security" log (logins, refusals, separation-of-
+duties violations, corrections, publications, integrity alerts ...) is also stored
+in audit.audit_event. Each event carries the hash of the event before it:
+
+    event_hash = HMAC-SHA256(AUDIT_CHAIN_KEY, prev_hash | time | severity | type | user | message)
+
+so deleting, editing or reordering any event breaks the chain from that point on.
+Only the API holds the key, so someone with database access cannot rebuild a
+broken chain. Cutting events off the END of the chain leaves it consistent, so
+the chain head is "anchored": copied to audit.chain_anchor and to a file on a
+separate volume. A later check that cannot find an anchored event reports it.
+
+Security behaviour:
+* append-only: the API may only add and read events; a trigger refuses changes
+  and deletions even for the database superuser (unless it is disabled first);
+* events never contain passwords, tokens or data values (the log never does);
+* only Admins and Auditors may read events or check the chain;
+* if the database cannot be reached, the event still goes to the container log
+  and the failure itself is logged (the request is not blocked).
+"""
+import hashlib
+import hmac
+import json
+import logging
+import re
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Query, status
+from pydantic import BaseModel
+from sqlalchemy import func, insert, select, text
+from sqlalchemy.engine import Connection, Engine
+
+from app.auth import AuthContext
+from app.authz import require
+from app.config import settings
+from app.db import get_connection
+from app.responses import FORBIDDEN, INVALID, UNAUTHORIZED
+from app.schema import audit_event, chain_anchor
+
+router = APIRouter(tags=["Audit"], responses={**UNAUTHORIZED, **FORBIDDEN, **INVALID})
+logger = logging.getLogger("ran_api")              # never "ran_security": that would loop back here
+security_log = logging.getLogger("ran_security")
+
+GENESIS = "0" * 64                                 # prev_hash of the very first event
+CHAIN_LOCK_ID = 7_310_021                          # PostgreSQL advisory lock: one writer at a time
+_chain_lock = threading.Lock()
+_inside = threading.local()
+
+# The database the chain is written to (set at start-up; tests point it at their database)
+target_engine: Engine | None = None
+
+
+# --------------------------------------------------------------------------- the chain
+
+def chain_hash(key: bytes, prev_hash: str, occurred_at: datetime, severity: str, event_type: str,
+               username: str, message: str) -> str:
+    if occurred_at.tzinfo is None:                        # some databases return UTC times without a zone
+        occurred_at = occurred_at.replace(tzinfo=timezone.utc)
+    fields = json.dumps([prev_hash, occurred_at.astimezone(timezone.utc).isoformat(timespec="microseconds"),
+                         severity, event_type, username, message], separators=(",", ":"), ensure_ascii=False)
+    return hmac.new(key, fields.encode(), hashlib.sha256).hexdigest()
+
+
+def _username(message: str) -> str:
+    for name in ("username", "actor", "approver"):
+        found = re.search(rf"(?:^| ){name}=([A-Za-z0-9_.-]{{1,50}})", message)
+        if found:
+            return found.group(1)
+    return ""
+
+
+def append_event(engine: Engine, severity: str, message: str, occurred_at: datetime | None = None) -> None:
+    """Add one event at the end of the chain (one writer at a time)."""
+    occurred_at = occurred_at or datetime.now(timezone.utc)
+    message = message[:2000]
+    event_type = message.split(" ", 1)[0][:40] or "event"
+    username = _username(message)
+    with _chain_lock, engine.begin() as conn:
+        if conn.dialect.name == "postgresql":
+            conn.execute(text("SELECT pg_advisory_xact_lock(:lock)"), {"lock": CHAIN_LOCK_ID})
+        prev = conn.execute(select(audit_event.c.event_hash).order_by(audit_event.c.event_id.desc())
+                            .limit(1)).scalar() or GENESIS
+        conn.execute(insert(audit_event).values(
+            occurred_at=occurred_at, severity=severity, event_type=event_type, username=username,
+            message=message, key_id=settings.audit_chain_key_id, prev_hash=prev,
+            event_hash=chain_hash(settings.audit_signing_key(), prev, occurred_at, severity, event_type,
+                                  username, message)))
+
+
+class AuditChainHandler(logging.Handler):
+    """Copies every security log line into the audit chain."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        engine = target_engine
+        if engine is None or getattr(_inside, "busy", False):
+            return
+        _inside.busy = True
+        try:
+            append_event(engine, record.levelname, record.getMessage(),
+                         datetime.fromtimestamp(record.created, tz=timezone.utc))
+        except Exception:                                    # the request must not fail because of the log
+            logger.exception("audit_write_failed event=%s", record.getMessage().split(" ", 1)[0][:40])
+        finally:
+            _inside.busy = False
+
+
+def verify_chain(conn: Connection) -> dict:
+    """Walk the chain from the first event and compare it with every anchor."""
+    key = settings.audit_signing_key()
+    prev, count, problem, bad_id, hashes = GENESIS, 0, None, None, {}
+    for row in conn.execute(select(audit_event).order_by(audit_event.c.event_id)).mappings():
+        count += 1
+        hashes[row["event_id"]] = row["event_hash"]
+        if problem:
+            continue                                          # keep counting, report the first break only
+        expected = chain_hash(key, prev, row["occurred_at"], row["severity"], row["event_type"],
+                              row["username"], row["message"])
+        if row["key_id"] != settings.audit_chain_key_id:
+            problem, bad_id = "unknown_key", row["event_id"]
+        elif row["prev_hash"] != prev:
+            problem, bad_id = "link_broken", row["event_id"]   # an event before this one was removed or moved
+        elif not hmac.compare_digest(row["event_hash"], expected):
+            problem, bad_id = "hash_mismatch", row["event_id"]  # this event was edited
+        prev = row["event_hash"]
+
+    anchors = [dict(a) for a in conn.execute(select(chain_anchor.c.last_event_id, chain_anchor.c.last_hash)).mappings()]
+    anchors += read_anchor_file()
+    for anchor in anchors:
+        if problem:
+            break
+        found = hashes.get(anchor["last_event_id"])
+        if found is None:
+            problem, bad_id = "truncated", anchor["last_event_id"]   # an anchored event no longer exists
+        elif found != anchor["last_hash"]:
+            problem, bad_id = "anchor_mismatch", anchor["last_event_id"]
+    last_id = max(hashes) if hashes else None
+    return {"events_checked": count, "anchors_checked": len(anchors), "valid": problem is None,
+            "problem": problem, "first_bad_event_id": bad_id, "last_event_id": last_id,
+            "last_hash": hashes.get(last_id) if last_id else None}
+
+
+def read_anchor_file() -> list:
+    path = Path(settings.audit_anchor_file)
+    if not path.exists():
+        return []
+    anchors = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            item = json.loads(line)
+            anchors.append({"last_event_id": int(item["last_event_id"]), "last_hash": str(item["last_hash"])})
+        except (ValueError, KeyError, TypeError):
+            anchors.append({"last_event_id": -1, "last_hash": "unreadable"})   # a damaged file is a finding too
+    return anchors
+
+
+def write_anchor_file(anchor: dict) -> None:
+    path = Path(settings.audit_anchor_file)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:                # append only
+        handle.write(json.dumps(anchor, default=str, separators=(",", ":")) + "\n")
+        handle.flush()
+
+
+# --------------------------------------------------------------------------- API
+
+class EventOut(BaseModel):
+    event_id: int
+    occurred_at: datetime
+    severity: str
+    event_type: str
+    username: str
+    message: str
+
+
+class EventPage(BaseModel):
+    total: int
+    limit: int
+    offset: int
+    items: list[EventOut]
+
+
+class ChainCheckOut(BaseModel):
+    valid: bool
+    events_checked: int
+    anchors_checked: int
+    problem: Literal["link_broken", "hash_mismatch", "truncated", "anchor_mismatch", "unknown_key"] | None
+    first_bad_event_id: int | None
+    anchored_event_id: int | None          # the new anchor (only when the chain is valid)
+
+
+def _events(conn: Connection, query, limit: int, offset: int) -> EventPage:
+    total = conn.execute(select(func.count()).select_from(query.subquery())).scalar_one()
+    rows = conn.execute(query.order_by(audit_event.c.event_id.desc()).limit(limit).offset(offset)).mappings()
+    return EventPage(total=total, limit=limit, offset=offset,
+                     items=[EventOut(**{k: row[k] for k in EventOut.model_fields}) for row in rows])
+
+
+@router.get("/audit/events", response_model=EventPage)
+def list_events(event_type: str | None = Query(None, pattern=r"^[a-z_]{3,40}$"),
+                username: str | None = Query(None, pattern=r"^[A-Za-z0-9_.-]{1,50}$"),
+                limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+                current: AuthContext = Depends(require("audit:read")),
+                conn: Connection = Depends(get_connection)) -> EventPage:
+    """Every security and data event, newest first."""
+    query = select(audit_event)
+    if event_type:
+        query = query.where(audit_event.c.event_type == event_type)
+    if username:
+        query = query.where(audit_event.c.username == username)
+    return _events(conn, query, limit, offset)
+
+
+@router.get("/security/events", response_model=EventPage)
+def list_security_events(username: str | None = Query(None, pattern=r"^[A-Za-z0-9_.-]{1,50}$"),
+                         limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+                         current: AuthContext = Depends(require("security_events:read")),
+                         conn: Connection = Depends(get_connection)) -> EventPage:
+    """Warnings only: failed logins, lockouts, refused requests, rule violations, integrity alerts."""
+    query = select(audit_event).where(audit_event.c.severity.in_(["WARNING", "ERROR", "CRITICAL"]))
+    if username:
+        query = query.where(audit_event.c.username == username)
+    return _events(conn, query, limit, offset)
+
+
+@router.post("/audit/verify-chain", response_model=ChainCheckOut, status_code=status.HTTP_201_CREATED)
+def check_chain(current: AuthContext = Depends(require("audit:verify_chain")),
+                conn: Connection = Depends(get_connection)) -> ChainCheckOut:
+    """Check every event and every anchor. If the chain is intact, anchor its current head."""
+    result = verify_chain(conn)
+    anchored = None
+    if result["valid"] and result["last_event_id"] is not None:
+        anchor = {"last_event_id": result["last_event_id"], "last_hash": result["last_hash"],
+                  "event_count": result["events_checked"], "anchored_by": current.username}
+        conn.execute(insert(chain_anchor).values(**anchor))
+        conn.commit()
+        write_anchor_file({**anchor, "anchored_at": datetime.now(timezone.utc).isoformat()})
+        anchored = result["last_event_id"]
+        security_log.info("audit_chain_verified events=%s anchors=%s anchored=%s username=%s",
+                          result["events_checked"], result["anchors_checked"], anchored, current.username)
+    else:
+        security_log.error("audit_chain_broken problem=%s first_bad_event=%s events=%s username=%s",
+                           result["problem"], result["first_bad_event_id"], result["events_checked"],
+                           current.username)
+    return ChainCheckOut(**{k: result[k] for k in ("valid", "events_checked", "anchors_checked", "problem",
+                                                   "first_bad_event_id")}, anchored_event_id=anchored)

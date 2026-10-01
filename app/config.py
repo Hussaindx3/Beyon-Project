@@ -43,6 +43,13 @@ class Settings(BaseSettings):
     record_hmac_key: SecretStr | None = None
     record_hmac_key_id: str = Field("k1", pattern=r"^[A-Za-z0-9_-]{1,20}$")   # recorded with each seal (rotation)
 
+    # Tamper-evident audit log: every security event is chained to the previous one with
+    # HMAC-SHA256 under this key (only the API holds it), and the chain head is copied
+    # ("anchored") to a file on a separate volume that the database cannot reach.
+    audit_chain_key: SecretStr | None = None
+    audit_chain_key_id: str = Field("a1", pattern=r"^[A-Za-z0-9_-]{1,20}$")
+    audit_anchor_file: str = "/anchors/chain_anchors.jsonl"
+
     @field_validator("jwt_secret")
     @classmethod
     def jwt_secret_must_be_long(cls, value: SecretStr | None) -> SecretStr | None:
@@ -50,20 +57,31 @@ class Settings(BaseSettings):
             raise ValueError("JWT_SECRET must be at least 32 characters long")
         return value
 
-    @field_validator("record_hmac_key")
+    @field_validator("record_hmac_key", "audit_chain_key")
     @classmethod
-    def record_key_must_be_long(cls, value: SecretStr | None) -> SecretStr | None:
+    def keys_must_be_long(cls, value: SecretStr | None, info) -> SecretStr | None:
         if value is not None and len(value.get_secret_value()) < 32:
-            raise ValueError("RECORD_HMAC_KEY must be at least 32 characters long")
+            raise ValueError(f"{info.field_name.upper()} must be at least 32 characters long")
         return value
 
     @model_validator(mode="after")
     def keys_must_differ(self):
-        """Key separation: one key, one purpose. A leaked token key must not also forge seals."""
-        if self.record_hmac_key is not None and self.jwt_secret is not None \
-                and self.record_hmac_key.get_secret_value() == self.jwt_secret.get_secret_value():
-            raise ValueError("RECORD_HMAC_KEY must be different from JWT_SECRET")
+        """Key separation: one key, one purpose. A leaked token key must not also forge seals or the log."""
+        keys = {name: value.get_secret_value() for name, value in (
+            ("JWT_SECRET", self.jwt_secret), ("RECORD_HMAC_KEY", self.record_hmac_key),
+            ("AUDIT_CHAIN_KEY", self.audit_chain_key)) if value is not None}
+        names = list(keys)
+        for i, first in enumerate(names):
+            for second in names[i + 1:]:
+                if keys[first] == keys[second]:
+                    raise ValueError(f"{second} must be different from {first}")
         return self
+
+    def audit_signing_key(self) -> bytes:
+        """The audit chain key. Fails clearly if this container was not given one."""
+        if self.audit_chain_key is None:
+            raise RuntimeError("AUDIT_CHAIN_KEY is not set for this container")
+        return self.audit_chain_key.get_secret_value().encode()
 
     def record_signing_key(self) -> bytes:
         """The integrity seal key. Fails clearly if this container was not given one."""
