@@ -5,6 +5,10 @@ and to whom. Separation of duties (SoD-4): an admin can never change their own
 role or disable their own account, so one person cannot quietly raise or hide
 their own access.
 
+Any password an admin sets or receives is temporary (threat model F-09): the
+user must replace it at first sign-in, within TEMP_PASSWORD_HOURS, so the admin
+never knows a password that is still in use.
+
 The very first Admin is created from the command line (python -m app.users).
 """
 import logging
@@ -23,7 +27,7 @@ from app.db import get_connection
 from app.responses import CONFLICT, FORBIDDEN, INVALID, NOT_FOUND, UNAUTHORIZED
 from app.schema import ROLES, users
 from app.security import hash_password, password_problems
-from app.users import create_user
+from app.users import create_user, temporary_password_expiry
 
 router = APIRouter(prefix="/admin", tags=["Administration"],
                    responses={**UNAUTHORIZED, **FORBIDDEN, **INVALID})
@@ -59,6 +63,7 @@ class TemporaryPassword(BaseModel):
     user_id: int
     username: str
     temporary_password: str
+    expires_at: datetime            # after this the temporary password no longer signs in
 
 
 class UserSummary(BaseModel):
@@ -67,6 +72,7 @@ class UserSummary(BaseModel):
     role: str
     is_active: bool
     locked: bool
+    must_change_password: bool
 
 
 def _summary(row) -> UserSummary:
@@ -75,7 +81,8 @@ def _summary(row) -> UserSummary:
         locked_until = locked_until.replace(tzinfo=timezone.utc)
     return UserSummary(user_id=row["user_id"], username=row["username"], role=row["role"],
                        is_active=row["is_active"],
-                       locked=bool(locked_until and locked_until > datetime.now(timezone.utc)))
+                       locked=bool(locked_until and locked_until > datetime.now(timezone.utc)),
+                       must_change_password=row["must_change_password"])
 
 
 def _get_user(conn: Connection, user_id: int):
@@ -108,13 +115,14 @@ def list_users(current: AuthContext = Depends(require("users:manage")),
 @router.post("/users", response_model=UserSummary, status_code=status.HTTP_201_CREATED, responses=CONFLICT)
 def add_user(body: NewUser, current: AuthContext = Depends(require("users:manage")),
              conn: Connection = Depends(get_connection)) -> UserSummary:
+    """Create an account. The password is temporary: the user must change it at first sign-in."""
     problems = password_problems(body.password, body.username)
     if problems:
         raise HTTPException(422,
                             "Password does not meet the policy: " + "; ".join(problems))
     if conn.execute(select(users.c.user_id).where(users.c.username == body.username)).first():
         raise HTTPException(status.HTTP_409_CONFLICT, "User already exists")
-    user_id = create_user(conn, body.username, body.role, body.password)
+    user_id = create_user(conn, body.username, body.role, body.password, temporary=True)
     _audit("create_user", current.username, body.username, role=body.role)
     return _summary(_get_user(conn, user_id))
 
@@ -174,15 +182,18 @@ def reset_password(user_id: int, request: Request, response: Response,
                    conn: Connection = Depends(get_connection)) -> TemporaryPassword:
     """Give a user a new random password (shown once), unlock the account and end all their sessions.
 
-    The user should then choose their own password with POST /auth/change-password.
+    The password is temporary: until the user chooses their own with POST /auth/change-password,
+    every other endpoint refuses them, and after `expires_at` it no longer signs in.
     """
     _not_self(request, current, user_id, "reset_password")   # admins change their own password themselves
     target = _get_user(conn, user_id)
     temporary = secrets.token_urlsafe(18)                     # 24 random characters, never logged
+    expires_at = temporary_password_expiry()
     conn.execute(update(users).where(users.c.user_id == user_id).values(
         password_hash=hash_password(temporary), failed_attempts=0, locked_until=None,
-        tokens_valid_after=sessions_cutoff()))
+        tokens_valid_after=sessions_cutoff(), must_change_password=True, temp_password_expires_at=expires_at))
     conn.commit()
     _audit("reset_password", current.username, target["username"])
     response.headers["Cache-Control"] = "no-store"            # browsers and proxies must not keep the password
-    return TemporaryPassword(user_id=user_id, username=target["username"], temporary_password=temporary)
+    return TemporaryPassword(user_id=user_id, username=target["username"], temporary_password=temporary,
+                             expires_at=expires_at)

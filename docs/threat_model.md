@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.7 draft, 29 September 2026 (correction workflow: four-eyes rule, BOLA protection, masking) |
+| **Version** | 0.8 draft, 30 September 2026 (F-09 fixed: temporary passwords must be changed and expire) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Method** | Data-flow diagram + STRIDE per element (Shostack, 2014), risk rating by likelihood × impact |
 
@@ -157,6 +157,7 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 | T-03 | DF-3 token | Forged token: `alg: none`, algorithm swap, edited role claim, or signed with another key | Algorithm fixed to HS256; signature, expiry, issuer, audience and required claims checked; secret ≥ 32 characters; role always read from the database (done, 5 tests) | SR-02 · TC-03 | M/H **High** |
 | T-04 | DF-2, DF-3 | Stolen or replayed token (from browser, screenshot, log or network) | 15-minute expiry; logout revokes the token by `jti`; tokens never logged; a password change or admin reset ends every older session (done). TLS (W5) | SR-02, SR-08 · TC-02 | M/H **High** |
 | T-05 | DF-1 login | Username enumeration through different messages or response times | One generic message; dummy Argon2 check for unknown and locked users (done, tested) | SR-13 | M/L **Low** |
+| T-32 | DF-1 login | Someone who saw a temporary password (the admin who reset it, or a shoulder-surfer) signs in as that user, for example to approve a correction under an engineer's name and defeat the four-eyes rule | **Fixed (F-09):** a temporary password only allows changing it (403 on every other endpoint), cannot be kept as the new password, and expires after 24 hours; resets are logged as admin actions (done, 4 tests, live check on PostgreSQL) | SR-01, SR-05 · TC-18 | M/H **High** |
 | T-06 | DF-4 database | Direct login to PostgreSQL with a guessed or default password | No published database port; generated unique passwords; no default credentials (done). Docker secrets (W5) | SR-08, SR-16 | L/H **Med** |
 
 ### 6.2 Tampering
@@ -213,7 +214,7 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 
 ## 7. Findings from reviewing the current build (28 September 2026)
 
-Modelling the running prototype, not only the design, found the following issues. Each has an owner step and is re-checked when fixed.
+Modelling the running prototype, not only the design, found the following issues. Each has an owner step and is re-checked when fixed. F-09 was found later, during manual testing of the correction workflow on 29 September.
 
 | ID | Severity | Finding | Evidence | Fix | Target |
 |---|---|---|---|---|---|
@@ -225,6 +226,7 @@ Modelling the running prototype, not only the design, found the following issues
 | F-06 | Medium | Secrets are environment variables, visible to `docker inspect` and to every process in the container. | `env_file: .env` in `docker-compose.yml`. | Docker secrets mounted as files under `/run/secrets`. | W5 |
 | F-07 | Low | Anyone who knows a username can lock that account on purpose. Accepted trade-off of lockout. | Lockout test. | Keep the lock short; admin unlock and per-client rate limit (done 28 Sep); alert (W6). | Mostly fixed |
 | F-08 | Low | The revoked-token list is never cleaned up and grows over time. | `app.revoked_tokens` has no clean-up. | Maintenance job deletes entries whose token has already expired. | W5–6 |
+| F-09 | Medium | A temporary password (admin reset, admin-created account, or `--generate` on the command line) could stay the user's password for ever. The admin who saw it could later sign in as that user, for example approve a correction as an engineer, defeating the four-eyes rule (SoD-1) and making the logs attribute the action to the wrong person. OWASP ASVS 4.0.3 V2.3.1 requires that initial secrets never become long-term passwords. | Manual test, 29 Sep: after an admin reset of `eng1`, the temporary password was accepted as `eng1`'s normal password and nothing asked for a change. | Migration `0006`: `must_change_password` and `temp_password_expires_at`. Until the user changes it, every endpoint protected by `require()` answers 403 "Password change required" (logged); the old password cannot be reused; after 24 h the temporary password no longer signs in. Accounts created before the fix keep their chosen passwords; an admin reset applies the rule to them. | **Fixed 30 Sep** (4 tests; live check on PostgreSQL) |
 
 ---
 
@@ -238,7 +240,7 @@ Modelling the running prototype, not only the design, found the following issues
 | **Medium** | Low | Med | High |
 | **Low** | Low | Low | Med |
 
-**Risk register** (from the proposal, updated with status; R-S11 and R-S12 were added by this threat model):
+**Risk register** (from the proposal, updated with status; R-S11 to R-S13 were added by this threat model):
 
 | ID | Risk | L | I | Rating | Status on 28 Sep | Residual |
 |---|---|---|---|---|---|---|
@@ -254,6 +256,7 @@ Modelling the running prototype, not only the design, found the following issues
 | R-S10 | ML false positives treated as evidence of misconduct | M | M | Med | Planned W6 | Low |
 | **R-S11** | API compromise gives full database control through the superuser password (F-01) | M | H | High | **Fixed 28 Sep**: separate `migrate` service | Low |
 | **R-S12** | Security events lost or edited before the audit chain exists (F-04) | M | M | Med | Open → W5 | Low |
+| **R-S13** | Someone who saw a temporary password acts as that user, bypassing the four-eyes rule (F-09) | M | H | High | **Fixed 30 Sep**: change required before any other action; 24 h expiry | Low |
 
 ---
 
@@ -261,7 +264,7 @@ Modelling the running prototype, not only the design, found the following issues
 
 | SR | Requirement (short) | Implementation today | Evidence | Status |
 |---|---|---|---|---|
-| SR-01 | Argon2id passwords, no plaintext | `app/security.py` (`hash_password`, `password_problems`) | `test_password_is_stored_as_argon2id_hash`, `test_weak_passwords_are_rejected` | Done |
+| SR-01 | Argon2id passwords, no plaintext | `app/security.py` (`hash_password`, `password_problems`); temporary passwords must be changed at first sign-in and expire after 24 h (F-09, migration `0006`) | `test_password_is_stored_as_argon2id_hash`, `test_weak_passwords_are_rejected`, `test_temporary_password_only_lets_the_user_change_it`, `test_expired_temporary_password_no_longer_signs_in` | Done |
 | SR-02 | Short-lived, fixed-algorithm tokens; logout revokes | `app/security.py`, `app/auth.py`, migrations `0002` and `0003` (sessions end on password change) | 6 token tests incl. `test_alg_none_token_is_rejected`, `test_logout_revokes_the_token`; `test_change_password_ends_every_session` | Done |
 | SR-03 | Lockout and rate limiting | Lockout in `app/auth.py`; SlowAPI limit in `app/ratelimit.py` | `test_account_locks_after_five_failed_attempts`, `test_login_is_rate_limited_per_client` | Done (Nginx layer W5) |
 | SR-04 | Deny-by-default server-side authorisation | `get_current_user`; `app/permissions.py` matrix; `require()` dependency on every protected route | `test_every_route_is_public_session_or_protected`, `test_every_role_against_every_protected_route`, `test_code_matrix_matches_design_document` | Partial (object-level checks W4) |
