@@ -21,7 +21,8 @@ Security behaviour:
 * seals and alerts are append-only for the API, and a trigger refuses any change
   or deletion even for an account given more rights by mistake;
 * only Admins and Auditors can run a check and read alerts; alerts name the
-  record but never contain its values;
+  record but never contain its values. The scheduled job (app/jobs.py) also runs
+  the check every hour, so a change is found even if nobody starts a check;
 * every check and every problem is logged.
 """
 import logging
@@ -144,10 +145,11 @@ def _check_out(row) -> CheckOut:
     return CheckOut(**{key: row[key] for key in CheckOut.model_fields if key != "clean"}, clean=problems == 0)
 
 
-@router.post("/verify", response_model=CheckOut, status_code=status.HTTP_201_CREATED)
-def verify(current: AuthContext = Depends(require("integrity:verify")),
-           conn: Connection = Depends(get_connection)) -> CheckOut:
-    """Recompute the seal of every trusted record and report anything changed outside publication."""
+def run_check(conn: Connection, started_by: str) -> dict:
+    """Recompute the seal of every trusted record, store the check and its alerts, log what was found.
+
+    Used by POST /integrity/verify and by the scheduled job (app/jobs.py).
+    """
     counts, alerts = Counter(), []
     for name, table in core_tables.items():
         seals = latest_seals(conn, name)
@@ -164,27 +166,33 @@ def verify(current: AuthContext = Depends(require("integrity:verify")),
             alerts.append((name, record_id, "missing"))
 
     check_id = conn.execute(insert(integrity_check).values(
-        started_by=current.username, key_id=settings.record_hmac_key_id,
+        started_by=started_by, key_id=settings.record_hmac_key_id,
         records_checked=sum(counts[s] for s in ("verified", "mismatch", "unsealed", "unknown_key")),
         verified=counts["verified"], mismatched=counts["mismatch"], unsealed=counts["unsealed"],
         missing=counts["missing"], unknown_key=counts["unknown_key"],
     ).returning(integrity_check.c.check_id)).scalar_one()
     if alerts:
         conn.execute(insert(integrity_alert), [
-            {"check_id": check_id, "table_name": t, "record_id": r, "kind": k, "detected_by": current.username}
+            {"check_id": check_id, "table_name": t, "record_id": r, "kind": k, "detected_by": started_by}
             for t, r, k in alerts])
     conn.commit()
 
     security_log.info("integrity_check id=%s checked=%s verified=%s mismatched=%s unsealed=%s missing=%s "
                       "unknown_key=%s username=%s", check_id, sum(counts.values()) - counts["missing"],
                       counts["verified"], counts["mismatch"], counts["unsealed"], counts["missing"],
-                      counts["unknown_key"], current.username)
+                      counts["unknown_key"], started_by)
     for kind, number in sorted(Counter(k for _, _, k in alerts).items()):
         first = next(f"{t}:{r}" for t, r, k in alerts if k == kind)
-        security_log.warning("integrity_alert source=check check=%s kind=%s count=%s first=%s",
-                             check_id, kind, number, first)
-    row = conn.execute(select(integrity_check).where(integrity_check.c.check_id == check_id)).mappings().one()
-    return _check_out(row)
+        security_log.warning("integrity_alert source=check check=%s kind=%s count=%s first=%s username=%s",
+                             check_id, kind, number, first, started_by)
+    return dict(conn.execute(select(integrity_check).where(integrity_check.c.check_id == check_id)).mappings().one())
+
+
+@router.post("/verify", response_model=CheckOut, status_code=status.HTTP_201_CREATED)
+def verify(current: AuthContext = Depends(require("integrity:verify")),
+           conn: Connection = Depends(get_connection)) -> CheckOut:
+    """Recompute the seal of every trusted record and report anything changed outside publication."""
+    return _check_out(run_check(conn, current.username))
 
 
 @router.get("/checks", response_model=list[CheckOut])

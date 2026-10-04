@@ -62,7 +62,7 @@ does the API start. It is the only service that holds the database administrator
 docker compose run --rm migrate
 # Load the synthetic CSV files from ./data into the staging area
 docker compose exec api python -m app.loader --data /data
-# Check that the API has only the permissions it needs (36 checks)
+# Check that the API has only the permissions it needs (39 checks)
 docker compose exec api python -m app.db_checks
 ```
 
@@ -255,6 +255,25 @@ is stored in `audit.audit_event`, each chained to the one before it with HMAC-SH
   the chain is intact, its head is anchored in the database and in a file on the separate
   `anchors` volume.
 
+## Scheduled jobs (checks that run by themselves)
+
+The `jobs` container runs these every hour, as `system:jobs`, without anyone starting them:
+
+- **integrity check** of every trusted record (a change made directly in the database is reported
+  in `GET /integrity/alerts` and `GET /security/events`);
+- **audit chain check and anchor** (a broken chain is logged as an ERROR and never anchored);
+- **clean-up of expired token revocations** (finding F-08). The database refuses to remove the
+  revocation of a token that is still valid, so a logged-out token can never come back.
+
+```powershell
+docker compose ps                 # jobs should be "Up (healthy)"
+docker compose logs jobs          # job_finished lines for each run
+```
+
+For a demo, set `INTEGRITY_CHECK_MINUTES=1` in `.env` and run `docker compose up -d jobs`.
+The container has no port, is not on the proxy network, and holds neither the token key nor the
+administrator password.
+
 ## Run the tests
 
 ```powershell
@@ -279,6 +298,8 @@ python -m venv .venv
 - All database access goes through SQLAlchemy (parameterised queries).
 - Serial numbers are stored encrypted (AES-256-GCM) with a key the database never holds, and the
   database refuses them in clear text.
+- Integrity and audit-chain checks run every hour by themselves (`jobs` container), and expired
+  token revocations are cleaned up without ever allowing a valid one to be removed.
 
 The full threat model (data-flow diagram, STRIDE analysis, risk register, open
 findings and requirement-to-test mapping) is in [`docs/threat_model.md`](docs/threat_model.md).

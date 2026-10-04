@@ -5,22 +5,22 @@
 # /run/secrets/<name> inside the containers that need them. They never appear in
 # environment variables or in "docker inspect". Each service gets ONLY its own:
 #
-#   secret              db    migrate   api
-#   postgres_password   yes     yes      -     database administrator
-#   app_db_password      -      yes     yes    limited application account
-#   jwt_secret           -       -      yes    signs login tokens
-#   record_hmac_key      -       -      yes    integrity seals on records
-#   audit_chain_key      -       -      yes    tamper-evident audit log
-#   data_encryption_key  -      yes     yes    encrypts sensitive fields (serial numbers);
-#                                              migrate encrypts rows stored before encryption
-#   tls_cert / tls_key   (proxy only)          HTTPS certificate and its private key
+#   secret              db    migrate   api   jobs
+#   postgres_password   yes     yes      -     -    database administrator
+#   app_db_password      -      yes     yes   yes   limited application account
+#   jwt_secret           -       -      yes    -    signs login tokens
+#   record_hmac_key      -       -      yes   yes   integrity seals on records
+#   audit_chain_key      -       -      yes   yes   tamper-evident audit log
+#   data_encryption_key  -      yes     yes   yes   encrypts sensitive fields (serial numbers);
+#                                                   migrate encrypts rows stored before encryption
+#   tls_cert / tls_key   (proxy only)               HTTPS certificate and its private key
 #
 # Create the files once from your .env with:  python -m app.make_secrets
 # (a key added later, without .env:           python -m app.make_secrets --add-key data_encryption_key)
 # and the lab certificate with:               python -m app.make_cert
 #
 # Networks: "edge" connects the proxy and the API; "backend" connects the API, the
-# database and the migration job, and has no internet access. The proxy cannot reach
+# database, the migration job and the scheduled jobs, and has no internet access. The proxy cannot reach
 # the database, and the database cannot reach the internet.
 services:
 
@@ -95,6 +95,43 @@ services:
       - anchors:/anchors
     networks:
       - edge
+      - backend
+
+  # Scheduled jobs (app/jobs.py): integrity check, audit chain anchor and clean-up of expired
+  # token revocations, every hour by default. No port, not on the proxy network, and neither
+  # the token signing key nor the administrator password.
+  jobs:
+    build: .
+    command: ["python", "-m", "app.jobs"]
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      APP_DB_USER: ${APP_DB_USER:-ran_app}
+      RECORD_HMAC_KEY_ID: ${RECORD_HMAC_KEY_ID:-k1}
+      DATA_ENCRYPTION_KEY_ID: ${DATA_ENCRYPTION_KEY_ID:-e1}
+      INTEGRITY_CHECK_MINUTES: ${INTEGRITY_CHECK_MINUTES:-60}
+      AUDIT_ANCHOR_MINUTES: ${AUDIT_ANCHOR_MINUTES:-60}
+      TOKEN_CLEANUP_MINUTES: ${TOKEN_CLEANUP_MINUTES:-60}
+    secrets:
+      - app_db_password
+      - record_hmac_key
+      - audit_chain_key
+      - data_encryption_key
+    volumes:
+      - anchors:/anchors
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      # Healthy while the loop keeps touching its heartbeat file (every 30 seconds)
+      test: ["CMD", "python", "-c", "import os, sys, time; sys.exit(time.time() - os.path.getmtime('/tmp/jobs_heartbeat') > 120)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    restart: unless-stopped
+    networks:
       - backend
 
   # Nginx: the only door into the lab. HTTPS with security headers; http:// only redirects.

@@ -32,7 +32,8 @@ def test_only_the_proxy_is_published_and_only_on_this_laptop():
 
 def test_networks_keep_the_proxy_away_from_the_database():
     nets = {name: set(svc.get("networks", [])) for name, svc in services().items()}
-    assert nets == {"db": {"backend"}, "migrate": {"backend"}, "api": {"edge", "backend"}, "proxy": {"edge"}}
+    assert nets == {"db": {"backend"}, "migrate": {"backend"}, "jobs": {"backend"}, "api": {"edge", "backend"},
+                    "proxy": {"edge"}}
     compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
     assert compose["networks"]["backend"]["internal"] is True          # no internet for the database
 

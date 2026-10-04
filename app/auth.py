@@ -21,7 +21,7 @@ import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import insert, select, update
+from sqlalchemy import delete, insert, select, update
 from sqlalchemy.engine import Connection
 
 from app.config import settings
@@ -172,6 +172,23 @@ def me(current: AuthContext = Depends(get_current_user)) -> MeResponse:
     """The signed-in user, their role and every permission that role holds."""
     return MeResponse(user_id=current.user_id, username=current.username, role=current.role,
                       permissions=permissions_for(current.role), must_change_password=current.must_change_password)
+
+
+# A revocation is kept a little longer than the token itself would live (no clock leeway is allowed)
+REVOCATION_GRACE = timedelta(minutes=5)
+
+
+def purge_expired_revocations(conn: Connection, now: datetime | None = None) -> int:
+    """Forget logged-out tokens that have expired anyway (finding F-08). Returns how many were removed.
+
+    An expired token is refused by its own "exp" claim, so its revocation entry is no
+    longer needed. The database refuses to delete the entry of a token that is still
+    valid (migration 0011), so this can never bring a logged-out token back to life.
+    """
+    cutoff = (now or datetime.now(timezone.utc)) - REVOCATION_GRACE
+    removed = conn.execute(delete(revoked_tokens).where(revoked_tokens.c.expires_at < cutoff)).rowcount
+    conn.commit()
+    return removed
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT, responses=UNAUTHORIZED)

@@ -69,6 +69,12 @@ class Settings(BaseSettings):
     data_encryption_key: SecretStr | None = None
     data_encryption_key_id: str = Field("e1", pattern=r"^[A-Za-z0-9_-]{1,20}$")   # stored in every value
 
+    # Scheduled jobs (app/jobs.py, the "jobs" container): how often each one runs, in minutes
+    integrity_check_minutes: int = Field(60, ge=1, le=1440)    # seal check of every trusted record
+    audit_anchor_minutes: int = Field(60, ge=1, le=1440)       # verify the audit chain and anchor its head
+    token_cleanup_minutes: int = Field(60, ge=1, le=1440)      # forget revocations of expired tokens (F-08)
+    jobs_heartbeat_file: str = "/tmp/jobs_heartbeat"           # touched every loop; Docker health check reads it
+
     @field_validator("jwt_secret")
     @classmethod
     def jwt_secret_must_be_long(cls, value: SecretStr | None) -> SecretStr | None:
