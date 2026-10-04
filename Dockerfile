@@ -22,4 +22,8 @@ COPY migrations ./migrations
 USER appuser
 EXPOSE 8000
 # --no-server-header: do not announce "server: uvicorn" to clients (threat model F-03)
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-server-header"]
+# --proxy-headers: take the client address from the X-Forwarded-For header that Nginx SETS
+#   (overwrites), so rate limits and logs see the real client. Trusting any sender is safe
+#   only because the API is not published: the proxy is the only container that reaches it.
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-server-header", \
+     "--proxy-headers", "--forwarded-allow-ips", "*"]

@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.11 draft, 4 October 2026 (passwords and keys as Docker secrets) |
+| **Version** | 0.12 draft, 4 October 2026 (Nginx reverse proxy with TLS and security headers) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Related** | D2 threat model (`docs/threat_model.md`), data dictionary (`docs/data_dictionary.md`) |
 
@@ -27,6 +27,7 @@ This document fixes the design decisions that the remaining build weeks depend o
 | DC-9 | `audit.integrity_record` (one row per record with a changing `verification_status`) is replaced by three append-only tables: `integrity_seal` (a new seal every time publication writes a record), `integrity_check` (one row per sweep) and `integrity_alert` (one row per problem found). Seals are made from what the database actually stored, in the publication transaction. | Evidence tables must never be updated (SoD-3), so verification results are added as new rows instead of overwriting old ones; sealing what was stored avoids false alarms from type conversion. |
 | DC-10 | `audit.audit_event` and `audit.security_event` are merged into **one hash-chained event table**: every line of the security log becomes an event. `GET /security/events` shows its warnings. Risk scores and triage status (W6) go into a separate table, because evidence rows are never updated. Chain verification is `POST /audit/verify-chain`, because a successful check writes a new anchor. | One chain is simpler to verify and cannot be split; every security event is captured automatically, so a new event type can never be forgotten. |
 | DC-11 | Every password and key is a **Docker secret** (a file under `/run/secrets`), not an environment variable: `db` gets the administrator password, `migrate` the administrator and application passwords, `api` the application password and its three keys. `python -m app.make_secrets` creates the files from `.env` and can then remove them from it. | Threat-model finding F-06: environment variables are visible to `docker inspect` and to every process in the container. |
+| DC-12 | **Nginx** is the only published service (`https://127.0.0.1:8443`; `http://127.0.0.1:8080` only redirects). It terminates TLS 1.2/1.3 with a lab certificate (`python -m app.make_cert`, Docker secret), adds the security headers and CSP, limits login attempts and upload size a second time, and sets the client address the API trusts. The API is no longer published; networks are split into `edge` (proxy, API) and `backend` (API, database, migration; no internet). | SR-08 and SR-13: credentials must not cross the network in clear text, browsers need protective headers, and a single, hardened entry point is easier to protect and test (ZAP in W7). |
 
 ---
 
@@ -278,7 +279,7 @@ Every line of the security log (`ran_security`: logins, lockouts, refused reques
 | **TC-19** | Publish a batch that contains records with blocking issues, duplicate IDs or invalid values; make the database refuse one record | Those records and everything that depends on them are held back with reasons; nothing orphaned; a database refusal publishes nothing | ✅ `test_blocked_records_and_their_children_are_held_back`, `test_gate_reasons`, `test_a_database_refusal_publishes_nothing`; `db_checks`: invalid site refused by `core` |
 | **TC-20** | Publish a raw run, a run reviewed before more corrections were approved or the rules changed, or the same run twice | 422 or 409; refusal logged | ✅ `test_only_a_reviewed_up_to_date_run_can_be_published` |
 
-**Summary:** 17 passing, 3 partly, 0 planned. 168 automated tests pass today.
+**Summary:** 17 passing, 3 partly, 0 planned. 178 automated tests pass today.
 
 ### 6.3 Entry and exit criteria
 

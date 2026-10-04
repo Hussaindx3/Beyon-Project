@@ -2,3 +2,5 @@
 -r requirements.txt
 pytest==9.1.1
 httpx2==2.13.1
+# Creates the lab's self-signed TLS certificate (python -m app.make_cert)
+cryptography==46.0.7

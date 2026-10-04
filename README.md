@@ -26,20 +26,28 @@ Senior Project (CLP), Bahrain Polytechnic, with Batelco (Beyon).
 copy .env.example .env
 # 2. Turn the passwords and keys into Docker secret files (folder "secrets", ignored by Git)
 python -m app.make_secrets
+#    and create the lab's HTTPS certificate (also in "secrets")
+python -m app.make_cert
 # 3. Start everything
 docker compose up --build
 # 4. Once it works, remove the passwords and keys from .env so only one copy remains
 python -m app.make_secrets --remove-from-env
 ```
 
+The lab is reached **only through Nginx over HTTPS** (`https://127.0.0.1:8443`; `http://127.0.0.1:8080`
+just redirects). The certificate is self-signed, so the browser warns the first time: choose
+*Advanced* and *Proceed*. Nginx allows only TLS 1.2 and 1.3, adds security headers to every
+answer, limits login attempts and upload size a second time, and the API itself is not
+published at all.
+
 Passwords and keys are **Docker secrets**: each container reads only its own files under
 `/run/secrets`, and none of them appears as an environment variable or in `docker inspect`
 (threat model F-06). Ordinary settings (database name, user names, switches) stay in `.env`.
 
 Then open:
-- http://127.0.0.1:8000/health  → `{"status":"ok"}`
-- http://127.0.0.1:8000/health/db  → `{"database":"ok"}`
-- http://127.0.0.1:8000/docs  → interactive API documentation
+- https://127.0.0.1:8443/health  → `{"status":"ok"}`
+- https://127.0.0.1:8443/health/db  → `{"database":"ok"}`
+- https://127.0.0.1:8443/docs  → interactive API documentation
 
 Stop with `Ctrl + C`, or `docker compose down` from another terminal.
 
@@ -75,7 +83,7 @@ account is used only by the `migrate` service.
 docker compose exec api python -m app.users create --username eng1 --role "RAN Engineer" --generate
 ```
 
-Then open http://127.0.0.1:8000/docs → `POST /auth/login` → copy the `access_token` →
+Then open https://127.0.0.1:8443/docs → `POST /auth/login` → copy the `access_token` →
 click **Authorize** and paste it → try `GET /auth/me` and `POST /auth/logout`.
 
 Security behaviour: Argon2id password hashes; passwords of 15+ characters (NIST SP 800-63B-4);
@@ -236,7 +244,7 @@ python -m venv .venv
 - Passwords live only in `.env`, which Git ignores; `.env.example` holds placeholders.
 - `.dockerignore` keeps `.env` and data out of the Docker image.
 - The database has no published port: it is reachable only inside the Docker network.
-- The API is bound to `127.0.0.1`, so other devices on the network cannot reach it.
+- Only Nginx is published, on `127.0.0.1` and over HTTPS (TLS 1.2/1.3); the API and the database are not published.
 - The API container runs as a non-root user.
 - Error responses are generic; details go to the server log only.
 - Invalid input is rejected without echoing the submitted values or the validation rules.
