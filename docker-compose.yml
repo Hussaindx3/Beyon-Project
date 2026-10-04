@@ -11,9 +11,12 @@
 #   jwt_secret           -       -      yes    signs login tokens
 #   record_hmac_key      -       -      yes    integrity seals on records
 #   audit_chain_key      -       -      yes    tamper-evident audit log
+#   data_encryption_key  -      yes     yes    encrypts sensitive fields (serial numbers);
+#                                              migrate encrypts rows stored before encryption
 #   tls_cert / tls_key   (proxy only)          HTTPS certificate and its private key
 #
 # Create the files once from your .env with:  python -m app.make_secrets
+# (a key added later, without .env:           python -m app.make_secrets --add-key data_encryption_key)
 # and the lab certificate with:               python -m app.make_cert
 #
 # Networks: "edge" connects the proxy and the API; "backend" connects the API, the
@@ -51,9 +54,11 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
       APP_DB_USER: ${APP_DB_USER:-ran_app}
+      DATA_ENCRYPTION_KEY_ID: ${DATA_ENCRYPTION_KEY_ID:-e1}
     secrets:
       - postgres_password
       - app_db_password
+      - data_encryption_key
     depends_on:
       db:
         condition: service_healthy
@@ -68,6 +73,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
       APP_DB_USER: ${APP_DB_USER:-ran_app}
       RECORD_HMAC_KEY_ID: ${RECORD_HMAC_KEY_ID:-k1}
+      DATA_ENCRYPTION_KEY_ID: ${DATA_ENCRYPTION_KEY_ID:-e1}
       ENABLE_DOCS: ${ENABLE_DOCS:-false}
       LOGIN_RATE_LIMIT: ${LOGIN_RATE_LIMIT:-10/minute}
     secrets:
@@ -75,6 +81,7 @@ services:
       - jwt_secret
       - record_hmac_key
       - audit_chain_key
+      - data_encryption_key
     depends_on:
       db:
         condition: service_healthy
@@ -120,6 +127,8 @@ secrets:
     file: ./secrets/record_hmac_key
   audit_chain_key:
     file: ./secrets/audit_chain_key
+  data_encryption_key:
+    file: ./secrets/data_encryption_key
   tls_cert:
     file: ./secrets/tls_cert
   tls_key:

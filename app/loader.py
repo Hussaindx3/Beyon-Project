@@ -11,6 +11,8 @@ Security measures (secure ingestion, trust boundary TB-2):
 * values are inserted as parameters (no SQL is built from file content);
 * the load uses the limited application account, which can only add rows to
   staging, never change or delete them;
+* sensitive fields (serial numbers) are encrypted before they are stored
+  (app/field_crypto.py), so the database never holds them in clear text;
 * each load is recorded as a batch (who, when, how many rows).
 
 Usage inside the API container:
@@ -24,6 +26,7 @@ from pathlib import Path, PurePath
 
 from sqlalchemy import insert
 
+from app.field_crypto import encrypt_row
 from app.schema import RAN_COLUMNS, load_batch, staging_tables
 
 MAX_FILE_BYTES = 50 * 1024 * 1024   # 50 MB per file
@@ -108,7 +111,8 @@ def store_batch(conn, data: dict, source: str, loaded_by: str) -> dict:
     ).scalar_one()
     for name, rows in data.items():
         if rows:
-            conn.execute(insert(staging_tables[name]), [{"batch_id": batch_id, **r} for r in rows])
+            conn.execute(insert(staging_tables[name]),
+                         [{"batch_id": batch_id, **encrypt_row(name, r, "staging", batch_id)} for r in rows])
     return {"batch_id": batch_id, "rows": counts}
 
 

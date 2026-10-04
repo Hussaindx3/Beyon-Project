@@ -20,10 +20,12 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 logger = logging.getLogger("ran_api")
 security_log = logging.getLogger("ran_security")
 
-# Fail fast: the API must never start without its token key, record seal key or audit chain key
+# Fail fast: the API must never start without its token key, record seal key, audit chain key
+# or data encryption key
 settings.jwt_signing_key()
 settings.record_signing_key()
 settings.audit_signing_key()
+settings.data_encryption_secret()
 
 # Every security event also goes into the tamper-evident audit chain in the database (F-04).
 # The level is set here so the audit trail never depends on how logging is configured elsewhere.

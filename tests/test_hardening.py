@@ -18,7 +18,8 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # --------------------------------------------------------------------------- F-01
 
-SECRET_VARIABLES = {"POSTGRES_PASSWORD", "APP_DB_PASSWORD", "JWT_SECRET", "RECORD_HMAC_KEY", "AUDIT_CHAIN_KEY"}
+SECRET_VARIABLES = {"POSTGRES_PASSWORD", "APP_DB_PASSWORD", "JWT_SECRET", "RECORD_HMAC_KEY", "AUDIT_CHAIN_KEY",
+                    "DATA_ENCRYPTION_KEY"}
 
 
 def compose() -> dict:
@@ -40,11 +41,13 @@ def test_no_secret_is_passed_as_an_environment_variable():
 
 def test_each_service_gets_only_its_own_secrets():
     """Key separation (F-01, SR-06): the API never holds the administrator password; the database and the
-    migration job never hold the token, seal or audit keys."""
+    migration job never hold the token, seal or audit keys. The data key is needed by the migration job only
+    to encrypt rows stored before encryption existed (migration 0010); the database never gets it."""
     assert holders("postgres_password") == {"db", "migrate"}
     assert holders("app_db_password") == {"migrate", "api"}
     for key in ("jwt_secret", "record_hmac_key", "audit_chain_key"):
         assert holders(key) == {"api"}, key
+    assert holders("data_encryption_key") == {"migrate", "api"}
 
 
 def test_anchor_volume_goes_only_to_the_api():

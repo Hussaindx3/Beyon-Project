@@ -51,6 +51,13 @@ CHECKS = [
     ("Rewrite an audit event",                  "UPDATE audit.audit_event SET message = 'x'", False),
     ("Delete audit events",                     "DELETE FROM audit.audit_event", False),
     ("Delete a chain anchor",                   "DELETE FROM audit.chain_anchor", False),
+    ("Store a serial number in clear text in a raw upload",
+     "INSERT INTO staging.equipment (batch_id, equipment_id, serial_number) "
+     "SELECT max(batch_id), 'CHECK-1', 'SN0000000000' FROM staging.load_batch", False),
+    ("Store a serial number in clear text in the trusted data",
+     "INSERT INTO core.equipment (equipment_id, site_id, equipment_type, vendor, model, serial_number, "
+     "supported_technologies, status) SELECT 'CHECK-1', min(site_id), 'Antenna', 'x', 'x', 'SN0000000000', "
+     "'4G', 'Active' FROM core.sites", False),
     ("Store a site that breaks a core rule",
      "INSERT INTO core.sites (site_id, site_name, region, latitude, longitude, site_type, status, num_sectors, "
      "last_updated) VALUES ('bad_id_1', 'x', 'Capital', 26.2, 50.6, 'Macro', 'Active', 1, current_date)", False),
@@ -66,10 +73,33 @@ def admin_password_absent() -> tuple:
 
 def secrets_not_in_environment() -> tuple:
     """Threat model F-06: passwords and keys come from /run/secrets, not from environment variables."""
-    exposed = sorted(name for name in ("POSTGRES_PASSWORD", "APP_DB_PASSWORD", "JWT_SECRET",
-                                       "RECORD_HMAC_KEY", "AUDIT_CHAIN_KEY") if name in os.environ)
+    exposed = sorted(name for name in ("POSTGRES_PASSWORD", "APP_DB_PASSWORD", "JWT_SECRET", "RECORD_HMAC_KEY",
+                                       "AUDIT_CHAIN_KEY", "DATA_ENCRYPTION_KEY") if name in os.environ)
     detail = "read from /run/secrets" if not exposed else "visible in the environment: " + ", ".join(exposed)
     return ("No password or key is an environment variable", not exposed, detail)
+
+
+# Where serial numbers are stored, and the SQL that counts (all, in clear text) there
+SERIAL_PLACES = {
+    "raw uploads": "SELECT count(serial_number), count(*) FILTER (WHERE serial_number NOT LIKE 'enc:v1:%') "
+                   "FROM staging.equipment",
+    "corrections": "SELECT count(*), count(*) FILTER (WHERE old_value NOT LIKE 'enc:v1:%' OR "
+                   "proposed_value NOT LIKE 'enc:v1:%') FROM app.correction_request "
+                   "WHERE table_name = 'equipment' AND field = 'serial_number'",
+    "trusted data": "SELECT count(serial_number), count(*) FILTER (WHERE serial_number NOT LIKE 'enc:v1:%') "
+                    "FROM core.equipment",
+}
+
+
+def serials_encrypted_at_rest(conn) -> tuple:
+    """SR-09: no serial number is stored in clear text anywhere (only counts are shown, never values)."""
+    stored, clear = 0, 0
+    for sql in SERIAL_PLACES.values():
+        found = conn.execute(text(sql)).one()
+        stored, clear = stored + found[0], clear + found[1]
+    conn.rollback()
+    detail = f"{stored} stored, {clear} in clear text"
+    return ("No serial number is stored in clear text", clear == 0, detail)
 
 
 def run_checks() -> list:
@@ -78,6 +108,7 @@ def run_checks() -> list:
         who = conn.execute(text("SELECT current_user, rolsuper FROM pg_roles WHERE rolname = current_user")).one()
         results.append(("Connected account is not a superuser", not who.rolsuper, f"connected as {who.current_user}"))
         conn.rollback()
+        results.append(serials_encrypted_at_rest(conn))
         for description, statement, should_succeed in CHECKS:
             try:
                 conn.execute(text(statement))

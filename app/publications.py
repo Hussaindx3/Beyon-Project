@@ -16,6 +16,7 @@ Security behaviour:
 * the publication record and its held-back list are insert-only for the API;
 * every published record is sealed (HMAC-SHA256) in the same transaction, so any
   later change outside publication is detected (see app/integrity.py);
+* sensitive fields are encrypted before they are written to core (app/field_crypto.py);
 * the raw upload in staging is never changed.
 """
 import logging
@@ -32,6 +33,7 @@ from sqlalchemy.exc import DBAPIError
 from app.auth import AuthContext
 from app.authz import require
 from app.db import get_connection
+from app.field_crypto import encrypt_row
 from app.integrity import seal_publication
 from app.responses import FORBIDDEN, INVALID, NOT_FOUND, UNAUTHORIZED, UNAVAILABLE, ErrorMessage
 from app.schema import RAN_COLUMNS, core_tables, publication, publication_holdback, validation_run
@@ -47,7 +49,8 @@ logger = logging.getLogger("ran_api")
 
 REFUSED = {409: {"model": ErrorMessage,
                   "description": "Refused: the run was already published, the rules or approved corrections "
-                                 "changed since the run, or the database refused a record (nothing published)"}}
+                                 "changed since the run, stored data failed an integrity check, or the database "
+                                 "refused a record (nothing published)"}}
 
 
 class PublishRequest(BaseModel):
@@ -189,8 +192,8 @@ def publish(body: PublishRequest, current: AuthContext = Depends(require("core:p
             records_published=published_count, records_held_back=len(plan.held_back),
             by_table=plan.counts(), held_back_reasons=plan.reasons(), metrics=metrics.model_dump(),
         ).returning(publication.c.publication_id)).scalar_one()
-        for name in PUBLISH_ORDER:                                    # parents first
-            _upsert(conn, core_tables[name], [{**row, "last_publication_id": publication_id}
+        for name in PUBLISH_ORDER:                                    # parents first; sensitive fields encrypted
+            _upsert(conn, core_tables[name], [encrypt_row(name, {**row, "last_publication_id": publication_id}, "core")
                                               for row in plan.rows.get(name, [])])
         sealed = seal_publication(conn, publication_id)              # same transaction: sealed or nothing
         if plan.held_back:

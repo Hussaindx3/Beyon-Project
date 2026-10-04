@@ -5,10 +5,16 @@ app/sealing.py) in audit.integrity_seal, in the same transaction. A check then
 recomputes each record's seal and compares it with the latest stored one:
 
 * verified    - the record is exactly as it was published;
-* mismatch    - the record was changed after it was sealed (outside publication);
+* mismatch    - the record was changed after it was sealed (outside publication), or an
+                encrypted field can no longer be decrypted for this record (changed, copied
+                from another record, or replaced with clear text);
 * unsealed    - the record is in core but was never sealed (inserted outside publication);
 * missing     - a sealed record is no longer in core (deleted outside the API);
 * unknown_key - sealed with a key this API does not hold (key rotated without migration).
+
+A seal covers the record's CONTENT (sensitive fields decrypted), not the form it
+is stored in: encrypting stored records, or later re-encrypting them with a new
+data key, leaves their seals valid, while any change to the content is caught.
 
 Security behaviour:
 * the key is held only by the API, never by the database (key separation);
@@ -32,6 +38,7 @@ from app.auth import AuthContext
 from app.authz import require, route_template
 from app.config import settings
 from app.db import get_connection
+from app.field_crypto import DecryptionError, decrypt_row
 from app.responses import FORBIDDEN, INVALID, UNAUTHORIZED
 from app.schema import core_tables, integrity_alert, integrity_check, integrity_seal
 from app.sealing import matches, seal
@@ -46,15 +53,20 @@ AlertKind = Literal["mismatch", "unsealed", "missing", "unknown_key"]
 
 # --------------------------------------------------------------------------- helpers used by other modules
 
+def content(table: str, row) -> dict:
+    """What a seal covers: the record as stored, with its sensitive fields decrypted."""
+    return decrypt_row(table, row, "core")
+
+
 def seal_publication(conn: Connection, publication_id: int) -> int:
-    """Seal every record the publication wrote, exactly as the database stored it."""
+    """Seal every record the publication wrote, exactly as the database stored it (read back and decrypted)."""
     key, key_id, count = settings.record_signing_key(), settings.record_hmac_key_id, 0
     for name, table in core_tables.items():
         rows = conn.execute(select(table).where(table.c.last_publication_id == publication_id)).mappings().all()
         if rows:
             conn.execute(insert(integrity_seal), [
                 {"table_name": name, "record_id": str(row[PRIMARY_KEY[name]]), "publication_id": publication_id,
-                 "key_id": key_id, "digest": seal(key, name, row)} for row in rows])
+                 "key_id": key_id, "digest": seal(key, name, content(name, row))} for row in rows])
             count += len(rows)
     return count
 
@@ -74,7 +86,11 @@ def record_status(table: str, row, latest) -> Status:
     key_id, digest = latest
     if key_id != settings.record_hmac_key_id:
         return "unknown_key"
-    return "verified" if matches(settings.record_signing_key(), table, row, digest) else "mismatch"
+    try:
+        readable = content(table, row)
+    except DecryptionError:                  # ciphertext changed, moved from another record, or clear text
+        return "mismatch"
+    return "verified" if matches(settings.record_signing_key(), table, readable, digest) else "mismatch"
 
 
 def statuses_on_read(conn: Connection, table: str, rows, current: AuthContext, request) -> dict:

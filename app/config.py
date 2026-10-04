@@ -11,8 +11,10 @@ Configuration never lives in the code, so no password reaches Git.
   too, which is how the tests and a local run without Docker supply them.
 
 Key separation (threat model F-01): each container receives only the secrets it
-needs. The API gets the application database password and its three keys; only
-the one-off "migrate" container gets the database administrator password.
+needs. The API gets the application database password and its four keys; only
+the one-off "migrate" container gets the database administrator password (and,
+of the keys, only the data encryption key, to encrypt rows stored before
+encryption existed).
 """
 import os
 
@@ -62,6 +64,11 @@ class Settings(BaseSettings):
     audit_chain_key_id: str = Field("a1", pattern=r"^[A-Za-z0-9_-]{1,20}$")
     audit_anchor_file: str = "/anchors/chain_anchors.jsonl"
 
+    # Encryption at rest of sensitive fields (serial numbers): AES-256-GCM in the API, so the
+    # database only ever stores ciphertext (threat model T-20, SR-09). Never given to the database.
+    data_encryption_key: SecretStr | None = None
+    data_encryption_key_id: str = Field("e1", pattern=r"^[A-Za-z0-9_-]{1,20}$")   # stored in every value
+
     @field_validator("jwt_secret")
     @classmethod
     def jwt_secret_must_be_long(cls, value: SecretStr | None) -> SecretStr | None:
@@ -69,7 +76,7 @@ class Settings(BaseSettings):
             raise ValueError("JWT_SECRET must be at least 32 characters long")
         return value
 
-    @field_validator("record_hmac_key", "audit_chain_key")
+    @field_validator("record_hmac_key", "audit_chain_key", "data_encryption_key")
     @classmethod
     def keys_must_be_long(cls, value: SecretStr | None, info) -> SecretStr | None:
         if value is not None and len(value.get_secret_value()) < 32:
@@ -81,13 +88,20 @@ class Settings(BaseSettings):
         """Key separation: one key, one purpose. A leaked token key must not also forge seals or the log."""
         keys = {name: value.get_secret_value() for name, value in (
             ("JWT_SECRET", self.jwt_secret), ("RECORD_HMAC_KEY", self.record_hmac_key),
-            ("AUDIT_CHAIN_KEY", self.audit_chain_key)) if value is not None}
+            ("AUDIT_CHAIN_KEY", self.audit_chain_key), ("DATA_ENCRYPTION_KEY", self.data_encryption_key))
+            if value is not None}
         names = list(keys)
         for i, first in enumerate(names):
             for second in names[i + 1:]:
                 if keys[first] == keys[second]:
                     raise ValueError(f"{second} must be different from {first}")
         return self
+
+    def data_encryption_secret(self) -> bytes:
+        """Secret from which the field encryption key is derived. Fails clearly if this container has none."""
+        if self.data_encryption_key is None:
+            raise RuntimeError("DATA_ENCRYPTION_KEY is not set for this container")
+        return self.data_encryption_key.get_secret_value().encode()
 
     def audit_signing_key(self) -> bytes:
         """The audit chain key. Fails clearly if this container was not given one."""

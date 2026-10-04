@@ -9,6 +9,8 @@ Security behaviour:
   they created; any other ID answers 404, exactly like one that does not exist;
 * sensitive fields (precise coordinates, serial numbers) can only be proposed by
   roles allowed to see them, and are masked for everyone else;
+* old and proposed serial numbers are stored encrypted, each bound to its request
+  and to its role ("old" or "proposed"), so they cannot be swapped in the database;
 * every proposal, approval, rejection and refused attempt is logged.
 """
 import logging
@@ -23,11 +25,13 @@ from sqlalchemy.engine import Connection
 from app.auth import AuthContext
 from app.authz import NOT_ALLOWED, require, route_template
 from app.db import get_connection
+from app.field_crypto import DecryptionError, decrypt_correction, decrypt_row, encrypt_correction
 from app.masking import can_see_sensitive, is_sensitive, mask
 from app.permissions import ANALYST
 from app.responses import CONFLICT, FORBIDDEN, INVALID, NOT_FOUND, UNAUTHORIZED
 from app.schema import (RAN_COLUMNS, correction_request, load_batch, staging_tables, validation_issue,
                         validation_run)
+from app.validation import unreadable
 from quality.engine import PRIMARY_KEY
 
 router = APIRouter(prefix="/corrections", tags=["Corrections"], responses={**UNAUTHORIZED, **FORBIDDEN, **INVALID})
@@ -77,10 +81,19 @@ class CorrectionOut(BaseModel):
     decision_note: str | None
 
 
+UNREADABLE = "(unreadable)"
+
+
 def _out(row, role: str) -> CorrectionOut:
-    data = dict(row)
-    for key in ("old_value", "proposed_value"):
-        data[key] = mask(row["table_name"], row["field"], row[key], role)
+    try:
+        data = decrypt_correction(row)
+    except DecryptionError:                              # changed in the database: never guess a value
+        security_log.warning("encrypted_value_rejected source=correction table=%s record=%s batch=%s",
+                             row["table_name"], row["request_id"], row["batch_id"])
+        data = {**dict(row), "old_value": UNREADABLE, "proposed_value": UNREADABLE}
+    else:
+        for key in ("old_value", "proposed_value"):
+            data[key] = mask(row["table_name"], row["field"], data[key], role)
     return CorrectionOut(**{k: data[k] for k in CorrectionOut.model_fields})
 
 
@@ -91,9 +104,16 @@ def _refuse(request: Request, current: AuthContext, rule: str, action: str) -> H
 
 
 def _staging_row(conn: Connection, batch_id: int, table: str, record_id: str):
+    """The first raw record with this ID in the batch, sensitive fields decrypted (None if absent)."""
     t = staging_tables[table]
-    return conn.execute(select(t).where(t.c.batch_id == batch_id, t.c[PRIMARY_KEY[table]] == record_id)
-                        .order_by(t.c.row_id)).mappings().first()
+    row = conn.execute(select(t).where(t.c.batch_id == batch_id, t.c[PRIMARY_KEY[table]] == record_id)
+                       .order_by(t.c.row_id)).mappings().first()
+    if row is None:
+        return None
+    try:
+        return decrypt_row(table, row, "staging", batch_id)
+    except DecryptionError:
+        raise unreadable("staging", table, record_id, batch_id) from None
 
 
 def _check_value(table: str, field: str, value: str) -> None:
@@ -159,11 +179,11 @@ def propose(body: Proposal, request: Request, current: AuthContext = Depends(req
     if duplicate:
         raise HTTPException(status.HTTP_409_CONFLICT, "A pending correction already exists for this record and field")
 
+    values = encrypt_correction({"batch_id": body.batch_id, "table_name": body.table, "record_id": body.record_id,
+                                 "field": field, "old_value": old_value, "proposed_value": body.proposed_value})
     request_id = conn.execute(insert(correction_request).values(
-        batch_id=body.batch_id, table_name=body.table, record_id=body.record_id, action=body.action,
-        field=field, old_value=old_value, proposed_value=body.proposed_value,
-        source_reference=body.source_reference, justification=body.justification, issue_id=body.issue_id,
-        proposed_by=current.username,
+        **values, action=body.action, source_reference=body.source_reference, justification=body.justification,
+        issue_id=body.issue_id, proposed_by=current.username,
     ).returning(correction_request.c.request_id)).scalar_one()
     conn.commit()
     security_log.info("correction_proposed id=%s action=%s table=%s username=%s",

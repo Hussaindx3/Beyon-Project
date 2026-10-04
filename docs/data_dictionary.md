@@ -1,10 +1,11 @@
-# Synthetic RAN Data Dictionary (draft v0.1)
+# Synthetic RAN Data Dictionary (draft v0.2)
 
-**Status:** draft for review by the industry mentor (Mohammed Shehzad).
+**Status:** reviewed by the industry mentor (Mohammed Shehzad) on 4 October 2026: correct as a
+starting point, with additions planned (Section 8).
 **Purpose:** defines the structure of the synthetic dataset used by the project.
 All values are invented. No real Batelco records, identifiers or locations are used.
 
-Legend: **M** = mandatory field · **S** = sensitive field (encrypted / masked in the system) · **FK** = link to another table
+Legend: **M** = mandatory field · **S** = sensitive field (masked by role; serial numbers are also encrypted at rest) · **FK** = link to another table
 
 ---
 
@@ -56,7 +57,7 @@ Radio and baseband hardware installed at a site.
 | equipment_type | text | M | | Baseband, Radio Unit, Antenna | |
 | vendor | text | M | | Vendor A, Vendor B, Vendor C | Generic names on purpose |
 | model | text | M | | Invented model codes | |
-| serial_number | text | M | S | Invented | Treated as sensitive |
+| serial_number | text | M | S | Invented | Sensitive: masked by role and stored encrypted (AES-256-GCM) in every table |
 | supported_technologies | text | M | | Combination of 2G/3G/4G/5G | Must cover the site's cell technologies |
 | status | text | M | | Active, Spare, Decommissioned | |
 
@@ -107,8 +108,25 @@ should be adjusted to match what engineers see in practice.
 
 ---
 
-## 8. Questions for the mentor
-1. Are these tables and fields close to how RAN data is structured at Batelco? Is any important field missing or unnecessary?
-2. Is there a naming convention for site, sector and cell IDs that the synthetic data should imitate (format only)?
-3. Which data errors do engineers see most often, and roughly how often (for example "about 5% of sites have missing coordinates")?
-4. Are the technology and band lists realistic enough for a synthetic dataset?
+## 8. Mentor review (4 October 2026)
+
+The four questions of draft v0.1 were sent to the industry mentor. His answers, and what they mean for the
+synthetic data:
+
+| # | Question | Answer (summary) | Action |
+|---|---|---|---|
+| 1 | Are the tables and fields close to how RAN data is organised? | Correct as a start; more fields are needed, as discussed with the RAN development team | Add the fields agreed with that team (list to be collected) |
+| 2 | Is there a naming convention for site, sector and cell IDs (format only)? | Yes, a specific format exists; a planning-team colleague will explain it | Ask for the **format only**, never a list of real IDs. The format lives in three places, changed together: the generator, the rule catalogue (VR-08) and the `core` constraint `ck_site_id_format` |
+| 3 | Which data errors are most common, and how often? | Missing site information, especially **how to access the site** and **landlord information**; details from a back-office colleague | Add access and landlord fields (below) and inject missing values; set the rates from that colleague's figures |
+| 4 | Are the technology and band lists realistic? | "We need to add 5G as well" | 5G (3500 MHz) is already in the list: clarify whether more 5G bands or more 5G details are meant |
+
+**Planned additions (not built yet):**
+
+| Table | Field(s) | Sensitivity | Notes |
+|---|---|---|---|
+| Site | Access information (for example access type, permit needed, access notes) | **S** | Can describe physical security arrangements, so it is treated as sensitive: masked by role and encrypted at rest |
+| Site | Landlord information (for example landlord name and contact number) | **S** (personal data) | Personal data under Bahrain's Personal Data Protection Law (Law No. 30 of 2018): invented values only, phone numbers in a format no real number uses, visible only to roles that need them, encrypted at rest |
+| (all) | Fields agreed with the RAN development team | to be decided | Classified one by one when the list is known |
+
+New validation rules will check that the access and landlord fields are filled in (completeness),
+and the answer key will record the missing values that are injected on purpose.

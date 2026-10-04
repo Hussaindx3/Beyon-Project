@@ -3,7 +3,8 @@
 The database has three areas ("schemas"):
 
 * staging - raw data exactly as uploaded. Every column is text and may be empty,
-            so dirty data can be loaded and then inspected by the quality engine.
+            so dirty data can be loaded and then inspected by the quality engine
+            (sensitive fields are stored encrypted, see ENCRYPTED_FIELDS).
 * core    - clean, validated data. Types, primary keys, foreign keys and CHECK
             constraints make the database itself reject invalid records.
 * app     - application data such as user accounts.
@@ -32,6 +33,19 @@ RAN_COLUMNS = {
     "transmission": ["link_id", "site_id", "far_end_id", "medium", "capacity_mbps", "status"],
 }
 
+# Fields stored ENCRYPTED wherever they appear: the raw upload, correction requests and core
+# (AES-256-GCM in the API, see app/field_crypto.py). CHECK constraints below make the database
+# itself refuse a clear-text value in these columns.
+ENCRYPTED_FIELDS = {"equipment": ("serial_number",)}
+ENCRYPTED_PREFIX = "enc:v1:"
+
+
+def encrypted_only(column: str, nullable: bool = True) -> str:
+    """SQL condition: the column holds nothing, or a value in the encrypted format."""
+    condition = f"{column} LIKE '{ENCRYPTED_PREFIX}%'"
+    return f"{column} IS NULL OR {condition}" if nullable else condition
+
+
 # --------------------------------------------------------------------------- staging
 
 load_batch = Table(
@@ -50,6 +64,8 @@ staging_tables = {
         Column("row_id", BigId, Identity(), primary_key=True),
         Column("batch_id", BigInteger, ForeignKey(f"{STAGING}.load_batch.batch_id"), nullable=False),
         *[Column(col, Text) for col in columns],
+        *[CheckConstraint(encrypted_only(field), name=f"ck_staging_{name}_{field}_encrypted")
+          for field in ENCRYPTED_FIELDS.get(name, ())],
         schema=STAGING,
     )
     for name, columns in RAN_COLUMNS.items()
@@ -138,11 +154,12 @@ equipment = Table(
     Column("equipment_type", String(20), nullable=False),
     Column("vendor", String(30), nullable=False),
     Column("model", String(30), nullable=False),
-    Column("serial_number", String(40), nullable=False),  # sensitive: encrypted in Week 5
+    Column("serial_number", Text, nullable=False),        # sensitive: stored encrypted (AES-256-GCM)
     Column("supported_technologies", String(20), nullable=False),
     Column("status", String(20), nullable=False),
     CheckConstraint("equipment_type IN ('Baseband', 'Radio Unit', 'Antenna')", name="ck_equipment_type"),
     CheckConstraint("status IN ('Active', 'Spare', 'Decommissioned')", name="ck_equipment_status"),
+    CheckConstraint(encrypted_only("serial_number", nullable=False), name="ck_equipment_serial_encrypted"),
     published_in(),
     schema=CORE,
 )
@@ -264,6 +281,10 @@ correction_request = Table(
     CheckConstraint("status IN ('pending', 'approved', 'rejected')", name="ck_correction_status"),
     # Four-eyes rule (SoD-1) enforced by the database itself, not only by the API
     CheckConstraint("decided_by IS NULL OR decided_by <> proposed_by", name="ck_correction_four_eyes"),
+    # A proposed or old value of an encrypted field is stored encrypted too
+    CheckConstraint("NOT (table_name = 'equipment' AND field = 'serial_number') OR "
+                    f"(({encrypted_only('old_value')}) AND ({encrypted_only('proposed_value')}))",
+                    name="ck_correction_sensitive_encrypted"),
     Index("ix_correction_batch_status", "batch_id", "status"),
     schema=APP,
 )
