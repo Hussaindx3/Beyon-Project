@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.12 draft, 4 October 2026 (F-06 fixed: passwords and keys are Docker secrets) |
+| **Version** | 0.13 draft, 4 October 2026 (Nginx with TLS 1.2/1.3, security headers and network split) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Method** | Data-flow diagram + STRIDE per element (Shostack, 2014), risk rating by likelihood × impact |
 
@@ -187,20 +187,20 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 | ID | Element | Threat | Controls | Refs | Risk |
 |---|---|---|---|---|---|
 | T-17 | DF-2 | Error responses reveal internals: stack traces, database details, validation rules or echoed input | Generic 401 and 503 messages, no stack traces (done, tested). **Fixed (F-02):** validation errors return field names only, never values or rules (done, 3 tests) | SR-13 | M/M **Med** |
-| T-18 | DF-2 | Technology fingerprinting through the `server` header, `/docs` or `/openapi.json` | Documentation pages off unless `ENABLE_DOCS=true` (done). **Fixed (F-03):** no `server` header. Security headers (W5) | SR-13 | M/L **Low** |
+| T-18 | DF-2 | Technology fingerprinting through the `server` header, `/docs` or `/openapi.json` | Documentation pages off unless `ENABLE_DOCS=true` (done). **Fixed (F-03):** no `server` header from the API; Nginx hides its version (`server_tokens off`). Security headers on every answer: HSTS, `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, strict CSP (done, tested) | SR-13 | M/L **Low** |
 | T-19 | DF-7 secrets | Secrets leaked through Git, the image, logs or the process environment | `.env` and `secrets/` excluded from Git and image; `SecretStr`; passwords and tokens never logged; **Fixed (F-06):** every password and key is a Docker secret file under `/run/secrets`, given only to the containers that need it, never an environment variable (done, 11 tests, `db_checks`). gitleaks (W7) | SR-14 | M/H **High** |
 | T-20 | `core` data | Precise coordinates or serial numbers seen by roles that do not need them | Masking by role on the server for corrections and for the sites endpoint; report messages rounded to about 1 km; only Engineers may propose sensitive values (done, tested). pgcrypto encryption (W5) | SR-09 · TC-06, TC-14 | M/M **Med** |
-| T-21 | DF-1 to DF-3 | Credentials and tokens captured on the network | API bound to 127.0.0.1 only (done). TLS 1.2+ at Nginx (W5) | SR-08 | L/H **Med** |
+| T-21 | DF-1 to DF-3 | Credentials and tokens captured on the network | HTTPS only through Nginx: TLS 1.2 and 1.3 with forward-secret AEAD ciphers; plain HTTP only redirects; TLS 1.0 and 1.1 refused by the server; the API itself is no longer published; Nginx bound to 127.0.0.1 (done, tested live). Lab certificate is self-signed; a company CA certificate in production | SR-08 | L/H **Med** |
 | T-22 | TB-5 | Data leaked through exports, reports, screenshots or Git | Synthetic data only; `data/` and `*.csv` excluded from Git; screenshots reviewed (done). Masked exports (W6) | R-S5 | M/H **High** |
 
 ### 6.5 Denial of service
 
 | ID | Element | Threat | Controls | Refs | Risk |
 |---|---|---|---|---|---|
-| T-23 | DF-1 login | Login flood: each Argon2id check uses 64 MiB of memory, so parallel requests can exhaust memory and CPU | Rate limit on login and password change in the app (done). Nginx limit and container memory limits (W5) | SR-03 · TC-13 | M/M **Med** |
+| T-23 | DF-1 login | Login flood: each Argon2id check uses 64 MiB of memory, so parallel requests can exhaust memory and CPU | Rate limit on login and password change in the app, and a second, independent limit in Nginx (10 per minute, burst 5); the client address is set by Nginx so it cannot be spoofed (done, tested live). Container memory limits (W7) | SR-03 · TC-13 | M/M **Med** |
 | T-24 | DF-1 login | Attacker locks a real user out by failing logins on purpose | Lock is temporary, 15 min; per-client rate limit slows the attacker; admin unlock and password reset (done). Alert on repeated locks (W6). See F-07 | SR-03 | M/L **Low** |
 | T-25 | DF-4 | Slow or stuck database hangs requests | 5 s connection timeout; 30 s statement timeout for `ran_app` (done, tested) | NFR-01 | L/M **Low** |
-| T-26 | DF-6 | Oversized upload exhausts memory or disk | Size checked from the request header before the body is read (HTTP 413, logged); per-file and row limits; all-or-nothing load (done, tested). Nginx body limit (W5) | SR-10 · TC-10 | M/M **Med** |
+| T-26 | DF-6 | Oversized upload exhausts memory or disk | Size checked from the request header before the body is read (HTTP 413, logged); per-file and row limits; all-or-nothing load (done, tested); Nginx refuses bodies over 101 MB before they reach the API (done, tested live) | SR-10 · TC-10 | M/M **Med** |
 
 ### 6.6 Elevation of privilege
 
@@ -253,7 +253,7 @@ Modelling the running prototype, not only the design, found the following issues
 | R-S6 | Synthetic data unintentionally mirrors real sites | L | M | Low | Done: invented names and IDs, random coordinates; supervisor sample review pending | Low |
 | R-S7 | Malicious upload (oversized, malformed, formula payloads) | M | M | Med | Partial: loader and upload checks done; export neutralisation W6 | Low |
 | R-S8 | Brute-force or credential-stuffing attack on login | M | M | Med | **Done**: lockout, rate limiting, generic errors; Nginx layer W5 | Low |
-| R-S9 | Container or database misconfiguration (exposed port, default password, root) | M | H | High | Partial: no DB port, non-root API, generated passwords, admin password kept out of the API (F-01 fixed) | Low |
+| R-S9 | Container or database misconfiguration (exposed port, default password, root) | M | H | High | Partial: no DB port and no API port (only Nginx, on 127.0.0.1); database on an internal network with no internet; non-root API; Docker secrets; admin password kept out of the API (F-01 fixed). Read-only file systems and dropped capabilities W7 | Low |
 | R-S10 | ML false positives treated as evidence of misconduct | M | M | Med | Planned W6 | Low |
 | **R-S11** | API compromise gives full database control through the superuser password (F-01) | M | H | High | **Fixed 28 Sep**: separate `migrate` service | Low |
 | **R-S12** | Security events lost or edited before the audit chain exists (F-04) | M | M | Med | **Fixed 1 Oct**: hash-chained, anchored audit log | Low |
@@ -272,17 +272,17 @@ Modelling the running prototype, not only the design, found the following issues
 | SR-05 | Separation of duties; admin actions audited | SoD-1 (API + DB constraint `ck_correction_four_eyes`) and SoD-4 in the API; admin actions logged | `test_nobody_approves_their_own_correction`, `test_database_itself_refuses_self_approval`, `test_admin_cannot_change_own_role_or_disable_self`; `db_checks` | Partial (SoD-3 audit evidence W5) |
 | SR-06 | HMAC-SHA256 record integrity, key outside DB | `app/sealing.py`, `app/integrity.py`; seals written by publication; `POST /integrity/verify`; check on read in `GET /sites`; migration `0008` | `tests/test_integrity.py` (8 tests), `test_record_seal_key_goes_only_to_the_api`; `db_checks` 28/28 | Done (key as Docker secret W5) |
 | SR-07 | Append-only, hash-chained audit log, UTC | `app/audit.py`: every `ran_security` event chained with HMAC-SHA256 in `audit.audit_event`; anchors in `audit.chain_anchor` and on the `anchors` volume; append-only `audit` schema with a trigger; migration `0009` | `tests/test_audit.py` (9 tests); `db_checks` 32/32 | Done (external anchor storage for production) |
-| SR-08 | TLS; database not reachable from outside | No DB port; API bound to 127.0.0.1 | `docker-compose.yml` | Partial (TLS W5) |
+| SR-08 | TLS; database not reachable from outside | Nginx: TLS 1.2/1.3 only, HTTP redirects; only Nginx is published (127.0.0.1); database on an internal network | `tests/test_proxy.py`; live check with `openssl s_client` (TLS 1.0/1.1 refused) | Done (company CA certificate in production) |
 | SR-09 | Encryption at rest; masking by role | `app/masking.py` (coordinates to 2 decimals, serials to last 4), used by corrections and the sites endpoint | `test_sensitive_fields_are_engineer_only_and_masked`, `test_reports_never_show_precise_coordinates`, `test_published_coordinates_are_masked_by_role` | Partial (encryption W5) |
 | SR-10 | Input validation; upload limits | Pydantic schemas with unknown fields refused; shared file checks in `app/loader.py`; size limit before reading in `app/datasets.py` | 5 loader tests, 9 upload tests, filter validation tests | Done |
 | SR-11 | Parameterised queries only | SQLAlchemy Core throughout | Code review; Bandit W7 | Done (scan W7) |
 | SR-12 | CSV-injection-safe exports | Formula text stored as plain text | `test_formula_text_is_stored_as_plain_text` | Partial (exports W6) |
-| SR-13 | Security headers, CORS, generic errors | Generic errors; input never echoed; no server header; docs off by default | `test_db_down_returns_generic_error`, `test_wrong_password_and_unknown_user_get_the_same_generic_error`, `test_invalid_input_is_not_echoed_back` | Partial (headers and CORS W5) |
+| SR-13 | Security headers, CORS, generic errors | Generic errors (also from Nginx: JSON 413 and 429); input never echoed; no server header or version; docs off by default; security headers and CSP in `nginx/snippets`; no CORS headers, so browsers block other sites from calling the API | `test_db_down_returns_generic_error`, `test_invalid_input_is_not_echoed_back`, `test_every_answer_carries_the_security_headers` | Done |
 | SR-14 | No secrets in code or Git; secret scanning | `.gitignore`, `.dockerignore`, `SecretStr`, key length and separation checks; Docker secrets under `/run/secrets` (`app/make_secrets.py`) | `test_no_secret_is_passed_as_an_environment_variable`, `test_each_service_gets_only_its_own_secrets`, `tests/test_secrets.py`; `db_checks` | Partial (gitleaks W7) |
 | SR-15 | No unresolved high-severity dependency issues | Pinned versions | — | Planned W7 (pip-audit) |
 | SR-16 | Non-root containers; least-privilege DB roles; no default credentials | `appuser` (uid 10001); `ran_app` grants; statement timeout; admin password only in `migrate` | `python -m app.db_checks`: 13/13; `test_hardening.py` | Done |
 
-**Summary:** 9 done, 6 partial, 1 planned.
+**Summary:** 11 done, 4 partial, 1 planned.
 
 ---
 
@@ -290,7 +290,7 @@ Modelling the running prototype, not only the design, found the following issues
 
 **Defence in depth.** Each critical property is enforced at more than one layer:
 
-1. **Network:** API on localhost only now; Nginx with TLS, headers and rate limits (W5); database never published.
+1. **Network:** only Nginx is published, on 127.0.0.1, with TLS 1.2/1.3, security headers and its own rate limit; the API and database are not published; the database network has no internet (done).
 2. **Identity:** Argon2id, strong password policy, short-lived tokens, lockout, revocation.
 3. **Authorisation:** one central deny-by-default dependency, object- and property-level checks, four-eyes approval (W4).
 4. **Data:** database constraints and least-privilege grants now; HMAC digests and pgcrypto encryption (W5).
