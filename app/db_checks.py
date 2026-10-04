@@ -67,6 +67,9 @@ CHECKS = [
      ("INSERT INTO app.revoked_tokens (jti, user_id, expires_at) "
       "SELECT 'db-check-expired', user_id, now() - interval '1 day' FROM app.users LIMIT 1",
       "DELETE FROM app.revoked_tokens WHERE jti = 'db-check-expired'"), True),
+    ("Rewrite an anomaly finding (its score)",  "UPDATE app.anomaly SET score = 1", False),
+    ("Delete anomaly findings",                 "DELETE FROM app.anomaly", False),
+    ("Record a triage decision on a finding",   "UPDATE app.anomaly SET status = status", True),
     ("Store a site that breaks a core rule",
      "INSERT INTO core.sites (site_id, site_name, region, latitude, longitude, site_type, status, num_sectors, "
      "last_updated) VALUES ('bad_id_1', 'x', 'Capital', 26.2, 50.6, 'Macro', 'Active', 1, current_date)", False),

@@ -9,7 +9,8 @@ from sqlalchemy import text
 
 from slowapi.errors import RateLimitExceeded
 
-from app import admin, audit, auth, corrections, datasets, integrity, publications, sites, validation
+from app import (admin, anomalies, audit, auth, corrections, datasets, integrity, publications, sites,
+                 validation)
 from app.config import settings
 from app.db import engine
 from app.ratelimit import limiter, too_many_requests
@@ -51,6 +52,7 @@ app.include_router(publications.router)
 app.include_router(sites.router)
 app.include_router(integrity.router)
 app.include_router(audit.router)
+app.include_router(anomalies.router)
 app.add_middleware(datasets.UploadSizeLimit)
 
 

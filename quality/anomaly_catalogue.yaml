@@ -1,0 +1,86 @@
+# Anomaly detectors (FR anomaly detection, W6).
+#
+# Validation rules (rule_catalogue.yaml) find records that are WRONG. These detectors
+# find records that look valid but are SUSPICIOUS when an upload is compared with the
+# trusted data in core: the signature of tampering, an insider mistake, a replayed
+# old file or a broken export. A finding is a lead for review, never proof of
+# misconduct (threat model R-S10): every finding can be triaged as confirmed or as a
+# false positive, and false positives no longer count towards a site's risk.
+#
+# score: how much one finding adds to its site's risk (a site's risk is capped at 100).
+# Changing this file changes its SHA-256 fingerprint, which is stored with every run.
+
+version: "1.0"
+updated: 2026-10-04
+
+risk_levels:          # site risk = sum of the scores of its open and confirmed findings, at most 100
+  high: 70
+  medium: 40
+
+detectors:
+  - id: AN-01
+    name: Site moved
+    kind: site_moved
+    score: 80
+    params:
+      min_distance_m: 200          # a mast does not move; small differences are rounding
+    action: Compare with the site survey; a mistyped coordinate or a changed record must be corrected
+
+  - id: AN-02
+    name: Status went backwards
+    kind: status_reversal
+    score: 70
+    params:
+      forbidden:                   # a site's life cycle only moves forward
+        - [Decommissioned, Active]
+        - [Decommissioned, Planned]
+        - [Active, Planned]
+    action: Confirm with the site owner; a decommissioned site does not come back without a new build
+
+  - id: AN-03
+    name: Serial number on two units
+    kind: serial_reused
+    score: 90
+    params: {}
+    action: One serial number identifies one physical unit; check both records against the hardware labels
+
+  - id: AN-04
+    name: Record older than the trusted version
+    kind: date_regression
+    score: 60
+    params:
+      min_days: 1
+    action: An old export may have been loaded again (replay); check where this file came from
+
+  - id: AN-05
+    name: Site missing from the upload
+    kind: records_missing
+    score: 70
+    params:
+      full_export_min_share: 0.5   # only for uploads that look like a full export
+    action: Check whether the site was deleted on purpose; trusted records are never removed silently
+
+  - id: AN-06
+    name: Capacity jump
+    kind: capacity_jump
+    score: 40
+    params:
+      min_ratio: 10
+    action: A tenfold change of link capacity is rare; confirm the upgrade or correct the value
+
+  - id: AN-07
+    name: Sectors pointing the same way
+    kind: azimuth_overlap
+    score: 30
+    params:
+      min_separation_deg: 20
+    action: Two sectors of one site this close overlap their coverage; check the azimuths
+
+  - id: AN-08
+    name: Mass change
+    kind: mass_change
+    score: 90
+    params:
+      max_changed_share: 0.10      # share of trusted sites whose key fields change in one upload
+      fields: [latitude, longitude, status, site_type, region, num_sectors]
+    action: Many sites changed at once; confirm the change was planned before publishing anything

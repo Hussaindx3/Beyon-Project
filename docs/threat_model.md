@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.15 draft, 4 October 2026 (scheduled jobs; F-08 fixed; data-flow diagram brought up to date) |
+| **Version** | 0.16 draft, 4 October 2026 (anomaly detection on uploads; R-S10 controls) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Method** | Data-flow diagram + STRIDE per element (Shostack, 2014), risk rating by likelihood × impact |
 
@@ -178,6 +178,7 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 | T-14 | API container | Code running inside the API uses the administrator password to change schemas, roles or (later) audit triggers | **Fixed (F-01):** only the one-off `migrate` service holds the administrator password; the API gets an explicit list of variables and cannot run migrations (done, 4 tests + `db_checks`) | SR-05, SR-16 | M/H **High** |
 | T-33 | DF-4 → `core` | Unchecked or unreviewed data enters the trusted `core` tables: a record with a blocking issue, a run published after the rules or the approved corrections changed (time-of-check/time-of-use), the same run published twice, or half a publication left behind after an error | Publication gate: every rule must state whether it blocks; blocked records and their dependants held back with reasons; publication refused (409, logged) if the catalogue fingerprint, approved corrections or result changed since the reviewed run, or if the run was already published; one transaction (all or nothing); `core` CHECK and foreign-key constraints as the last layer; publication records insert-only (done, 8 tests, `db_checks` 24/24, live check on PostgreSQL) | SR-04, NFR-04 · TC-19, TC-20 | M/H **High** |
 | T-34 | Encrypted fields | Someone with database access copies a valid ciphertext from another record, swaps the old and proposed value of a correction (silently undoing it), or writes the clear value back to get around encryption | Each ciphertext is bound to its place (area, table, field, record, batch, old/proposed) as authenticated data, so a moved or swapped value cannot be decrypted; clear text is never accepted where a ciphertext is expected; such a record shows as `mismatch` in integrity checks and on read, and a dataset or correction with one is refused (409) and logged (`encrypted_value_rejected`) (done, 3 tests, live check on PostgreSQL) | SR-06, SR-09 · TC-21 | L/H **Med** |
+| T-37 | DF-6 → `core` | Valid-looking but malicious or mistaken changes pass validation and reach the trusted data: a site moved, a decommissioned site revived, a serial number cloned onto another unit, an old export replayed, sites silently dropped, or a bulk change | Anomaly detection compares every upload with `core` before publication (AN-01 to AN-08, versioned catalogue with fingerprint); findings scored per site and logged as warnings when a site is High risk; runs and findings insert-only, only triage columns can change (done, 17 tests, `db_checks`, live check: 82 of 82 injected anomalies found, 0 of 121 normal changes flagged) | FR, SR-07 · TC-23 | M/H **High** |
 | T-30 | Rule catalogue | Someone edits the rule catalogue to hide bad data (switch a rule off, loosen a threshold) | Catalogue kept in Git and changed only through a reviewed pull request; strict schema, invalid catalogue refused (fail closed); SHA-256 fingerprint and version written into every report (done, tested). Fingerprint stored in the audit log (W5) | SR-07, NFR-04 | L/H **Med** |
 
 ### 6.3 Repudiation
@@ -260,7 +261,7 @@ Modelling the running prototype, not only the design, found the following issues
 | R-S7 | Malicious upload (oversized, malformed, formula payloads) | M | M | Med | Partial: loader and upload checks done; export neutralisation W6 | Low |
 | R-S8 | Brute-force or credential-stuffing attack on login | M | M | Med | **Done**: lockout, rate limiting, generic errors; Nginx layer W5 | Low |
 | R-S9 | Container or database misconfiguration (exposed port, default password, root) | M | H | High | Partial: no DB port and no API port (only Nginx, on 127.0.0.1); database on an internal network with no internet; non-root API; Docker secrets; admin password kept out of the API (F-01 fixed). Read-only file systems and dropped capabilities W7 | Low |
-| R-S10 | ML false positives treated as evidence of misconduct | M | M | Med | Planned W6 | Low |
+| R-S10 | Anomaly false positives treated as evidence of misconduct | M | M | Med | Mostly done 4 Oct: rule-based, explainable findings worded as leads ("check …"); triage as confirmed or false positive with a required note, logged; false positives stop counting towards risk; 0 of 121 normal changes flagged in evaluation. Thresholds to be tuned with the mentor | Low |
 | **R-S11** | API compromise gives full database control through the superuser password (F-01) | M | H | High | **Fixed 28 Sep**: separate `migrate` service | Low |
 | **R-S12** | Security events lost or edited before the audit chain exists (F-04) | M | M | Med | **Fixed 1 Oct**: hash-chained, anchored audit log | Low |
 | **R-S13** | Someone who saw a temporary password acts as that user, bypassing the four-eyes rule (F-09) | M | H | High | **Fixed 30 Sep**: change required before any other action; 24 h expiry | Low |
@@ -302,7 +303,7 @@ Modelling the running prototype, not only the design, found the following issues
 3. **Authorisation:** one central deny-by-default dependency, object- and property-level checks, four-eyes approval (W4).
 4. **Data:** database constraints and least-privilege grants; HMAC seals on trusted records; AES-256-GCM encryption of sensitive fields, done in the API so the database never holds the key (done).
 5. **Evidence:** append-only, hash-chained audit log with anchors on a separate volume, refreshed every hour by the scheduled jobs (done).
-6. **Detection:** rule-based anomaly detection and risk scoring (W6).
+6. **Detection:** rule-based anomaly detection on every upload with per-site risk scores and triage (done); risk scoring of security behaviour (W6).
 7. **Pipeline:** Bandit, pip-audit, gitleaks and ZAP (W7).
 
 **Key separation.** Each secret has one purpose and only the components that need it can read it.
