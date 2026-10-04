@@ -1,12 +1,18 @@
 # Starts the whole lab with one command:  docker compose up --build -d
 #
-# Key separation (threat model F-01): values come from the local .env file, but
-# each service receives ONLY the secrets it needs.
+# Secrets (threat model F-01 and F-06): passwords and keys are Docker secrets,
+# read from files in the local "secrets" folder (ignored by Git) and mounted at
+# /run/secrets/<name> inside the containers that need them. They never appear in
+# environment variables or in "docker inspect". Each service gets ONLY its own:
 #
-#   service   admin DB password   app DB password   JWT key   record seal key   audit chain key
-#   db               yes                 -              -             -                 -
-#   migrate          yes                yes             -             -                 -
-#   api               -                 yes            yes           yes               yes
+#   secret              db    migrate   api
+#   postgres_password   yes     yes      -     database administrator
+#   app_db_password      -      yes     yes    limited application account
+#   jwt_secret           -       -      yes    signs login tokens
+#   record_hmac_key      -       -      yes    integrity seals on records
+#   audit_chain_key      -       -      yes    tamper-evident audit log
+#
+# Create the files once from your .env with:  python -m app.make_secrets
 services:
 
   db:
@@ -14,7 +20,10 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      # The official image reads the password from this file instead of a variable
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
     volumes:
       - db_data:/var/lib/postgresql/data
     healthcheck:
@@ -28,16 +37,17 @@ services:
     # Docker network, never from your laptop's network (security requirement SR-08).
 
   # One-off job: creates/updates tables and the limited "ran_app" account, then exits.
-  # It is the ONLY service that holds the database administrator password.
+  # It is the ONLY service besides the database that holds the administrator password.
   migrate:
     build: .
     command: ["alembic", "upgrade", "head"]
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       APP_DB_USER: ${APP_DB_USER:-ran_app}
-      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
+    secrets:
+      - postgres_password
+      - app_db_password
     depends_on:
       db:
         condition: service_healthy
@@ -47,19 +57,18 @@ services:
 
   api:
     build: .
-    # Explicit list instead of the whole .env: the API never sees the admin password
+    # Explicit list instead of the whole .env, and no secret values at all
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       APP_DB_USER: ${APP_DB_USER:-ran_app}
-      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
-      JWT_SECRET: ${JWT_SECRET}
-      # Integrity seal key: required; the database never sees it (see .env.example)
-      RECORD_HMAC_KEY: ${RECORD_HMAC_KEY:?RECORD_HMAC_KEY is missing in .env - see .env.example}
       RECORD_HMAC_KEY_ID: ${RECORD_HMAC_KEY_ID:-k1}
-      # Audit chain key: required; different from every other key (see .env.example)
-      AUDIT_CHAIN_KEY: ${AUDIT_CHAIN_KEY:?AUDIT_CHAIN_KEY is missing in .env - see .env.example}
       ENABLE_DOCS: ${ENABLE_DOCS:-false}
       LOGIN_RATE_LIMIT: ${LOGIN_RATE_LIMIT:-10/minute}
+    secrets:
+      - app_db_password
+      - jwt_secret
+      - record_hmac_key
+      - audit_chain_key
     depends_on:
       db:
         condition: service_healthy
@@ -75,6 +84,18 @@ services:
       - anchors:/anchors
     networks:
       - backend
+
+secrets:
+  postgres_password:
+    file: ./secrets/postgres_password
+  app_db_password:
+    file: ./secrets/app_db_password
+  jwt_secret:
+    file: ./secrets/jwt_secret
+  record_hmac_key:
+    file: ./secrets/record_hmac_key
+  audit_chain_key:
+    file: ./secrets/audit_chain_key
 
 volumes:
   db_data:

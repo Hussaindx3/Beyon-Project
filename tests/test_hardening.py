@@ -18,41 +18,55 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # --------------------------------------------------------------------------- F-01
 
-def compose_service(name: str) -> dict:
-    return yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"][name]
+SECRET_VARIABLES = {"POSTGRES_PASSWORD", "APP_DB_PASSWORD", "JWT_SECRET", "RECORD_HMAC_KEY", "AUDIT_CHAIN_KEY"}
 
 
-def test_api_service_does_not_receive_admin_password():
-    api = compose_service("api")
-    assert "env_file" not in api, "api must get an explicit variable list, not the whole .env"
-    assert "POSTGRES_PASSWORD" not in api["environment"]
-    assert "POSTGRES_USER" not in api["environment"]
+def compose() -> dict:
+    return yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
 
 
-def test_only_migrate_service_holds_admin_password_besides_database():
-    services = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]
-    holders = {name for name, svc in services.items() if "POSTGRES_PASSWORD" in svc.get("environment", {})}
-    assert holders == {"db", "migrate"}
+def holders(secret: str) -> set:
+    return {name for name, svc in compose()["services"].items() if secret in svc.get("secrets", [])}
 
 
-def test_migrate_service_does_not_receive_token_key():
-    assert "JWT_SECRET" not in compose_service("migrate")["environment"]
+def test_no_secret_is_passed_as_an_environment_variable():
+    """F-06: secrets are files under /run/secrets, never variables visible to docker inspect."""
+    for name, service in compose()["services"].items():
+        assert "env_file" not in service, f"{name} must get an explicit variable list, not the whole .env"
+        assert not SECRET_VARIABLES & set(service.get("environment", {})), name
+    assert compose()["services"]["db"]["environment"]["POSTGRES_PASSWORD_FILE"] == "/run/secrets/postgres_password"
+    assert all(spec["file"].startswith("./secrets/") for spec in compose()["secrets"].values())
 
 
-def test_record_seal_key_goes_only_to_the_api():
-    """Key separation (SR-06): the database and the migration job never receive the seal key."""
-    services = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]
-    holders = {name for name, svc in services.items() if "RECORD_HMAC_KEY" in svc.get("environment", {})}
-    assert holders == {"api"}
-    assert ":?" in services["api"]["environment"]["RECORD_HMAC_KEY"]       # compose refuses to start without it
+def test_each_service_gets_only_its_own_secrets():
+    """Key separation (F-01, SR-06): the API never holds the administrator password; the database and the
+    migration job never hold the token, seal or audit keys."""
+    assert holders("postgres_password") == {"db", "migrate"}
+    assert holders("app_db_password") == {"migrate", "api"}
+    for key in ("jwt_secret", "record_hmac_key", "audit_chain_key"):
+        assert holders(key) == {"api"}, key
 
 
-def test_audit_chain_key_and_anchor_volume_go_only_to_the_api():
-    services = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]
-    holders = {name for name, svc in services.items() if "AUDIT_CHAIN_KEY" in svc.get("environment", {})}
-    assert holders == {"api"} and ":?" in services["api"]["environment"]["AUDIT_CHAIN_KEY"]
-    mounts = {name for name, svc in services.items() if any("anchors:" in str(v) for v in svc.get("volumes", []))}
+def test_anchor_volume_goes_only_to_the_api():
+    mounts = {name for name, svc in compose()["services"].items()
+              if any("anchors:" in str(v) for v in svc.get("volumes", []))}
     assert mounts == {"api"}                                  # the database container cannot reach the anchors
+
+
+def test_secrets_folder_stays_out_of_git_and_the_image():
+    for ignore_file in (".gitignore", ".dockerignore"):
+        assert "secrets/" in (ROOT / ignore_file).read_text(encoding="utf-8").splitlines()
+
+
+def test_settings_read_docker_secret_files(tmp_path, monkeypatch):
+    for variable in SECRET_VARIABLES:
+        monkeypatch.delenv(variable, raising=False)
+    (tmp_path / "jwt_secret").write_text("j" * 40 + "\n")            # a trailing newline is ignored
+    (tmp_path / "app_db_password").write_text("app-password-from-file")
+    loaded = Settings(_env_file=None, _secrets_dir=tmp_path, postgres_db="randb")
+    assert loaded.jwt_signing_key() == "j" * 40
+    assert loaded.app_db_password.get_secret_value() == "app-password-from-file"
+    assert loaded.postgres_password is None                     # not given to this container
 
 
 def test_every_key_must_be_different(monkeypatch):

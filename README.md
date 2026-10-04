@@ -21,13 +21,20 @@ Senior Project (CLP), Bahrain Polytechnic, with Batelco (Beyon).
 ## Run the lab (Windows PowerShell)
 
 ```powershell
-# 1. Create your local settings file (only once)
+# 1. Create your local settings file (only once) and fill in every CHANGE_ME value.
+#    Generate each password and key with:  python -c "import secrets; print(secrets.token_urlsafe(48))"
 copy .env.example .env
-# 2. Generate a strong password and paste it into .env as POSTGRES_PASSWORD
-python -c "import secrets; print(secrets.token_urlsafe(24))"
+# 2. Turn the passwords and keys into Docker secret files (folder "secrets", ignored by Git)
+python -m app.make_secrets
 # 3. Start everything
 docker compose up --build
+# 4. Once it works, remove the passwords and keys from .env so only one copy remains
+python -m app.make_secrets --remove-from-env
 ```
+
+Passwords and keys are **Docker secrets**: each container reads only its own files under
+`/run/secrets`, and none of them appears as an environment variable or in `docker inspect`
+(threat model F-06). Ordinary settings (database name, user names, switches) stay in `.env`.
 
 Then open:
 - http://127.0.0.1:8000/health  → `{"status":"ok"}`
@@ -47,7 +54,7 @@ does the API start. It is the only service that holds the database administrator
 docker compose run --rm migrate
 # Load the synthetic CSV files from ./data into the staging area
 docker compose exec api python -m app.loader --data /data
-# Check that the API has only the permissions it needs (13 checks)
+# Check that the API has only the permissions it needs (33 checks)
 docker compose exec api python -m app.db_checks
 ```
 
