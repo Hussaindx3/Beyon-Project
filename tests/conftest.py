@@ -23,6 +23,13 @@ def fresh_rate_limits():
 
 
 @pytest.fixture(autouse=True)
+def no_docker_secrets_folder(monkeypatch):
+    """Tests supply secrets through variables; a /run/secrets folder on the machine must not interfere."""
+    from app.config import Settings
+    monkeypatch.setitem(Settings.model_config, "secrets_dir", None)
+
+
+@pytest.fixture(autouse=True)
 def audit_chain_off_by_default(tmp_path, monkeypatch):
     """The audit chain writes only to a test database (the shared db fixture switches it on),
     and anchors go to a temporary file."""

@@ -64,8 +64,16 @@ def admin_password_absent() -> tuple:
     return ("Administrator password is not available to the API", absent, detail)
 
 
+def secrets_not_in_environment() -> tuple:
+    """Threat model F-06: passwords and keys come from /run/secrets, not from environment variables."""
+    exposed = sorted(name for name in ("POSTGRES_PASSWORD", "APP_DB_PASSWORD", "JWT_SECRET",
+                                       "RECORD_HMAC_KEY", "AUDIT_CHAIN_KEY") if name in os.environ)
+    detail = "read from /run/secrets" if not exposed else "visible in the environment: " + ", ".join(exposed)
+    return ("No password or key is an environment variable", not exposed, detail)
+
+
 def run_checks() -> list:
-    results = [admin_password_absent()]
+    results = [admin_password_absent(), secrets_not_in_environment()]
     with engine.connect() as conn:
         who = conn.execute(text("SELECT current_user, rolsuper FROM pg_roles WHERE rolname = current_user")).one()
         results.append(("Connected account is not a superuser", not who.rolsuper, f"connected as {who.current_user}"))

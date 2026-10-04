@@ -1,18 +1,30 @@
 """Application settings.
 
-All configuration comes from environment variables (or the local .env file),
-never from values written in the code. This keeps passwords out of Git.
+Configuration never lives in the code, so no password reaches Git.
+
+* Passwords and keys come from Docker secrets: one file per secret in
+  /run/secrets, named after the setting (for example /run/secrets/jwt_secret).
+  Unlike environment variables, they do not show up in `docker inspect` and are
+  not handed down to every process in the container (threat model F-06).
+* Everything else (database name, user names, switches) comes from environment
+  variables or the local .env file. Environment variables still work for secrets
+  too, which is how the tests and a local run without Docker supply them.
 
 Key separation (threat model F-01): each container receives only the secrets it
-needs. The API gets the application database password and the token signing key;
-only the one-off "migrate" container gets the database administrator password.
+needs. The API gets the application database password and its three keys; only
+the one-off "migrate" container gets the database administrator password.
 """
+import os
+
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+SECRETS_DIR = "/run/secrets"
+
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore",
+                                      secrets_dir=SECRETS_DIR if os.path.isdir(SECRETS_DIR) else None)
 
     postgres_db: str
     postgres_host: str = "db"

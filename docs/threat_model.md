@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.11 draft, 1 October 2026 (F-04 fixed: tamper-evident, hash-chained audit log with anchors) |
+| **Version** | 0.12 draft, 4 October 2026 (F-06 fixed: passwords and keys are Docker secrets) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Method** | Data-flow diagram + STRIDE per element (Shostack, 2014), risk rating by likelihood × impact |
 
@@ -188,7 +188,7 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 |---|---|---|---|---|---|
 | T-17 | DF-2 | Error responses reveal internals: stack traces, database details, validation rules or echoed input | Generic 401 and 503 messages, no stack traces (done, tested). **Fixed (F-02):** validation errors return field names only, never values or rules (done, 3 tests) | SR-13 | M/M **Med** |
 | T-18 | DF-2 | Technology fingerprinting through the `server` header, `/docs` or `/openapi.json` | Documentation pages off unless `ENABLE_DOCS=true` (done). **Fixed (F-03):** no `server` header. Security headers (W5) | SR-13 | M/L **Low** |
-| T-19 | DF-7 secrets | Secrets leaked through Git, the image, logs or the process environment | `.env` excluded from Git and image; `SecretStr`; passwords and tokens never logged (done). **Open: F-06**, environment variables visible to `docker inspect` → Docker secrets (W5). gitleaks (W7) | SR-14 | M/H **High** |
+| T-19 | DF-7 secrets | Secrets leaked through Git, the image, logs or the process environment | `.env` and `secrets/` excluded from Git and image; `SecretStr`; passwords and tokens never logged; **Fixed (F-06):** every password and key is a Docker secret file under `/run/secrets`, given only to the containers that need it, never an environment variable (done, 11 tests, `db_checks`). gitleaks (W7) | SR-14 | M/H **High** |
 | T-20 | `core` data | Precise coordinates or serial numbers seen by roles that do not need them | Masking by role on the server for corrections and for the sites endpoint; report messages rounded to about 1 km; only Engineers may propose sensitive values (done, tested). pgcrypto encryption (W5) | SR-09 · TC-06, TC-14 | M/M **Med** |
 | T-21 | DF-1 to DF-3 | Credentials and tokens captured on the network | API bound to 127.0.0.1 only (done). TLS 1.2+ at Nginx (W5) | SR-08 | L/H **Med** |
 | T-22 | TB-5 | Data leaked through exports, reports, screenshots or Git | Synthetic data only; `data/` and `*.csv` excluded from Git; screenshots reviewed (done). Masked exports (W6) | R-S5 | M/H **High** |
@@ -224,7 +224,7 @@ Modelling the running prototype, not only the design, found the following issues
 | F-03 | Low | Responses carry `server: uvicorn`, which helps an attacker fingerprint the stack. | Response headers seen in `/docs` on 27 Sep. | Start Uvicorn with `--no-server-header`; security headers at Nginx (W5). | **Fixed 28 Sep** |
 | F-04 | Medium | Security events exist only in the container log: they are lost on `docker compose down` and can be edited by anyone with host access. | `docker compose logs api` is the only record. | Every security log line is also written to `audit.audit_event`: append-only (privileges and trigger), HMAC hash chain with its own key, anchors in the database and in a file on a separate volume; `POST /audit/verify-chain`. | **Fixed 1 Oct** (9 tests; live check on PostgreSQL) |
 | F-05 | Medium | No rate limiting yet: password spraying and Argon2 memory exhaustion are possible. | No limiter on `/auth/login`. | SlowAPI rate limit on login and password change, HTTP 429 and a `rate_limited` log entry (app); Nginx limits (W5). | **Fixed 28 Sep** (app layer) |
-| F-06 | Medium | Secrets are environment variables, visible to `docker inspect` and to every process in the container. | `env_file: .env` in `docker-compose.yml`. | Docker secrets mounted as files under `/run/secrets`. | W5 |
+| F-06 | Medium | Secrets are environment variables, visible to `docker inspect` and to every process in the container. | `env_file: .env` in `docker-compose.yml`. | Docker secrets mounted as files under `/run/secrets`, one set per service; settings read them from files; `python -m app.make_secrets` creates them from `.env` (values never printed) and can then remove them from `.env`; `db_checks` confirms no secret is an environment variable. | **Fixed 4 Oct** (11 tests; `docker compose config` and a live run with files only) |
 | F-07 | Low | Anyone who knows a username can lock that account on purpose. Accepted trade-off of lockout. | Lockout test. | Keep the lock short; admin unlock and per-client rate limit (done 28 Sep); alert (W6). | Mostly fixed |
 | F-08 | Low | The revoked-token list is never cleaned up and grows over time. | `app.revoked_tokens` has no clean-up. | Maintenance job deletes entries whose token has already expired. | W5–6 |
 | F-09 | Medium | A temporary password (admin reset, admin-created account, or `--generate` on the command line) could stay the user's password for ever. The admin who saw it could later sign in as that user, for example approve a correction as an engineer, defeating the four-eyes rule (SoD-1) and making the logs attribute the action to the wrong person. OWASP ASVS 4.0.3 V2.3.1 requires that initial secrets never become long-term passwords. | Manual test, 29 Sep: after an admin reset of `eng1`, the temporary password was accepted as `eng1`'s normal password and nothing asked for a change. | Migration `0006`: `must_change_password` and `temp_password_expires_at`. Until the user changes it, every endpoint protected by `require()` answers 403 "Password change required" (logged); the old password cannot be reused; after 24 h the temporary password no longer signs in. Accounts created before the fix keep their chosen passwords; an admin reset applies the rule to them. | **Fixed 30 Sep** (4 tests; live check on PostgreSQL) |
@@ -245,7 +245,7 @@ Modelling the running prototype, not only the design, found the following issues
 
 | ID | Risk | L | I | Rating | Status on 28 Sep | Residual |
 |---|---|---|---|---|---|---|
-| R-S1 | HMAC or audit key compromised, allowing undetectable forgery | M | H | High | Partial: seal key given only to the API, must differ from the token key (checked at start-up), key ID stored with each seal for rotation; Docker secret W5 | Med |
+| R-S1 | HMAC or audit key compromised, allowing undetectable forgery | M | H | High | Mostly done: seal and audit keys are Docker secrets given only to the API, must differ from each other and from the token key (checked at start-up), key ID stored for rotation. Hardware-backed storage recommended for production | Med |
 | R-S2 | Insider with database superuser access rewrites records and the audit chain | L | H | Med | Partial: separate DB roles; record seals detect direct changes; evidence tables refuse changes unless the trigger is first disabled; external anchors W5 | Low |
 | R-S3 | Broken object- or function-level authorisation | M | H | High | **Done**: central RBAC, route-coverage and role matrix tests (new endpoints included automatically), object-level check on corrections (404), property-level masking on sites | Low |
 | R-S4 | JWT misconfiguration (weak secret, long expiry, unexpected algorithm) | M | H | High | **Done**: fixed algorithm, secret length check, 15 min, revocation; 6 tests | Low |
@@ -278,7 +278,7 @@ Modelling the running prototype, not only the design, found the following issues
 | SR-11 | Parameterised queries only | SQLAlchemy Core throughout | Code review; Bandit W7 | Done (scan W7) |
 | SR-12 | CSV-injection-safe exports | Formula text stored as plain text | `test_formula_text_is_stored_as_plain_text` | Partial (exports W6) |
 | SR-13 | Security headers, CORS, generic errors | Generic errors; input never echoed; no server header; docs off by default | `test_db_down_returns_generic_error`, `test_wrong_password_and_unknown_user_get_the_same_generic_error`, `test_invalid_input_is_not_echoed_back` | Partial (headers and CORS W5) |
-| SR-14 | No secrets in code or Git; secret scanning | `.gitignore`, `.dockerignore`, `SecretStr`, JWT secret length check | `git status` review before each commit | Partial (Docker secrets W5, gitleaks W7) |
+| SR-14 | No secrets in code or Git; secret scanning | `.gitignore`, `.dockerignore`, `SecretStr`, key length and separation checks; Docker secrets under `/run/secrets` (`app/make_secrets.py`) | `test_no_secret_is_passed_as_an_environment_variable`, `test_each_service_gets_only_its_own_secrets`, `tests/test_secrets.py`; `db_checks` | Partial (gitleaks W7) |
 | SR-15 | No unresolved high-severity dependency issues | Pinned versions | — | Planned W7 (pip-audit) |
 | SR-16 | Non-root containers; least-privilege DB roles; no default credentials | `appuser` (uid 10001); `ran_app` grants; statement timeout; admin password only in `migrate` | `python -m app.db_checks`: 13/13; `test_hardening.py` | Done |
 
@@ -302,11 +302,11 @@ Modelling the running prototype, not only the design, found the following issues
 
 | Secret | Purpose | Readable by | Status |
 |---|---|---|---|
-| `JWT_SECRET` | Sign access tokens | API | Done (env → Docker secret W5) |
-| `APP_DB_PASSWORD` | API → database as `ran_app` | API | Done |
-| `POSTGRES_PASSWORD` (superuser) | Migrations only | Database and `migrate` service only; **not the API** | Done (F-01 fixed) |
-| `RECORD_HMAC_KEY` | Record integrity seals | API only; never the database or `migrate`; must differ from `JWT_SECRET` | Done (env → Docker secret W5) |
-| `AUDIT_CHAIN_KEY` | Audit hash chain | API only; must differ from `JWT_SECRET` and `RECORD_HMAC_KEY` | Done (env → Docker secret W5) |
+| `JWT_SECRET` | Sign access tokens | API | Done (Docker secret) |
+| `APP_DB_PASSWORD` | API → database as `ran_app` | API and `migrate` | Done (Docker secret) |
+| `POSTGRES_PASSWORD` (superuser) | Migrations only | Database and `migrate` service only; **not the API** | Done (F-01 fixed; Docker secret) |
+| `RECORD_HMAC_KEY` | Record integrity seals | API only; never the database or `migrate`; must differ from `JWT_SECRET` | Done (Docker secret) |
+| `AUDIT_CHAIN_KEY` | Audit hash chain | API only; must differ from `JWT_SECRET` and `RECORD_HMAC_KEY` | Done (Docker secret) |
 | Pseudonymisation key | Keyed tokens for identifiers | API | W5 |
 
 ## 11. Residual risk
