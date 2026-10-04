@@ -47,6 +47,25 @@ def test_record_seal_key_goes_only_to_the_api():
     assert ":?" in services["api"]["environment"]["RECORD_HMAC_KEY"]       # compose refuses to start without it
 
 
+def test_audit_chain_key_and_anchor_volume_go_only_to_the_api():
+    services = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]
+    holders = {name for name, svc in services.items() if "AUDIT_CHAIN_KEY" in svc.get("environment", {})}
+    assert holders == {"api"} and ":?" in services["api"]["environment"]["AUDIT_CHAIN_KEY"]
+    mounts = {name for name, svc in services.items() if any("anchors:" in str(v) for v in svc.get("volumes", []))}
+    assert mounts == {"api"}                                  # the database container cannot reach the anchors
+
+
+def test_every_key_must_be_different(monkeypatch):
+    base = dict(_env_file=None, postgres_db="randb", app_db_password="x" * 20, jwt_secret="j" * 40)
+    with pytest.raises(ValidationError, match="AUDIT_CHAIN_KEY must be different from RECORD_HMAC_KEY"):
+        Settings(**base, record_hmac_key="r" * 40, audit_chain_key="r" * 40)
+    with pytest.raises(ValidationError, match="AUDIT_CHAIN_KEY must be at least 32"):
+        Settings(**base, audit_chain_key="short")
+    monkeypatch.delenv("AUDIT_CHAIN_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="AUDIT_CHAIN_KEY is not set"):
+        Settings(**base).audit_signing_key()
+
+
 def test_record_seal_key_must_be_long_and_separate(monkeypatch):
     base = dict(_env_file=None, postgres_db="randb", app_db_password="x" * 20, jwt_secret="j" * 40)
     with pytest.raises(ValidationError, match="RECORD_HMAC_KEY must be at least 32"):

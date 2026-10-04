@@ -7,7 +7,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # Create a normal user so the app does not run as root inside the container
-RUN useradd --create-home --uid 10001 appuser
+RUN useradd --create-home --uid 10001 appuser \
+    && mkdir /anchors && chown appuser /anchors     # audit chain anchors (separate volume)
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt

@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.10 draft, 1 October 2026 (integrity seals on trusted records; append-only `audit` schema) |
+| **Version** | 0.11 draft, 1 October 2026 (F-04 fixed: tamper-evident, hash-chained audit log with anchors) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Method** | Data-flow diagram + STRIDE per element (Shostack, 2014), risk rating by likelihood × impact |
 
@@ -179,7 +179,7 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 
 | ID | Element | Threat | Controls | Refs | Risk |
 |---|---|---|---|---|---|
-| T-15 | API | A user denies logging in or making a change | Authentication events logged with username, reason and UTC time (done). Attributed, chained audit event for every data change (W5) | SR-07 · TC-08, EM-06 | M/M **Med** |
+| T-15 | API | A user denies logging in or making a change | Every security and data event (logins, uploads, runs, corrections, approvals, publications, integrity checks) is written to the hash-chained audit log with the username and UTC time; the chain proves the record was not changed afterwards (done, tested) | SR-07 · TC-08, EM-06 | M/M **Med** |
 | T-16 | Corrections | A user approves their own correction, or edits a proposal after it was approved | Four-eyes rule checked by the API and by a database constraint; the API may change only the decision columns, so a proposal cannot be edited; every attempt logged (done, tested, `db_checks`) | SR-05 · TC-15 | M/M **Med** |
 
 ### 6.4 Information disclosure
@@ -222,7 +222,7 @@ Modelling the running prototype, not only the design, found the following issues
 | F-01 | **High** | The API container receives the database **superuser** password. If the API were compromised, the attacker would control the whole database, including (later) the audit tables and triggers. This defeats least privilege and separation of duties. | The `api` service loads the whole `.env` (`env_file`), which includes `POSTGRES_PASSWORD`; `app/db.py` builds an admin connection URL; the official PostgreSQL image makes `POSTGRES_USER` a superuser. | Separate one-shot `migrate` service with administrator credentials; the API receives only the application password and JWT key. | **Fixed 28 Sep** (`test_hardening.py`, `db_checks` 13/13) |
 | F-02 | Medium | Validation errors (HTTP 422) echo the submitted values, **including the password**, and reveal validation rules such as the username pattern. | `POST /auth/login` with an invalid username and a 130-character password returned both values under `"input"` plus the regex. | Custom validation-error handler that returns only field names and generic messages; rejected requests logged without values. | **Fixed 28 Sep** (`test_hardening.py`) |
 | F-03 | Low | Responses carry `server: uvicorn`, which helps an attacker fingerprint the stack. | Response headers seen in `/docs` on 27 Sep. | Start Uvicorn with `--no-server-header`; security headers at Nginx (W5). | **Fixed 28 Sep** |
-| F-04 | Medium | Security events exist only in the container log: they are lost on `docker compose down` and can be edited by anyone with host access. | `docker compose logs api` is the only record. | `SecurityEvent` and `AuditEvent` tables, append-only, hash-chained and anchored. | W5 |
+| F-04 | Medium | Security events exist only in the container log: they are lost on `docker compose down` and can be edited by anyone with host access. | `docker compose logs api` is the only record. | Every security log line is also written to `audit.audit_event`: append-only (privileges and trigger), HMAC hash chain with its own key, anchors in the database and in a file on a separate volume; `POST /audit/verify-chain`. | **Fixed 1 Oct** (9 tests; live check on PostgreSQL) |
 | F-05 | Medium | No rate limiting yet: password spraying and Argon2 memory exhaustion are possible. | No limiter on `/auth/login`. | SlowAPI rate limit on login and password change, HTTP 429 and a `rate_limited` log entry (app); Nginx limits (W5). | **Fixed 28 Sep** (app layer) |
 | F-06 | Medium | Secrets are environment variables, visible to `docker inspect` and to every process in the container. | `env_file: .env` in `docker-compose.yml`. | Docker secrets mounted as files under `/run/secrets`. | W5 |
 | F-07 | Low | Anyone who knows a username can lock that account on purpose. Accepted trade-off of lockout. | Lockout test. | Keep the lock short; admin unlock and per-client rate limit (done 28 Sep); alert (W6). | Mostly fixed |
@@ -256,7 +256,7 @@ Modelling the running prototype, not only the design, found the following issues
 | R-S9 | Container or database misconfiguration (exposed port, default password, root) | M | H | High | Partial: no DB port, non-root API, generated passwords, admin password kept out of the API (F-01 fixed) | Low |
 | R-S10 | ML false positives treated as evidence of misconduct | M | M | Med | Planned W6 | Low |
 | **R-S11** | API compromise gives full database control through the superuser password (F-01) | M | H | High | **Fixed 28 Sep**: separate `migrate` service | Low |
-| **R-S12** | Security events lost or edited before the audit chain exists (F-04) | M | M | Med | Open → W5 | Low |
+| **R-S12** | Security events lost or edited before the audit chain exists (F-04) | M | M | Med | **Fixed 1 Oct**: hash-chained, anchored audit log | Low |
 | **R-S13** | Someone who saw a temporary password acts as that user, bypassing the four-eyes rule (F-09) | M | H | High | **Fixed 30 Sep**: change required before any other action; 24 h expiry | Low |
 
 ---
@@ -271,7 +271,7 @@ Modelling the running prototype, not only the design, found the following issues
 | SR-04 | Deny-by-default server-side authorisation | `get_current_user`; `app/permissions.py` matrix; `require()` dependency on every protected route | `test_every_route_is_public_session_or_protected`, `test_every_role_against_every_protected_route`, `test_code_matrix_matches_design_document`, `test_analyst_sees_only_own_requests` | Done |
 | SR-05 | Separation of duties; admin actions audited | SoD-1 (API + DB constraint `ck_correction_four_eyes`) and SoD-4 in the API; admin actions logged | `test_nobody_approves_their_own_correction`, `test_database_itself_refuses_self_approval`, `test_admin_cannot_change_own_role_or_disable_self`; `db_checks` | Partial (SoD-3 audit evidence W5) |
 | SR-06 | HMAC-SHA256 record integrity, key outside DB | `app/sealing.py`, `app/integrity.py`; seals written by publication; `POST /integrity/verify`; check on read in `GET /sites`; migration `0008` | `tests/test_integrity.py` (8 tests), `test_record_seal_key_goes_only_to_the_api`; `db_checks` 28/28 | Done (key as Docker secret W5) |
-| SR-07 | Append-only, hash-chained audit log, UTC | Security log with UTC timestamps (`ran_security`); append-only `audit` schema with a trigger (integrity evidence) | `db_checks` (audit changes refused); manual log checks | Partial (audit events and hash chain W5) |
+| SR-07 | Append-only, hash-chained audit log, UTC | `app/audit.py`: every `ran_security` event chained with HMAC-SHA256 in `audit.audit_event`; anchors in `audit.chain_anchor` and on the `anchors` volume; append-only `audit` schema with a trigger; migration `0009` | `tests/test_audit.py` (9 tests); `db_checks` 32/32 | Done (external anchor storage for production) |
 | SR-08 | TLS; database not reachable from outside | No DB port; API bound to 127.0.0.1 | `docker-compose.yml` | Partial (TLS W5) |
 | SR-09 | Encryption at rest; masking by role | `app/masking.py` (coordinates to 2 decimals, serials to last 4), used by corrections and the sites endpoint | `test_sensitive_fields_are_engineer_only_and_masked`, `test_reports_never_show_precise_coordinates`, `test_published_coordinates_are_masked_by_role` | Partial (encryption W5) |
 | SR-10 | Input validation; upload limits | Pydantic schemas with unknown fields refused; shared file checks in `app/loader.py`; size limit before reading in `app/datasets.py` | 5 loader tests, 9 upload tests, filter validation tests | Done |
@@ -282,7 +282,7 @@ Modelling the running prototype, not only the design, found the following issues
 | SR-15 | No unresolved high-severity dependency issues | Pinned versions | — | Planned W7 (pip-audit) |
 | SR-16 | Non-root containers; least-privilege DB roles; no default credentials | `appuser` (uid 10001); `ran_app` grants; statement timeout; admin password only in `migrate` | `python -m app.db_checks`: 13/13; `test_hardening.py` | Done |
 
-**Summary:** 8 done, 7 partial, 1 planned.
+**Summary:** 9 done, 6 partial, 1 planned.
 
 ---
 
@@ -306,7 +306,7 @@ Modelling the running prototype, not only the design, found the following issues
 | `APP_DB_PASSWORD` | API → database as `ran_app` | API | Done |
 | `POSTGRES_PASSWORD` (superuser) | Migrations only | Database and `migrate` service only; **not the API** | Done (F-01 fixed) |
 | `RECORD_HMAC_KEY` | Record integrity seals | API only; never the database or `migrate`; must differ from `JWT_SECRET` | Done (env → Docker secret W5) |
-| Audit chain key | Audit hash chain | API and chain verifier | W5 |
+| `AUDIT_CHAIN_KEY` | Audit hash chain | API only; must differ from `JWT_SECRET` and `RECORD_HMAC_KEY` | Done (env → Docker secret W5) |
 | Pseudonymisation key | Keyed tokens for identifiers | API | W5 |
 
 ## 11. Residual risk

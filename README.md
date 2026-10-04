@@ -203,6 +203,19 @@ Seals, checks and alerts are kept in the `audit` schema, where nothing can be ch
 deleted: the API account may only add rows, and a trigger refuses changes even for the
 database superuser.
 
+## Audit log (tamper-evident)
+
+Every security event (logins, refusals, corrections, publications, integrity alerts, ...)
+is stored in `audit.audit_event`, each chained to the one before it with HMAC-SHA256 using
+`AUDIT_CHAIN_KEY` (add it to `.env`; it must differ from the other keys).
+
+- `GET /audit/events` (Admin, Auditor): every event, newest first.
+- `GET /security/events` (Admin, Auditor): warnings only (failed logins, refusals, alerts).
+- `POST /audit/verify-chain` (Admin, Auditor): checks every event. An edited, deleted or
+  re-ordered event, or events cut off the end, are reported with the exact event ID. When
+  the chain is intact, its head is anchored in the database and in a file on the separate
+  `anchors` volume.
+
 ## Run the tests
 
 ```powershell

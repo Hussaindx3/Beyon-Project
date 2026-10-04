@@ -351,3 +351,34 @@ integrity_alert = Table(
     Index("ix_alert_check", "check_id", "kind"),
     schema=AUDIT,
 )
+
+# Tamper-evident audit log (SR-07): every security event, each chained to the one before it.
+# event_hash = HMAC-SHA256(key, prev_hash + the event's fields). Deleting, editing or reordering
+# an event breaks the chain at that point; the key is held only by the API.
+audit_event = Table(
+    "audit_event", metadata,
+    Column("event_id", BigId, Identity(), primary_key=True),
+    Column("occurred_at", DateTime(timezone=True), nullable=False),   # server time, UTC
+    Column("severity", String(10), nullable=False),                   # INFO | WARNING | ERROR
+    Column("event_type", String(40), nullable=False),                 # e.g. login_failed, access_denied
+    Column("username", String(50), nullable=False, server_default=""),
+    Column("message", Text, nullable=False),                          # never passwords, tokens or data values
+    Column("key_id", String(20), nullable=False),
+    Column("prev_hash", String(64), nullable=False),
+    Column("event_hash", String(64), nullable=False),
+    Index("ix_audit_event_type", "event_type", "event_id"),
+    schema=AUDIT,
+)
+
+# A copy of the chain head taken at a moment in time. Also written to a file on a separate
+# volume, so cutting events off the end of the chain is noticed even if the database is rewritten.
+chain_anchor = Table(
+    "chain_anchor", metadata,
+    Column("anchor_id", BigId, Identity(), primary_key=True),
+    Column("last_event_id", BigInteger, nullable=False),
+    Column("last_hash", String(64), nullable=False),
+    Column("event_count", Integer, nullable=False),
+    Column("anchored_by", String(50), nullable=False),
+    Column("anchored_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
+    schema=AUDIT,
+)

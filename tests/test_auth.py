@@ -13,9 +13,11 @@ from sqlalchemy.pool import StaticPool
 from app.config import settings
 from app.db import get_connection
 from app.main import app
-from app.schema import (cells, controllers, correction_request, equipment, integrity_alert, integrity_check,
-                        integrity_seal, load_batch, publication, publication_holdback, revoked_tokens, sectors,
-                        sites, staging_tables, transmission, users, validation_issue, validation_run)
+from app import audit
+from app.schema import (audit_event, cells, chain_anchor, controllers, correction_request, equipment,
+                        integrity_alert, integrity_check, integrity_seal, load_batch, publication,
+                        publication_holdback, revoked_tokens, sectors, sites, staging_tables, transmission, users,
+                        validation_issue, validation_run)
 from app.security import JWT_AUDIENCE, JWT_ISSUER, create_access_token
 from app.users import create_user
 
@@ -37,7 +39,9 @@ def db():
                                               validation_run, validation_issue, correction_request,
                                               controllers, sites, sectors, cells, equipment, transmission,
                                               publication, publication_holdback,
-                                              integrity_seal, integrity_check, integrity_alert])
+                                              integrity_seal, integrity_check, integrity_alert,
+                                              audit_event, chain_anchor])
+    audit.target_engine = engine                           # security events go into the test audit chain
 
     def override():
         with engine.connect() as conn:
