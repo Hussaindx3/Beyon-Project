@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.13 draft, 4 October 2026 (Nginx with TLS 1.2/1.3, security headers and network split) |
+| **Version** | 0.14 draft, 4 October 2026 (serial numbers encrypted at rest with AES-256-GCM) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Method** | Data-flow diagram + STRIDE per element (Shostack, 2014), risk rating by likelihood × impact |
 
@@ -126,7 +126,7 @@ flowchart LR
 | AS-1 | RAN records and their relationships | Integrity, availability | `staging`, `core` schemas |
 | AS-2 | User credentials | Confidentiality | `app.users.password_hash` (Argon2id only) |
 | AS-3 | Access tokens | Confidentiality | Client memory; revoked IDs in `app.revoked_tokens` |
-| AS-4 | Secrets and keys (JWT key, DB passwords; later HMAC, audit and pseudonymisation keys) | Confidentiality, integrity | `.env` now, Docker secrets from W5 |
+| AS-4 | Secrets and keys (JWT key, DB passwords, record seal, audit chain and data encryption keys; later a pseudonymisation key) | Confidentiality, integrity, availability (losing the data key makes encrypted fields unreadable) | Docker secrets (`secrets/` folder on the host, `/run/secrets` in containers) |
 | AS-5 | Security and audit evidence | Integrity | Container log now; audit tables and anchors from W5 |
 | AS-6 | Exports, reports and screenshots | Confidentiality | Workstation, reports, GitHub |
 | AS-7 | Source code and dependencies | Integrity | GitHub repository, Docker image |
@@ -173,6 +173,7 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 | T-13 | Build | Compromised or vulnerable dependency or base image | Pinned versions; official slim image (done). pip-audit (W7) | SR-15 | L/H **Med** |
 | T-14 | API container | Code running inside the API uses the administrator password to change schemas, roles or (later) audit triggers | **Fixed (F-01):** only the one-off `migrate` service holds the administrator password; the API gets an explicit list of variables and cannot run migrations (done, 4 tests + `db_checks`) | SR-05, SR-16 | M/H **High** |
 | T-33 | DF-4 → `core` | Unchecked or unreviewed data enters the trusted `core` tables: a record with a blocking issue, a run published after the rules or the approved corrections changed (time-of-check/time-of-use), the same run published twice, or half a publication left behind after an error | Publication gate: every rule must state whether it blocks; blocked records and their dependants held back with reasons; publication refused (409, logged) if the catalogue fingerprint, approved corrections or result changed since the reviewed run, or if the run was already published; one transaction (all or nothing); `core` CHECK and foreign-key constraints as the last layer; publication records insert-only (done, 8 tests, `db_checks` 24/24, live check on PostgreSQL) | SR-04, NFR-04 · TC-19, TC-20 | M/H **High** |
+| T-34 | Encrypted fields | Someone with database access copies a valid ciphertext from another record, swaps the old and proposed value of a correction (silently undoing it), or writes the clear value back to get around encryption | Each ciphertext is bound to its place (area, table, field, record, batch, old/proposed) as authenticated data, so a moved or swapped value cannot be decrypted; clear text is never accepted where a ciphertext is expected; such a record shows as `mismatch` in integrity checks and on read, and a dataset or correction with one is refused (409) and logged (`encrypted_value_rejected`) (done, 3 tests, live check on PostgreSQL) | SR-06, SR-09 · TC-21 | L/H **Med** |
 | T-30 | Rule catalogue | Someone edits the rule catalogue to hide bad data (switch a rule off, loosen a threshold) | Catalogue kept in Git and changed only through a reviewed pull request; strict schema, invalid catalogue refused (fail closed); SHA-256 fingerprint and version written into every report (done, tested). Fingerprint stored in the audit log (W5) | SR-07, NFR-04 | L/H **Med** |
 
 ### 6.3 Repudiation
@@ -189,7 +190,7 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 | T-17 | DF-2 | Error responses reveal internals: stack traces, database details, validation rules or echoed input | Generic 401 and 503 messages, no stack traces (done, tested). **Fixed (F-02):** validation errors return field names only, never values or rules (done, 3 tests) | SR-13 | M/M **Med** |
 | T-18 | DF-2 | Technology fingerprinting through the `server` header, `/docs` or `/openapi.json` | Documentation pages off unless `ENABLE_DOCS=true` (done). **Fixed (F-03):** no `server` header from the API; Nginx hides its version (`server_tokens off`). Security headers on every answer: HSTS, `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, strict CSP (done, tested) | SR-13 | M/L **Low** |
 | T-19 | DF-7 secrets | Secrets leaked through Git, the image, logs or the process environment | `.env` and `secrets/` excluded from Git and image; `SecretStr`; passwords and tokens never logged; **Fixed (F-06):** every password and key is a Docker secret file under `/run/secrets`, given only to the containers that need it, never an environment variable (done, 11 tests, `db_checks`). gitleaks (W7) | SR-14 | M/H **High** |
-| T-20 | `core` data | Precise coordinates or serial numbers seen by roles that do not need them | Masking by role on the server for corrections and for the sites endpoint; report messages rounded to about 1 km; only Engineers may propose sensitive values (done, tested). pgcrypto encryption (W5) | SR-09 · TC-06, TC-14 | M/M **Med** |
+| T-20 | `staging`, `core`, corrections | Precise coordinates or serial numbers seen by roles that do not need them, or read straight from the database, a backup or a stolen disk | Masking by role on the server for corrections, sites and equipment; report messages rounded to about 1 km; only Engineers may propose sensitive values (done, tested). **Serial numbers encrypted at rest** with AES-256-GCM in the API in every table that holds them (raw uploads, correction requests, `core`); the database never sees the key or a clear value; CHECK constraints make the database refuse clear text, even from the superuser (done, 12 tests, `db_checks`, live check on PostgreSQL). Coordinates are masked but not encrypted (DC-14) | SR-09 · TC-06, TC-14, TC-21 | M/M **Med** |
 | T-21 | DF-1 to DF-3 | Credentials and tokens captured on the network | HTTPS only through Nginx: TLS 1.2 and 1.3 with forward-secret AEAD ciphers; plain HTTP only redirects; TLS 1.0 and 1.1 refused by the server; the API itself is no longer published; Nginx bound to 127.0.0.1 (done, tested live). Lab certificate is self-signed; a company CA certificate in production | SR-08 | L/H **Med** |
 | T-22 | TB-5 | Data leaked through exports, reports, screenshots or Git | Synthetic data only; `data/` and `*.csv` excluded from Git; screenshots reviewed (done). Masked exports (W6) | R-S5 | M/H **High** |
 
@@ -241,7 +242,7 @@ Modelling the running prototype, not only the design, found the following issues
 | **Medium** | Low | Med | High |
 | **Low** | Low | Low | Med |
 
-**Risk register** (from the proposal, updated with status; R-S11 to R-S13 were added by this threat model):
+**Risk register** (from the proposal, updated with status; R-S11 to R-S14 were added by this threat model):
 
 | ID | Risk | L | I | Rating | Status on 28 Sep | Residual |
 |---|---|---|---|---|---|---|
@@ -258,6 +259,7 @@ Modelling the running prototype, not only the design, found the following issues
 | **R-S11** | API compromise gives full database control through the superuser password (F-01) | M | H | High | **Fixed 28 Sep**: separate `migrate` service | Low |
 | **R-S12** | Security events lost or edited before the audit chain exists (F-04) | M | M | Med | **Fixed 1 Oct**: hash-chained, anchored audit log | Low |
 | **R-S13** | Someone who saw a temporary password acts as that user, bypassing the four-eyes rule (F-09) | M | H | High | **Fixed 30 Sep**: change required before any other action; 24 h expiry | Low |
+| **R-S14** | The data encryption key is lost, so encrypted serial numbers can no longer be read | L | H | Med | Mitigated 4 Oct: offline backup of the `secrets` folder (not on cloud sync); `make_secrets` never replaces the key with a different one; key ID stored for a later rotation | Low |
 
 ---
 
@@ -273,7 +275,7 @@ Modelling the running prototype, not only the design, found the following issues
 | SR-06 | HMAC-SHA256 record integrity, key outside DB | `app/sealing.py`, `app/integrity.py`; seals written by publication; `POST /integrity/verify`; check on read in `GET /sites`; migration `0008` | `tests/test_integrity.py` (8 tests), `test_record_seal_key_goes_only_to_the_api`; `db_checks` 28/28 | Done (key as Docker secret W5) |
 | SR-07 | Append-only, hash-chained audit log, UTC | `app/audit.py`: every `ran_security` event chained with HMAC-SHA256 in `audit.audit_event`; anchors in `audit.chain_anchor` and on the `anchors` volume; append-only `audit` schema with a trigger; migration `0009` | `tests/test_audit.py` (9 tests); `db_checks` 32/32 | Done (external anchor storage for production) |
 | SR-08 | TLS; database not reachable from outside | Nginx: TLS 1.2/1.3 only, HTTP redirects; only Nginx is published (127.0.0.1); database on an internal network | `tests/test_proxy.py`; live check with `openssl s_client` (TLS 1.0/1.1 refused) | Done (company CA certificate in production) |
-| SR-09 | Encryption at rest; masking by role | `app/masking.py` (coordinates to 2 decimals, serials to last 4), used by corrections and the sites endpoint | `test_sensitive_fields_are_engineer_only_and_masked`, `test_reports_never_show_precise_coordinates`, `test_published_coordinates_are_masked_by_role` | Partial (encryption W5) |
+| SR-09 | Encryption at rest; masking by role | `app/masking.py` (coordinates to 2 decimals, serials to last 4), used by corrections, sites and equipment; `app/field_crypto.py`: AES-256-GCM encryption of serial numbers in raw uploads, corrections and `core`, key from a Docker secret; CHECK constraints refuse clear text; migration `0010` encrypted the rows already stored | `tests/test_encryption.py` (12 tests), `test_published_coordinates_are_masked_by_role`, `test_sensitive_fields_are_engineer_only_and_masked`; `db_checks` 36/36 (no clear-text serial stored); live check on PostgreSQL | Done (coordinates masked only, DC-14) |
 | SR-10 | Input validation; upload limits | Pydantic schemas with unknown fields refused; shared file checks in `app/loader.py`; size limit before reading in `app/datasets.py` | 5 loader tests, 9 upload tests, filter validation tests | Done |
 | SR-11 | Parameterised queries only | SQLAlchemy Core throughout | Code review; Bandit W7 | Done (scan W7) |
 | SR-12 | CSV-injection-safe exports | Formula text stored as plain text | `test_formula_text_is_stored_as_plain_text` | Partial (exports W6) |
@@ -282,7 +284,7 @@ Modelling the running prototype, not only the design, found the following issues
 | SR-15 | No unresolved high-severity dependency issues | Pinned versions | — | Planned W7 (pip-audit) |
 | SR-16 | Non-root containers; least-privilege DB roles; no default credentials | `appuser` (uid 10001); `ran_app` grants; statement timeout; admin password only in `migrate` | `python -m app.db_checks`: 13/13; `test_hardening.py` | Done |
 
-**Summary:** 11 done, 4 partial, 1 planned.
+**Summary:** 12 done, 3 partial, 1 planned.
 
 ---
 
@@ -293,7 +295,7 @@ Modelling the running prototype, not only the design, found the following issues
 1. **Network:** only Nginx is published, on 127.0.0.1, with TLS 1.2/1.3, security headers and its own rate limit; the API and database are not published; the database network has no internet (done).
 2. **Identity:** Argon2id, strong password policy, short-lived tokens, lockout, revocation.
 3. **Authorisation:** one central deny-by-default dependency, object- and property-level checks, four-eyes approval (W4).
-4. **Data:** database constraints and least-privilege grants now; HMAC digests and pgcrypto encryption (W5).
+4. **Data:** database constraints and least-privilege grants; HMAC seals on trusted records; AES-256-GCM encryption of sensitive fields, done in the API so the database never holds the key (done).
 5. **Evidence:** append-only, hash-chained audit log with external anchors (W5).
 6. **Detection:** rule-based anomaly detection and risk scoring (W6).
 7. **Pipeline:** Bandit, pip-audit, gitleaks and ZAP (W7).
@@ -307,6 +309,7 @@ Modelling the running prototype, not only the design, found the following issues
 | `POSTGRES_PASSWORD` (superuser) | Migrations only | Database and `migrate` service only; **not the API** | Done (F-01 fixed; Docker secret) |
 | `RECORD_HMAC_KEY` | Record integrity seals | API only; never the database or `migrate`; must differ from `JWT_SECRET` | Done (Docker secret) |
 | `AUDIT_CHAIN_KEY` | Audit hash chain | API only; must differ from `JWT_SECRET` and `RECORD_HMAC_KEY` | Done (Docker secret) |
+| `DATA_ENCRYPTION_KEY` | Encrypt sensitive fields at rest (AES-256-GCM, key derived with HKDF) | API, and the `migrate` job (which encrypted the rows stored before encryption existed); **never the database**; must differ from the other three keys; key ID stored in every value | Done (Docker secret) |
 | Pseudonymisation key | Keyed tokens for identifiers | API | W5 |
 
 ## 11. Residual risk
@@ -320,6 +323,9 @@ An adversary with full control of the host and access to the keys could defeat a
 - NIST SP 800-63B-4, *Digital Identity Guidelines: Authentication and Authenticator Management*.
 - NIST SP 800-92, *Guide to Computer Security Log Management*.
 - RFC 8725, *JSON Web Token Best Current Practices*; RFC 9106, *Argon2*.
+- NIST SP 800-38D, *Recommendation for Block Cipher Modes of Operation: Galois/Counter Mode (GCM) and GMAC*; RFC 5869, *HMAC-based Extract-and-Expand Key Derivation Function (HKDF)*.
+- PostgreSQL documentation, *pgcrypto*, section "Security Limitations".
+- Kingdom of Bahrain, Law No. (30) of 2018 with Respect to Personal Data Protection (relevant to the planned landlord fields).
 
 ---
 

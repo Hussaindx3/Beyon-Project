@@ -1,16 +1,19 @@
-"""Read the published (trusted) site records in core.
+"""Read the published (trusted) site records in core, and the equipment of a site.
 
 Security behaviour:
 * every role may list sites (sites:read), but precise coordinates are shown only
   to roles holding sites:read_sensitive (RAN Engineer); everyone else gets them
   rounded to 2 decimals (about 1 km). Masking happens here, on the server, before
   the response is built (property-level authorisation, OWASP API3:2023);
+* serial numbers are stored encrypted; the server decrypts them and then shows the
+  full value only to RAN Engineers, the last 4 characters to other roles, and
+  nothing to Interns. A value that cannot be decrypted is never guessed;
 * filters are fixed lists, IDs follow the site ID format, pages hold at most 100;
 * every returned record is checked against its integrity seal ("integrity" field);
   a record changed outside publication shows "mismatch" and is logged.
 """
 from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
 from pydantic import BaseModel
@@ -20,10 +23,11 @@ from sqlalchemy.engine import Connection
 from app.auth import AuthContext
 from app.authz import require
 from app.db import get_connection
+from app.field_crypto import DecryptionError, decrypt_row
 from app.integrity import Status, statuses_on_read
 from app.masking import mask
 from app.responses import FORBIDDEN, INVALID, NOT_FOUND, UNAUTHORIZED
-from app.schema import sites
+from app.schema import equipment, sites
 
 router = APIRouter(prefix="/sites", tags=["Sites"], responses={**UNAUTHORIZED, **FORBIDDEN, **INVALID})
 
@@ -41,6 +45,19 @@ class SiteOut(BaseModel):
     last_updated: date
     last_publication_id: int | None
     integrity: Status       # verified | mismatch (changed after publication) | unsealed | unknown_key
+
+
+class EquipmentOut(BaseModel):
+    equipment_id: str
+    site_id: str
+    equipment_type: str
+    vendor: str
+    model: str
+    serial_number: str      # full for engineers, ****1234 for other roles, (hidden) for interns
+    supported_technologies: str
+    status: str
+    last_publication_id: int | None
+    integrity: Status
 
 
 class SitePage(BaseModel):
@@ -76,12 +93,41 @@ def list_sites(request: Request, region: Literal["Capital", "Muharraq", "Norther
                     items=[_out(row, current.role, integrity[row["site_id"]]) for row in rows])
 
 
-@router.get("/{site_id}", response_model=SiteOut, responses=NOT_FOUND)
-def get_site(request: Request, site_id: str = Path(max_length=20, pattern=r"^[A-Za-z0-9_-]+$"),
-             current: AuthContext = Depends(require("sites:read")),
-             conn: Connection = Depends(get_connection)) -> SiteOut:
+SiteId = Annotated[str, Path(max_length=20, pattern=r"^[A-Za-z0-9_-]+$")]
+
+
+def _site(conn: Connection, site_id: str):
     row = conn.execute(select(sites).where(sites.c.site_id == site_id)).mappings().first()
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Site not found")
+    return row
+
+
+@router.get("/{site_id}", response_model=SiteOut, responses=NOT_FOUND)
+def get_site(request: Request, site_id: SiteId,
+             current: AuthContext = Depends(require("sites:read")),
+             conn: Connection = Depends(get_connection)) -> SiteOut:
+    row = _site(conn, site_id)
     integrity = statuses_on_read(conn, "sites", [row], current, request)
     return _out(row, current.role, integrity[row["site_id"]])
+
+
+@router.get("/{site_id}/equipment", response_model=list[EquipmentOut], responses=NOT_FOUND)
+def site_equipment(request: Request, site_id: SiteId,
+                   current: AuthContext = Depends(require("sites:read")),
+                   conn: Connection = Depends(get_connection)) -> list[EquipmentOut]:
+    """Published equipment of one site. Serial numbers are decrypted on the server, then masked by role."""
+    _site(conn, site_id)
+    rows = conn.execute(select(equipment).where(equipment.c.site_id == site_id)
+                        .order_by(equipment.c.equipment_id)).mappings().all()
+    integrity = statuses_on_read(conn, "equipment", rows, current, request)    # logs any record changed
+    items = []
+    for row in rows:
+        try:
+            serial = mask("equipment", "serial_number", decrypt_row("equipment", row, "core")["serial_number"],
+                          current.role)
+        except DecryptionError:
+            serial = "(unreadable)"                    # integrity already shows "mismatch" for this record
+        data = dict(row, serial_number=serial, integrity=integrity[row["equipment_id"]])
+        items.append(EquipmentOut(**{key: data[key] for key in EquipmentOut.model_fields}))
+    return items

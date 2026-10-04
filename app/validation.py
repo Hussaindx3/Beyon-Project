@@ -25,7 +25,8 @@ from sqlalchemy.engine import Connection
 from app.auth import AuthContext
 from app.authz import require
 from app.db import get_connection
-from app.responses import FORBIDDEN, INVALID, NOT_FOUND, UNAUTHORIZED, UNAVAILABLE
+from app.field_crypto import DecryptionError, decrypt_correction, decrypt_row
+from app.responses import FORBIDDEN, INVALID, NOT_FOUND, TAMPERED, UNAUTHORIZED, UNAVAILABLE
 from app.schema import (RAN_COLUMNS, correction_request, load_batch, staging_tables, validation_issue,
                         validation_run)
 from quality.corrections import apply_corrections
@@ -101,27 +102,48 @@ def _get_run(conn: Connection, run_id: int):
     return run
 
 
+STORED_DATA_REJECTED = "Stored data of this dataset failed an integrity check; nothing was processed"
+
+
+def unreadable(source: str, table: str, record_id, batch_id) -> HTTPException:
+    """An encrypted value was changed, moved or replaced with clear text in the database (log it, stop)."""
+    security_log.warning("encrypted_value_rejected source=%s table=%s record=%s batch=%s",
+                         source, table, record_id, batch_id)
+    return HTTPException(status.HTTP_409_CONFLICT, STORED_DATA_REJECTED)
+
+
 def read_batch(conn: Connection, batch_id: int) -> dict:
-    """All rows of one batch, per table, in load order (values as stored: text or None)."""
+    """All rows of one batch, per table, in load order (text or None; sensitive fields decrypted)."""
     tables = {}
     for name, columns in RAN_COLUMNS.items():
         table = staging_tables[name]
         rows = conn.execute(select(*[table.c[col] for col in columns])
                             .where(table.c.batch_id == batch_id).order_by(table.c.row_id)).mappings()
-        tables[name] = [dict(row) for row in rows]
+        tables[name] = []
+        for row in rows:
+            try:
+                tables[name].append(decrypt_row(name, dict(row), "staging", batch_id))
+            except DecryptionError:
+                raise unreadable("staging", name, row[columns[0]], batch_id) from None
     return tables
 
 
 def approved_corrections(conn: Connection, batch_id: int) -> list:
-    """Approved corrections of a batch, in the order they were approved."""
+    """Approved corrections of a batch, in the order they were approved (sensitive values decrypted)."""
     rows = conn.execute(select(correction_request)
                         .where(correction_request.c.batch_id == batch_id, correction_request.c.status == "approved")
                         .order_by(correction_request.c.decided_at, correction_request.c.request_id)).mappings()
-    return [dict(row) for row in rows]
+    found = []
+    for row in rows:
+        try:
+            found.append(decrypt_correction(row))
+        except DecryptionError:
+            raise unreadable("correction", row["table_name"], row["request_id"], batch_id) from None
+    return found
 
 
 @router.post("/runs", response_model=RunSummary, status_code=status.HTTP_201_CREATED,
-             responses={**NOT_FOUND, **UNAVAILABLE})
+             responses={**NOT_FOUND, **TAMPERED, **UNAVAILABLE})
 def start_run(body: RunRequest, current: AuthContext = Depends(require("validation:run")),
               conn: Connection = Depends(get_connection)) -> RunSummary:
     """Check one uploaded batch with every enabled rule and store the issues."""

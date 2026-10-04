@@ -22,3 +22,5 @@ limits==5.8.0
 pyyaml==6.0.3
 # File uploads through the API (multipart/form-data)
 python-multipart==0.0.32
+# Encryption at rest of sensitive fields (AES-256-GCM, HKDF) and the lab TLS certificate
+cryptography==46.0.7

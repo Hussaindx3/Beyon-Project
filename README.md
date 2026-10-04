@@ -62,7 +62,7 @@ does the API start. It is the only service that holds the database administrator
 docker compose run --rm migrate
 # Load the synthetic CSV files from ./data into the staging area
 docker compose exec api python -m app.loader --data /data
-# Check that the API has only the permissions it needs (33 checks)
+# Check that the API has only the permissions it needs (36 checks)
 docker compose exec api python -m app.db_checks
 ```
 
@@ -218,6 +218,30 @@ Seals, checks and alerts are kept in the `audit` schema, where nothing can be ch
 deleted: the API account may only add rows, and a trigger refuses changes even for the
 database superuser.
 
+## Encryption of serial numbers (encryption at rest)
+
+Serial numbers are stored **encrypted** (AES-256-GCM) in every table that holds them: raw uploads,
+correction requests and the trusted records. The API encrypts before writing and decrypts after
+reading, with `DATA_ENCRYPTION_KEY`, a Docker secret the database never receives. The database
+itself refuses a serial number in clear text, and a ciphertext that was copied to another record or
+swapped cannot be decrypted, so the change is detected and logged.
+
+- `GET /sites/{site_id}/equipment`: the equipment of a published site. RAN Engineers see the full
+  serial number, Admins, Analysts and Auditors the last 4 characters, Interns nothing.
+- To see what the database really stores (ciphertext only):
+  `docker compose exec db psql -U ran_admin -d randb -c "SELECT equipment_id, serial_number FROM core.equipment LIMIT 3"`
+
+**Keep a backup of the `secrets` folder offline** (USB drive, not cloud sync): without
+`data_encryption_key` the encrypted serial numbers can never be read again.
+
+**Upgrading a lab created before this step** (its `.env` no longer holds the secrets):
+
+```powershell
+python -m app.make_secrets --add-key data_encryption_key   # new random key, never shown
+docker compose up --build -d                                 # migration 0010 encrypts the stored serial numbers
+docker compose logs migrate                                  # shows how many values were encrypted
+```
+
 ## Audit log (tamper-evident)
 
 Every security event (logins, refusals, corrections, publications, integrity alerts, ...)
@@ -253,6 +277,8 @@ python -m venv .venv
 - The API does not announce its server software (no `server` header).
 - Login is limited to 10 attempts per minute per client (HTTP 429), on top of the account lockout.
 - All database access goes through SQLAlchemy (parameterised queries).
+- Serial numbers are stored encrypted (AES-256-GCM) with a key the database never holds, and the
+  database refuses them in clear text.
 
 The full threat model (data-flow diagram, STRIDE analysis, risk register, open
 findings and requirement-to-test mapping) is in [`docs/threat_model.md`](docs/threat_model.md).
