@@ -14,7 +14,7 @@ from sqlalchemy import text
 from app.config import settings
 from app.db import engine
 
-# (description, SQL, should_succeed)
+# (description, SQL or several SQL statements run in order, should_succeed)
 CHECKS = [
     ("Read staging data",                       "SELECT count(*) FROM staging.sites", True),
     ("Add a load batch record",                 "INSERT INTO staging.load_batch (source, loaded_by) VALUES ('check', 'check')", True),
@@ -58,6 +58,15 @@ CHECKS = [
      "INSERT INTO core.equipment (equipment_id, site_id, equipment_type, vendor, model, serial_number, "
      "supported_technologies, status) SELECT 'CHECK-1', min(site_id), 'Antenna', 'x', 'x', 'SN0000000000', "
      "'4G', 'Active' FROM core.sites", False),
+    ("Bring a logged-out token back (remove the revocation of a token that is still valid)",
+     ("INSERT INTO app.revoked_tokens (jti, user_id, expires_at) "
+      "SELECT 'db-check-valid', min(user_id), now() + interval '10 minutes' FROM app.users",
+      "DELETE FROM app.revoked_tokens WHERE jti = 'db-check-valid'"), False),
+    ("Change the expiry of a revoked token",   "UPDATE app.revoked_tokens SET expires_at = now()", False),
+    ("Forget the revocation of an expired token (clean-up, F-08)",
+     ("INSERT INTO app.revoked_tokens (jti, user_id, expires_at) "
+      "SELECT 'db-check-expired', user_id, now() - interval '1 day' FROM app.users LIMIT 1",
+      "DELETE FROM app.revoked_tokens WHERE jti = 'db-check-expired'"), True),
     ("Store a site that breaks a core rule",
      "INSERT INTO core.sites (site_id, site_name, region, latitude, longitude, site_type, status, num_sectors, "
      "last_updated) VALUES ('bad_id_1', 'x', 'Capital', 26.2, 50.6, 'Macro', 'Active', 1, current_date)", False),
@@ -111,7 +120,8 @@ def run_checks() -> list:
         results.append(serials_encrypted_at_rest(conn))
         for description, statement, should_succeed in CHECKS:
             try:
-                conn.execute(text(statement))
+                for part in ([statement] if isinstance(statement, str) else statement):
+                    conn.execute(text(part))
                 succeeded, detail = True, "allowed"
             except Exception as error:   # the database refused the statement
                 succeeded = False

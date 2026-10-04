@@ -14,6 +14,7 @@ Usage inside the API container:
 """
 import argparse
 import getpass
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 
@@ -24,6 +25,11 @@ from app.schema import ROLES, users
 from app.security import hash_password, password_problems
 
 
+# Same rule as the API (app/admin.py). It also means no account can be named like the
+# scheduled jobs ("system:jobs"), so the audit log can always tell system actions apart.
+USERNAME_RULE = re.compile(r"[A-Za-z0-9_.-]{3,50}")
+
+
 def temporary_password_expiry() -> datetime:
     """When a temporary password issued now stops working."""
     return datetime.now(timezone.utc) + timedelta(hours=settings.temp_password_hours)
@@ -31,6 +37,8 @@ def temporary_password_expiry() -> datetime:
 
 def create_user(conn, username: str, role: str, password: str, temporary: bool = False) -> int:
     """Create an account. temporary=True: the password must be changed at first sign-in."""
+    if not USERNAME_RULE.fullmatch(username or ""):
+        raise ValueError("Username must be 3-50 characters: letters, digits, '.', '_' or '-'")
     if role not in ROLES:
         raise ValueError(f"Unknown role '{role}'. Choose one of: {', '.join(ROLES)}")
     problems = password_problems(password, username)

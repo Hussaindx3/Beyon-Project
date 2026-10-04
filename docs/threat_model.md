@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.14 draft, 4 October 2026 (serial numbers encrypted at rest with AES-256-GCM) |
+| **Version** | 0.15 draft, 4 October 2026 (scheduled jobs; F-08 fixed; data-flow diagram brought up to date) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Method** | Data-flow diagram + STRIDE per element (Shostack, 2014), risk rating by likelihood × impact |
 
@@ -33,15 +33,15 @@ This is a *living document*. Version 0.2 records the first three findings as fix
 |---|---|---|
 | User / browser | One of five roles (Admin, RAN Engineer, Data Analyst, Auditor, Intern) using a browser or API client | Built |
 | FastAPI application | Authentication, validation and (later) RBAC, integrity and audit | Built (auth) |
-| PostgreSQL 17 | Schemas `staging` (raw, insert-only), `core` (validated), `app` (users, revoked tokens) | Built |
+| PostgreSQL 17 | Schemas `staging` (raw, insert-only), `core` (validated), `app` (users, revoked tokens), `audit` (append-only evidence) | Built |
 | CLI tools | `alembic` (migrations), `app.loader`, `app.users`, `app.db_checks`, run with `docker compose exec` | Built |
 | Synthetic data files | CSV files in `./data`, mounted read-only into the API container | Built |
-| Secrets | `.env` file (excluded from Git and the image) → Docker secrets | `.env` built; Docker secrets W5 |
-| Security log | Authentication events written to the container log (`ran_security`) | Built |
-| Nginx reverse proxy | TLS, security headers, rate limiting | Planned W5 |
+| Secrets | Docker secret files (`secrets/` on the host, `/run/secrets` in containers); each service gets only its own | Built |
+| Security log and audit chain | Every security event in the container log (`ran_security`) and in the hash-chained `audit.audit_event` | Built |
+| Nginx reverse proxy | The only published service: TLS 1.2/1.3, security headers, rate limiting | Built |
 | Streamlit dashboard | Role-based views that call the API with the user's token | Planned W6 |
-| Scheduled jobs | Integrity sweep, anomaly runs, audit-chain anchoring | Planned W5–6 |
-| Anchor store | Separate volume holding audit-chain checkpoints | Planned W5 |
+| Scheduled jobs | `jobs` container: hourly integrity check, audit-chain anchoring and clean-up of expired revocations; anomaly runs W6 | Built (anomalies W6) |
+| Anchor store | Separate volume (`anchors`) holding audit-chain checkpoints, written by the API and the jobs | Built |
 
 ---
 
@@ -57,36 +57,39 @@ flowchart LR
     end
 
     subgraph Z2["Docker lab - internal network"]
-        PROXY["Nginx reverse proxy<br/>TLS, headers, rate limit<br/>(planned W5)"]
+        PROXY["Nginx reverse proxy<br/>TLS 1.2/1.3, headers, rate limit"]
         DASH["Streamlit dashboard<br/>(planned W6)"]
         API["FastAPI application<br/>auth, validation, RBAC"]
-        JOBS["Scheduled jobs<br/>integrity sweep, anomalies<br/>(planned W5-6)"]
+        JOBS["Scheduled jobs<br/>integrity check, chain anchor,<br/>token clean-up"]
+        ANCH[/"Anchor file<br/>separate volume"/]
         subgraph Z3["Data store"]
-            DB[("PostgreSQL<br/>staging, core, app")]
+            DB[("PostgreSQL<br/>staging, core, app, audit")]
         end
     end
 
     subgraph Z4["Host and administrator"]
         ADMIN(["Administrator"])
         FILES[/"Synthetic CSV files<br/>./data read-only"/]
-        SECRETS[/"Secrets<br/>.env, later Docker secrets"/]
+        SECRETS[/"Docker secrets<br/>one file per secret"/]
         LOGS[/"Container logs<br/>security events"/]
     end
 
     GIT[("GitHub<br/>private repository")]
 
     USER --> BROWSER
-    BROWSER -->|"DF-1 login, DF-3 requests (TB-1)"| API
-    API -->|"DF-2 token, responses"| BROWSER
-    BROWSER -.->|"HTTPS (planned)"| PROXY
-    PROXY -.-> API
+    BROWSER -->|"DF-1 login, DF-3 requests over HTTPS (TB-1)"| PROXY
+    PROXY -->|"DF-2 token, responses"| BROWSER
+    PROXY --> API
     PROXY -.-> DASH
     DASH -.->|"DF-10"| API
     API <-->|"DF-4 SQL (TB-3)"| DB
-    JOBS -.->|"DF-9"| DB
+    JOBS <-->|"DF-9 (TB-3)"| DB
+    API --> ANCH
+    JOBS --> ANCH
     ADMIN -->|"DF-5 CLI (TB-4)"| API
     FILES -->|"DF-6 CSV (TB-2)"| API
     SECRETS -->|"DF-7 (TB-4)"| API
+    SECRETS --> JOBS
     API -->|"DF-8 security events"| LOGS
     ADMIN -->|"DF-11 git push (TB-5)"| GIT
 ```
@@ -101,9 +104,9 @@ flowchart LR
 | DF-4 | API ↔ PostgreSQL | SQL with bound parameters, as `ran_app` | TB-3 |
 | DF-5 | Administrator → API container | Migrations, data load, user creation | TB-4 |
 | DF-6 | CSV files → loader | Untrusted file content | TB-2 |
-| DF-7 | Secrets → API | JWT key, database passwords | TB-4 |
+| DF-7 | Secrets → containers | Each container's own keys and passwords, as files under `/run/secrets` | TB-4 |
 | DF-8 | API → container log | Security events (never passwords or tokens) | — |
-| DF-9 | Jobs ↔ PostgreSQL *(planned)* | Integrity and anomaly results | TB-3 |
+| DF-9 | Jobs ↔ PostgreSQL | Integrity checks and alerts, chain anchors, clean-up of expired revocations (anomaly runs W6), as `ran_app` | TB-3 |
 | DF-10 | Dashboard → API *(planned)* | The signed-in user's token | TB-1 |
 | DF-11 | Workstation → GitHub | Source code and documentation only | TB-5 |
 
@@ -155,7 +158,8 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 | T-01 | DF-1 login | Online password guessing or credential stuffing against one account | Argon2id hashes; 15+ character policy with common-password block; lockout after 5 failures for 15 min; rate limit of 10 login attempts per minute per client (done, tested). Nginx limit (W5) | SR-01, SR-03 · TC-01, TC-13 | M/H **High** |
 | T-02 | DF-1 login | Password spraying: one common password tried against many usernames, staying under the per-account lockout | Common passwords blocked; per-client rate limit counts every username (done, `test_spraying_many_usernames_is_also_limited`). Failed-login burst rule (W6) | SR-03 · TC-13 | M/M **Med** |
 | T-03 | DF-3 token | Forged token: `alg: none`, algorithm swap, edited role claim, or signed with another key | Algorithm fixed to HS256; signature, expiry, issuer, audience and required claims checked; secret ≥ 32 characters; role always read from the database (done, 5 tests) | SR-02 · TC-03 | M/H **High** |
-| T-04 | DF-2, DF-3 | Stolen or replayed token (from browser, screenshot, log or network) | 15-minute expiry; logout revokes the token by `jti`; tokens never logged; a password change or admin reset ends every older session (done). TLS (W5) | SR-02, SR-08 · TC-02 | M/H **High** |
+| T-04 | DF-2, DF-3 | Stolen or replayed token (from browser, screenshot, log or network) | 15-minute expiry; logout revokes the token by `jti`; tokens never logged; a password change or admin reset ends every older session (done). HTTPS only through Nginx (done) | SR-02, SR-08 · TC-02 | M/H **High** |
+| T-35 | `app.revoked_tokens` | Someone with the application's database account removes the revocation of a stolen, logged-out token to make it work again, using the DELETE right the clean-up job needs | The clean-up removes only entries whose token has expired anyway (5-minute margin); a database trigger refuses to delete, change or truncate the revocation of a token that is still valid, even for the superuser; `ran_app` has no UPDATE (done, 1 test, `db_checks`, live check on PostgreSQL) | SR-02 · TC-22 | L/H **Med** |
 | T-05 | DF-1 login | Username enumeration through different messages or response times | One generic message; dummy Argon2 check for unknown and locked users (done, tested) | SR-13 | M/L **Low** |
 | T-32 | DF-1 login | Someone who saw a temporary password (the admin who reset it, or a shoulder-surfer) signs in as that user, for example to approve a correction under an engineer's name and defeat the four-eyes rule | **Fixed (F-09):** a temporary password only allows changing it (403 on every other endpoint), cannot be kept as the new password, and expires after 24 hours; resets are logged as admin actions (done, 4 tests, live check on PostgreSQL) | SR-01, SR-05 · TC-18 | M/H **High** |
 | T-06 | DF-4 database | Direct login to PostgreSQL with a guessed or default password | No published database port; generated unique passwords; no default credentials (done). Docker secrets (W5) | SR-08, SR-16 | L/H **Med** |
@@ -165,9 +169,9 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 | ID | Element | Threat | Controls | Refs | Risk |
 |---|---|---|---|---|---|
 | T-07 | API → `core` | Unauthorised role changes RAN records through the API | No endpoint edits `core` directly: records reach it only through publication (Engineer only, `core:publish`) of approved corrections; central deny-by-default RBAC; CHECK constraints reject invalid values (done, tested) | SR-04 · TC-04, TC-05 | M/H **High** |
-| T-08 | `core` tables | Records changed directly in the database, bypassing the API | `ran_app` has no DDL, DELETE or TRUNCATE (done, `db_checks`). HMAC-SHA256 seal per record made at publication with a key the database never holds; checked by sweep (Admin, Auditor) and on every read of a site; mismatch, unsealed, missing and unknown-key alerts, logged (done, 8 tests, live check: a superuser change was detected). Key as Docker secret (W5) | SR-06 · TC-07 | M/H **High** |
+| T-08 | `core` tables | Records changed directly in the database, bypassing the API | `ran_app` has no DDL, DELETE or TRUNCATE (done, `db_checks`). HMAC-SHA256 seal per record made at publication with a key the database never holds; checked by sweep (Admin, Auditor), **automatically every hour by the scheduled job**, and on every read; mismatch, unsealed, missing and unknown-key alerts, logged (done, tests, live check: a superuser change was found by the scheduled check within a minute when the interval was set to 1 minute). Key as Docker secret (done) | SR-06 · TC-07, TC-22 | M/H **High** |
 | T-09 | `staging` tables | Raw imported data edited to hide what was originally received | Staging is insert-only for `ran_app`: UPDATE, DELETE and TRUNCATE refused (done, `db_checks`) | SR-16 | L/M **Low** |
-| T-10 | DF-8 evidence | Security or audit evidence altered or deleted | `audit` schema is append-only: `ran_app` has INSERT and SELECT only, and a trigger refuses UPDATE, DELETE and TRUNCATE even for the superuser (done for integrity seals, checks and alerts; `db_checks` 28/28). Security events still only in the container log (F-04): audit event tables, hash chain and external anchors (W5) | SR-07 · TC-08, TC-09 | M/H **High** |
+| T-10 | DF-8 evidence | Security or audit evidence altered or deleted | `audit` schema is append-only: `ran_app` has INSERT and SELECT only, and a trigger refuses UPDATE, DELETE and TRUNCATE even for the superuser (done, `db_checks`). **Fixed (F-04):** every security event in a hash chain with its own key; the chain head anchored in the database and on a separate volume, by `POST /audit/verify-chain` and **every hour by the scheduled job**, which logs an ERROR if the chain is broken (done, tests, live check) | SR-07 · TC-08, TC-09, TC-22 | M/H **High** |
 | T-11 | DF-6 files | Malicious file: formula payload, wrong structure, oversized | Same checks for command line and upload: exact file names (path parts ignored, nothing saved to disk), exact headers, UTF-8 text only, no binary data, 50 MB and 500,000-row limits, content stored as text and never executed, error messages never repeat file content (done, 14 tests). Export neutralisation (W6) | SR-10, SR-12 · TC-10, TC-11 | M/M **Med** |
 | T-12 | DF-3, DF-4 | SQL injection through parameters or file content | SQLAlchemy Core with bound parameters only; no SQL text built from input (done). Bandit and ZAP (W7) | SR-11 · TC-12 | M/H **High** |
 | T-13 | Build | Compromised or vulnerable dependency or base image | Pinned versions; official slim image (done). pip-audit (W7) | SR-15 | L/H **Med** |
@@ -182,6 +186,7 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 |---|---|---|---|---|---|
 | T-15 | API | A user denies logging in or making a change | Every security and data event (logins, uploads, runs, corrections, approvals, publications, integrity checks) is written to the hash-chained audit log with the username and UTC time; the chain proves the record was not changed afterwards (done, tested) | SR-07 · TC-08, EM-06 | M/M **Med** |
 | T-16 | Corrections | A user approves their own correction, or edits a proposal after it was approved | Four-eyes rule checked by the API and by a database constraint; the API may change only the decision columns, so a proposal cannot be edited; every attempt logged (done, tested, `db_checks`) | SR-05 · TC-15 | M/M **Med** |
+| T-36 | Scheduled jobs | The scheduled checks stop without anyone noticing, or a person makes their actions look like the system's in the audit log | Jobs act as `system:jobs`, a name no account can have (`:` is refused by the API and the command line); every run logged as `job_finished` or `job_failed`; a heartbeat health check marks the container unhealthy and Docker restarts it; each check is recorded with its time (`GET /integrity/checks`) (done, tests, live check) | SR-06, SR-07 · TC-22 | L/M **Low** |
 
 ### 6.4 Information disclosure
 
@@ -208,7 +213,7 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 | ID | Element | Threat | Controls | Refs | Risk |
 |---|---|---|---|---|---|
 | T-27 | API | A lower role calls a higher-role endpoint (API5:2023) or reads another record by changing its ID (BOLA, API1:2023) | Role read from the database on every request; central deny-by-default RBAC dependency; test that fails if any route lacks a permission; automated role × endpoint matrix (done, 21 tests). Object-level checks with the data endpoints (W4) | SR-04 · TC-04 to TC-06 | M/H **High** |
-| T-28 | Admin role | Admin changes roles, including their own, or hides the evidence | Role changes logged as high-risk; admin cannot change own role or disable self (done, tested). Admin cannot alter audit data (W5) | SR-05 · TC-15 | L/H **Med** |
+| T-28 | Admin role | Admin changes roles, including their own, or hides the evidence | Role changes logged as high-risk; admin cannot change own role or disable self (done, tested). No role can alter audit data: no endpoint exists, the audit schema is append-only and the chain shows any change (done) | SR-05 · TC-15 | L/H **Med** |
 | T-29 | API container | Break-out from the container to the host | Non-root user (uid 10001); data mounted read-only (done). Read-only file system, dropped capabilities, `no-new-privileges` (W5) | SR-16 | L/H **Med** |
 | T-31 | Rule catalogue | A crafted catalogue file runs code when it is loaded (unsafe YAML deserialisation, CWE-502) | Loaded only with `yaml.safe_load`, which cannot create Python objects (done, `test_catalogue_cannot_run_code`) | SR-10 | L/H **Med** |
 
@@ -227,7 +232,7 @@ Modelling the running prototype, not only the design, found the following issues
 | F-05 | Medium | No rate limiting yet: password spraying and Argon2 memory exhaustion are possible. | No limiter on `/auth/login`. | SlowAPI rate limit on login and password change, HTTP 429 and a `rate_limited` log entry (app); Nginx limits (W5). | **Fixed 28 Sep** (app layer) |
 | F-06 | Medium | Secrets are environment variables, visible to `docker inspect` and to every process in the container. | `env_file: .env` in `docker-compose.yml`. | Docker secrets mounted as files under `/run/secrets`, one set per service; settings read them from files; `python -m app.make_secrets` creates them from `.env` (values never printed) and can then remove them from `.env`; `db_checks` confirms no secret is an environment variable. | **Fixed 4 Oct** (11 tests; `docker compose config` and a live run with files only) |
 | F-07 | Low | Anyone who knows a username can lock that account on purpose. Accepted trade-off of lockout. | Lockout test. | Keep the lock short; admin unlock and per-client rate limit (done 28 Sep); alert (W6). | Mostly fixed |
-| F-08 | Low | The revoked-token list is never cleaned up and grows over time. | `app.revoked_tokens` has no clean-up. | Maintenance job deletes entries whose token has already expired. | W5–6 |
+| F-08 | Low | The revoked-token list is never cleaned up and grows over time. | `app.revoked_tokens` has no clean-up. | The scheduled job deletes, every hour, the entries whose token has already expired; migration `0011` gives `ran_app` DELETE on that table only together with a trigger that refuses to remove the entry of a token that is still valid (T-35). | **Fixed 4 Oct** (tests; `db_checks` 39/39; live check: 3 expired entries removed, the valid one kept) |
 | F-09 | Medium | A temporary password (admin reset, admin-created account, or `--generate` on the command line) could stay the user's password for ever. The admin who saw it could later sign in as that user, for example approve a correction as an engineer, defeating the four-eyes rule (SoD-1) and making the logs attribute the action to the wrong person. OWASP ASVS 4.0.3 V2.3.1 requires that initial secrets never become long-term passwords. | Manual test, 29 Sep: after an admin reset of `eng1`, the temporary password was accepted as `eng1`'s normal password and nothing asked for a change. | Migration `0006`: `must_change_password` and `temp_password_expires_at`. Until the user changes it, every endpoint protected by `require()` answers 403 "Password change required" (logged); the old password cannot be reused; after 24 h the temporary password no longer signs in. Accounts created before the fix keep their chosen passwords; an admin reset applies the rule to them. | **Fixed 30 Sep** (4 tests; live check on PostgreSQL) |
 
 ---
@@ -247,7 +252,7 @@ Modelling the running prototype, not only the design, found the following issues
 | ID | Risk | L | I | Rating | Status on 28 Sep | Residual |
 |---|---|---|---|---|---|---|
 | R-S1 | HMAC or audit key compromised, allowing undetectable forgery | M | H | High | Mostly done: seal and audit keys are Docker secrets given only to the API, must differ from each other and from the token key (checked at start-up), key ID stored for rotation. Hardware-backed storage recommended for production | Med |
-| R-S2 | Insider with database superuser access rewrites records and the audit chain | L | H | Med | Partial: separate DB roles; record seals detect direct changes; evidence tables refuse changes unless the trigger is first disabled; external anchors W5 | Low |
+| R-S2 | Insider with database superuser access rewrites records and the audit chain | L | H | Med | Mostly done: separate DB roles; record seals detect direct changes and are checked every hour; evidence tables refuse changes unless the trigger is first disabled; chain anchors on a separate volume, refreshed every hour. Anchors on a separate system recommended for production | Low |
 | R-S3 | Broken object- or function-level authorisation | M | H | High | **Done**: central RBAC, route-coverage and role matrix tests (new endpoints included automatically), object-level check on corrections (404), property-level masking on sites | Low |
 | R-S4 | JWT misconfiguration (weak secret, long expiry, unexpected algorithm) | M | H | High | **Done**: fixed algorithm, secret length check, 15 min, revocation; 6 tests | Low |
 | R-S5 | Data leakage via Git, reports, screenshots or a shared dashboard | M | H | High | Partial: synthetic data, `.gitignore`, screenshot review; gitleaks W7 | Low |
@@ -272,8 +277,8 @@ Modelling the running prototype, not only the design, found the following issues
 | SR-03 | Lockout and rate limiting | Lockout in `app/auth.py`; SlowAPI limit in `app/ratelimit.py` | `test_account_locks_after_five_failed_attempts`, `test_login_is_rate_limited_per_client` | Done (Nginx layer W5) |
 | SR-04 | Deny-by-default server-side authorisation | `get_current_user`; `app/permissions.py` matrix; `require()` dependency on every protected route | `test_every_route_is_public_session_or_protected`, `test_every_role_against_every_protected_route`, `test_code_matrix_matches_design_document`, `test_analyst_sees_only_own_requests` | Done |
 | SR-05 | Separation of duties; admin actions audited | SoD-1 (API + DB constraint `ck_correction_four_eyes`) and SoD-4 in the API; admin actions logged | `test_nobody_approves_their_own_correction`, `test_database_itself_refuses_self_approval`, `test_admin_cannot_change_own_role_or_disable_self`; `db_checks` | Partial (SoD-3 audit evidence W5) |
-| SR-06 | HMAC-SHA256 record integrity, key outside DB | `app/sealing.py`, `app/integrity.py`; seals written by publication; `POST /integrity/verify`; check on read in `GET /sites`; migration `0008` | `tests/test_integrity.py` (8 tests), `test_record_seal_key_goes_only_to_the_api`; `db_checks` 28/28 | Done (key as Docker secret W5) |
-| SR-07 | Append-only, hash-chained audit log, UTC | `app/audit.py`: every `ran_security` event chained with HMAC-SHA256 in `audit.audit_event`; anchors in `audit.chain_anchor` and on the `anchors` volume; append-only `audit` schema with a trigger; migration `0009` | `tests/test_audit.py` (9 tests); `db_checks` 32/32 | Done (external anchor storage for production) |
+| SR-06 | HMAC-SHA256 record integrity, key outside DB | `app/sealing.py`, `app/integrity.py`; seals written by publication; `POST /integrity/verify`; hourly scheduled check (`app/jobs.py`); check on read in `GET /sites` and equipment; migration `0008` | `tests/test_integrity.py`, `tests/test_jobs.py`; `db_checks` | Done |
+| SR-07 | Append-only, hash-chained audit log, UTC | `app/audit.py`: every `ran_security` event chained with HMAC-SHA256 in `audit.audit_event`; anchors in `audit.chain_anchor` and on the `anchors` volume, refreshed every hour by `app/jobs.py`; append-only `audit` schema with a trigger; migration `0009` | `tests/test_audit.py`, `tests/test_jobs.py`; `db_checks` | Done (external anchor storage for production) |
 | SR-08 | TLS; database not reachable from outside | Nginx: TLS 1.2/1.3 only, HTTP redirects; only Nginx is published (127.0.0.1); database on an internal network | `tests/test_proxy.py`; live check with `openssl s_client` (TLS 1.0/1.1 refused) | Done (company CA certificate in production) |
 | SR-09 | Encryption at rest; masking by role | `app/masking.py` (coordinates to 2 decimals, serials to last 4), used by corrections, sites and equipment; `app/field_crypto.py`: AES-256-GCM encryption of serial numbers in raw uploads, corrections and `core`, key from a Docker secret; CHECK constraints refuse clear text; migration `0010` encrypted the rows already stored | `tests/test_encryption.py` (12 tests), `test_published_coordinates_are_masked_by_role`, `test_sensitive_fields_are_engineer_only_and_masked`; `db_checks` 36/36 (no clear-text serial stored); live check on PostgreSQL | Done (coordinates masked only, DC-14) |
 | SR-10 | Input validation; upload limits | Pydantic schemas with unknown fields refused; shared file checks in `app/loader.py`; size limit before reading in `app/datasets.py` | 5 loader tests, 9 upload tests, filter validation tests | Done |
@@ -296,7 +301,7 @@ Modelling the running prototype, not only the design, found the following issues
 2. **Identity:** Argon2id, strong password policy, short-lived tokens, lockout, revocation.
 3. **Authorisation:** one central deny-by-default dependency, object- and property-level checks, four-eyes approval (W4).
 4. **Data:** database constraints and least-privilege grants; HMAC seals on trusted records; AES-256-GCM encryption of sensitive fields, done in the API so the database never holds the key (done).
-5. **Evidence:** append-only, hash-chained audit log with external anchors (W5).
+5. **Evidence:** append-only, hash-chained audit log with anchors on a separate volume, refreshed every hour by the scheduled jobs (done).
 6. **Detection:** rule-based anomaly detection and risk scoring (W6).
 7. **Pipeline:** Bandit, pip-audit, gitleaks and ZAP (W7).
 
@@ -304,12 +309,12 @@ Modelling the running prototype, not only the design, found the following issues
 
 | Secret | Purpose | Readable by | Status |
 |---|---|---|---|
-| `JWT_SECRET` | Sign access tokens | API | Done (Docker secret) |
-| `APP_DB_PASSWORD` | API → database as `ran_app` | API and `migrate` | Done (Docker secret) |
+| `JWT_SECRET` | Sign access tokens | API only (not the `jobs` container) | Done (Docker secret) |
+| `APP_DB_PASSWORD` | API and jobs → database as `ran_app` | API, `migrate` and `jobs` | Done (Docker secret) |
 | `POSTGRES_PASSWORD` (superuser) | Migrations only | Database and `migrate` service only; **not the API** | Done (F-01 fixed; Docker secret) |
-| `RECORD_HMAC_KEY` | Record integrity seals | API only; never the database or `migrate`; must differ from `JWT_SECRET` | Done (Docker secret) |
-| `AUDIT_CHAIN_KEY` | Audit hash chain | API only; must differ from `JWT_SECRET` and `RECORD_HMAC_KEY` | Done (Docker secret) |
-| `DATA_ENCRYPTION_KEY` | Encrypt sensitive fields at rest (AES-256-GCM, key derived with HKDF) | API, and the `migrate` job (which encrypted the rows stored before encryption existed); **never the database**; must differ from the other three keys; key ID stored in every value | Done (Docker secret) |
+| `RECORD_HMAC_KEY` | Record integrity seals | API and the `jobs` container (hourly check); never the database or `migrate`; must differ from `JWT_SECRET` | Done (Docker secret) |
+| `AUDIT_CHAIN_KEY` | Audit hash chain | API and the `jobs` container (chain check and its own events); must differ from the other keys | Done (Docker secret) |
+| `DATA_ENCRYPTION_KEY` | Encrypt sensitive fields at rest (AES-256-GCM, key derived with HKDF) | API, the `jobs` container (the integrity check reads decrypted content) and the `migrate` job (which encrypted the rows stored before encryption existed); **never the database**; must differ from the other three keys; key ID stored in every value | Done (Docker secret) |
 | Pseudonymisation key | Keyed tokens for identifiers | API | W5 |
 
 ## 11. Residual risk

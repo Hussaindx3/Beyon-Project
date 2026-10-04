@@ -67,8 +67,9 @@ def chain_hash(key: bytes, prev_hash: str, occurred_at: datetime, severity: str,
 
 
 def _username(message: str) -> str:
+    # ":" is allowed only so that "system:jobs" is kept whole; account names can never contain it
     for name in ("username", "actor", "approver"):
-        found = re.search(rf"(?:^| ){name}=([A-Za-z0-9_.-]{{1,50}})", message)
+        found = re.search(rf"(?:^| ){name}=([A-Za-z0-9_.:-]{{1,50}})", message)
         if found:
             return found.group(1)
     return ""
@@ -227,24 +228,33 @@ def list_security_events(username: str | None = Query(None, pattern=r"^[A-Za-z0-
     return _events(conn, query, limit, offset)
 
 
-@router.post("/audit/verify-chain", response_model=ChainCheckOut, status_code=status.HTTP_201_CREATED)
-def check_chain(current: AuthContext = Depends(require("audit:verify_chain")),
-                conn: Connection = Depends(get_connection)) -> ChainCheckOut:
-    """Check every event and every anchor. If the chain is intact, anchor its current head."""
+def verify_and_anchor(conn: Connection, actor: str) -> tuple[dict, int | None]:
+    """Check the whole chain; if it is intact, anchor its head (database and anchor file). Logs the result.
+
+    Used by POST /audit/verify-chain and by the scheduled job (app/jobs.py).
+    """
     result = verify_chain(conn)
     anchored = None
     if result["valid"] and result["last_event_id"] is not None:
         anchor = {"last_event_id": result["last_event_id"], "last_hash": result["last_hash"],
-                  "event_count": result["events_checked"], "anchored_by": current.username}
+                  "event_count": result["events_checked"], "anchored_by": actor}
         conn.execute(insert(chain_anchor).values(**anchor))
         conn.commit()
         write_anchor_file({**anchor, "anchored_at": datetime.now(timezone.utc).isoformat()})
         anchored = result["last_event_id"]
         security_log.info("audit_chain_verified events=%s anchors=%s anchored=%s username=%s",
-                          result["events_checked"], result["anchors_checked"], anchored, current.username)
+                          result["events_checked"], result["anchors_checked"], anchored, actor)
     else:
+        conn.rollback()
         security_log.error("audit_chain_broken problem=%s first_bad_event=%s events=%s username=%s",
-                           result["problem"], result["first_bad_event_id"], result["events_checked"],
-                           current.username)
+                           result["problem"], result["first_bad_event_id"], result["events_checked"], actor)
+    return result, anchored
+
+
+@router.post("/audit/verify-chain", response_model=ChainCheckOut, status_code=status.HTTP_201_CREATED)
+def check_chain(current: AuthContext = Depends(require("audit:verify_chain")),
+                conn: Connection = Depends(get_connection)) -> ChainCheckOut:
+    """Check every event and every anchor. If the chain is intact, anchor its current head."""
+    result, anchored = verify_and_anchor(conn, current.username)
     return ChainCheckOut(**{k: result[k] for k in ("valid", "events_checked", "anchors_checked", "problem",
                                                    "first_bad_event_id")}, anchored_event_id=anchored)

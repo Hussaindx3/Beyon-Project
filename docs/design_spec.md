@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.13 draft, 4 October 2026 (mentor review of roles and data; serial numbers encrypted at rest) |
+| **Version** | 0.14 draft, 4 October 2026 (scheduled jobs container; expired token revocations cleaned up, F-08) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Related** | D2 threat model (`docs/threat_model.md`), data dictionary (`docs/data_dictionary.md`) |
 
@@ -30,6 +30,7 @@ This document fixes the design decisions that the remaining build weeks depend o
 | DC-12 | **Nginx** is the only published service (`https://127.0.0.1:8443`; `http://127.0.0.1:8080` only redirects). It terminates TLS 1.2/1.3 with a lab certificate (`python -m app.make_cert`, Docker secret), adds the security headers and CSP, limits login attempts and upload size a second time, and sets the client address the API trusts. The API is no longer published; networks are split into `edge` (proxy, API) and `backend` (API, database, migration; no internet). | SR-08 and SR-13: credentials must not cross the network in clear text, browsers need protective headers, and a single, hardened entry point is easier to protect and test (ZAP in W7). |
 | DC-13 | No region-based restrictions: an engineer may work on sites in every region. | Mentor review, 4 Oct: engineers are not responsible for particular regions. Authorisation stays role-based only, which is simpler to test; misuse across regions is still covered by the four-eyes rule and the audit log. |
 | DC-14 | Serial numbers are **encrypted at rest in the API** with AES-256-GCM (`app/field_crypto.py`), not with pgcrypto as first planned. They are encrypted in every table that holds them (raw uploads, correction requests, `core`); CHECK constraints make the database refuse clear text. A new key, `DATA_ENCRYPTION_KEY`, goes to the API and to the `migrate` job, which encrypted the rows already stored (migration `0010`). Integrity seals cover the decrypted content. Coordinates stay masked by role but are not encrypted. New endpoint `GET /sites/{site_id}/equipment`; test case TC-21 added. | pgcrypto runs inside the database server, so the key and the clear values would reach the server with every query and could appear in its activity view and logs (PostgreSQL documentation, pgcrypto "Security Limitations"); in the API the database never sees either. Sealing the content means encrypting stored rows, or rotating the data key later, does not break any seal. Coordinates keep their database range checks and are needed for duplicate-site and (W6) location checks; a mast's position is also physically visible. |
+| DC-15 | A separate **`jobs` container** (`python -m app.jobs`) runs the integrity check, the audit-chain anchoring and the clean-up of expired token revocations every hour (settings `INTEGRITY_CHECK_MINUTES`, `AUDIT_ANCHOR_MINUTES`, `TOKEN_CLEANUP_MINUTES`). It has no port, is only on the `backend` network, acts as `system:jobs` and holds neither the token key nor the administrator password. `ran_app` gets DELETE on `app.revoked_tokens` only, guarded by a trigger (migration `0011`); test case TC-22 added. | Checks that depend on someone clicking are not monitoring: a change made directly in the database must be found even if nobody looks (SR-06, SR-07), and the revocation list must not grow for ever (F-08). A separate container keeps long-running work out of the request path and away from the internet-facing network. |
 
 ---
 
@@ -56,7 +57,7 @@ This document fixes the design decisions that the remaining build weeks depend o
 | Role | Privileges | Used by | Status |
 |---|---|---|---|
 | `ran_admin` | Superuser; creates schemas, tables and roles | `db` and `migrate` services only | Built |
-| `ran_app` | `staging`: SELECT, INSERT · `core`: SELECT, INSERT, UPDATE · `app`: SELECT, INSERT, UPDATE (no DELETE, no DDL); validation runs and publication records insert-only; issues and corrections may change only their status or decision columns · `audit`: SELECT, INSERT only · 30 s statement timeout | API | Built |
+| `ran_app` | `staging`: SELECT, INSERT · `core`: SELECT, INSERT, UPDATE · `app`: SELECT, INSERT, UPDATE (no DELETE, no DDL, except DELETE on `revoked_tokens`, where a trigger allows only entries of expired tokens); validation runs and publication records insert-only; issues and corrections may change only their status or decision columns · `audit`: SELECT, INSERT only · 30 s statement timeout | API and `jobs` | Built |
 | `ran_audit_ro` | SELECT on `audit` only | A separate verification job, if verification is moved out of the API | Optional |
 
 A trigger on every `audit` table rejects UPDATE and DELETE even for a role that was wrongly granted them (defence in depth, SR-07, TC-09).
@@ -239,7 +240,7 @@ Every line of the security log (`ran_security`: logins, lockouts, refused reques
 
 **First result** (PostgreSQL): the database superuser's attempt to edit an event was refused by the trigger; after the superuser disabled the trigger and edited the event anyway, the next check reported `hash_mismatch` at exactly that event.
 
-**Limit:** in the lab the anchor file is on the same host. In production the anchors should go to a separate system or write-once storage, and a scheduled job should anchor the chain regularly.
+**Limit:** in the lab the anchor file is on the same host. In production the anchors should go to a separate system or write-once storage. (Regular anchoring is done: the scheduled job anchors the chain every hour, Section 5f.)
 
 ## 5e. Encryption at rest (built 4 Oct)
 
@@ -268,6 +269,23 @@ including encryption and sealing, took 1.7 s.
 **Limit:** whoever holds `DATA_ENCRYPTION_KEY` and database access can read the serial numbers, so the key stays a
 Docker secret outside the database, and the `secrets` folder is backed up offline (losing the key makes the values
 unreadable, risk R-S14). In production a key management service would hold the key.
+
+## 5f. Scheduled jobs (built 4 Oct)
+
+| Job | Every (default) | What it does |
+|---|---|---|
+| `revoked_token_cleanup` | 60 min | Deletes revocations of tokens that expired more than 5 minutes ago (F-08). The database refuses to delete, change or truncate the entry of a token that is still valid, for every account |
+| `integrity_check` | 60 min | The same check as `POST /integrity/verify`, recorded with `started_by = system:jobs`; alerts appear in `GET /integrity/alerts` and `GET /security/events` |
+| `audit_chain_anchor` | 60 min | Verifies the whole chain and anchors its head (database and `anchors` volume); a broken chain is logged as an ERROR and never anchored |
+
+Every job runs once at start-up and then at its interval; a failing job is logged (`job_failed`, details only in the
+container log) and does not stop the others. The loop touches a heartbeat file every 30 s and Docker marks the
+container unhealthy (and restarts it) if the loop stops. `docker compose stop` ends it cleanly (`jobs_stopped`).
+
+**First result** (PostgreSQL, 4 Oct, check interval set to 1 minute): at start-up the job removed 3 expired revocations
+and kept the valid one (which the superuser could not delete either); a site changed directly in the database 49
+seconds later was reported by the next scheduled check (`mismatch`, `detected_by = system:jobs`). A check of 14,940
+records took 0.4 s.
 
 ## 6. Test plan
 
@@ -311,8 +329,9 @@ unreadable, risk R-S14). In production a key management service would hold the k
 | **TC-19** | Publish a batch that contains records with blocking issues, duplicate IDs or invalid values; make the database refuse one record | Those records and everything that depends on them are held back with reasons; nothing orphaned; a database refusal publishes nothing | ✅ `test_blocked_records_and_their_children_are_held_back`, `test_gate_reasons`, `test_a_database_refusal_publishes_nothing`; `db_checks`: invalid site refused by `core` |
 | **TC-20** | Publish a raw run, a run reviewed before more corrections were approved or the rules changed, or the same run twice | 422 or 409; refusal logged | ✅ `test_only_a_reviewed_up_to_date_run_can_be_published` |
 | **TC-21** | Read serial numbers straight from the database; write one in clear text; copy a ciphertext to another record or swap a correction's old and proposed value | Only ciphertext is stored; clear text refused by the database; moved or swapped values detected (`mismatch`, 409) and logged | ✅ `tests/test_encryption.py` (12 tests); `db_checks` 36/36; live check on PostgreSQL |
+| **TC-22** | Change a trusted record directly in the database and let nobody start a check; break the audit chain; try to remove the revocation of a token that is still valid | Found by the next scheduled check (`system:jobs`) and listed in the security events; broken chain logged as ERROR and not anchored; removal refused by the database, also for the superuser | ✅ `tests/test_jobs.py` (10 tests); `db_checks` 39/39; live check on PostgreSQL |
 
-**Summary:** 18 passing, 3 partly, 0 planned. 194 automated tests pass today.
+**Summary:** 19 passing, 3 partly, 0 planned. 204 automated tests pass today.
 
 ### 6.3 Entry and exit criteria
 

@@ -42,18 +42,20 @@ def test_no_secret_is_passed_as_an_environment_variable():
 def test_each_service_gets_only_its_own_secrets():
     """Key separation (F-01, SR-06): the API never holds the administrator password; the database and the
     migration job never hold the token, seal or audit keys. The data key is needed by the migration job only
-    to encrypt rows stored before encryption existed (migration 0010); the database never gets it."""
+    to encrypt rows stored before encryption existed (migration 0010); the database never gets it. The
+    scheduled jobs get what their checks need, but never the token key or the administrator password."""
     assert holders("postgres_password") == {"db", "migrate"}
-    assert holders("app_db_password") == {"migrate", "api"}
-    for key in ("jwt_secret", "record_hmac_key", "audit_chain_key"):
-        assert holders(key) == {"api"}, key
-    assert holders("data_encryption_key") == {"migrate", "api"}
+    assert holders("app_db_password") == {"migrate", "api", "jobs"}
+    assert holders("jwt_secret") == {"api"}                         # only the API issues and checks tokens
+    for key in ("record_hmac_key", "audit_chain_key"):
+        assert holders(key) == {"api", "jobs"}, key                 # the scheduled checks need them too
+    assert holders("data_encryption_key") == {"migrate", "api", "jobs"}
 
 
-def test_anchor_volume_goes_only_to_the_api():
+def test_anchor_volume_goes_only_to_the_api_and_the_jobs():
     mounts = {name for name, svc in compose()["services"].items()
               if any("anchors:" in str(v) for v in svc.get("volumes", []))}
-    assert mounts == {"api"}                                  # the database container cannot reach the anchors
+    assert mounts == {"api", "jobs"}                          # the database container cannot reach the anchors
 
 
 def test_secrets_folder_stays_out_of_git_and_the_image():
