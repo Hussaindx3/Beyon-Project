@@ -352,6 +352,26 @@ apostrophe, at most 50,000 rows go into one file, and every export is logged (wh
 how many rows; never the data). Five exports by one person within 30 minutes become a security
 finding (SB-10).
 
+## Security scan (one command)
+
+```powershell
+.venv\Scripts\python -m pip install -r requirements-dev.txt
+docker compose up -d
+.venv\Scripts\python -m tools.security_scan
+```
+
+| Check | What it looks for |
+|---|---|
+| Bandit | Security mistakes in our own Python code (`bandit.yaml`) |
+| pip-audit, files | Known vulnerabilities in every pinned requirement file |
+| pip-audit, running | Known vulnerabilities in the packages actually installed in the `api` and `dashboard` containers |
+| gitleaks | Passwords, keys or tokens anywhere in the Git history (in Docker, offline, findings redacted; `.gitleaks.toml`) |
+
+The last line says `Overall: PASS` or `FAIL` with what to fix. A Bandit finding is either fixed or
+reviewed: its line is marked `nosec` with the test id, and a comment just above says why. A secret
+found in the history is never allowlisted: it is changed first, then removed from the history.
+Only package names and versions leave the computer (pip-audit asks PyPI about them).
+
 ## Run the tests
 
 ```powershell

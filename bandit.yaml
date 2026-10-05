@@ -1,0 +1,5 @@
+# Bandit settings for `python -m tools.security_scan` (static security analysis of our own code).
+# The tests are not scanned: assert statements and invented test values are normal there.
+# A finding is either fixed, or reviewed and marked on its line with "# nosec <test id>",
+# with the reason on the line above (see SR-11 in docs/threat_model.md).
+exclude_dirs: ["tests", ".venv", "venv", "__pycache__"]

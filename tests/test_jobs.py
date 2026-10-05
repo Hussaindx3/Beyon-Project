@@ -10,7 +10,7 @@ from sqlalchemy import insert, select, update
 
 from app import jobs
 from app.auth import purge_expired_revocations
-from app.config import settings
+from app.config import Settings, settings
 from app.jobs import ACTOR, Job, Scheduler, default_jobs, run_forever
 from app.schema import audit_event, chain_anchor, integrity_alert, integrity_check, revoked_tokens, sites
 from app.users import create_user
@@ -174,5 +174,7 @@ def test_the_jobs_container_is_unreachable_and_holds_only_what_it_needs():
     assert "BEHAVIOUR_ANALYSIS_MINUTES" in service["environment"]
     assert "ports" not in service and service["networks"] == ["backend"]     # no port, not on the proxy network
     assert set(service["secrets"]) == {"app_db_password", "record_hmac_key", "audit_chain_key", "data_encryption_key"}
-    assert "jobs_heartbeat" in " ".join(service["healthcheck"]["test"]) and service["restart"] == "unless-stopped"
+    heartbeat = Settings.model_fields["jobs_heartbeat_file"].default
+    assert heartbeat in " ".join(service["healthcheck"]["test"]) and service["restart"] == "unless-stopped"
+    assert not heartbeat.startswith("/tmp/")                    # not the shared temporary folder (Bandit B108)
     assert jobs.TICK_SECONDS * 4 <= 120                                       # the health check allows missed ticks

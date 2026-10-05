@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.18 draft, 5 October 2026 (safe CSV exports, behaviour detector SB-10) |
+| **Version** | 0.19 draft, 5 October 2026 (automated security scans, TC-27) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Related** | D2 threat model (`docs/threat_model.md`), data dictionary (`docs/data_dictionary.md`) |
 
@@ -486,8 +486,9 @@ findings; a fifth export within a minute raised SB-10 for that engineer; the Int
 | **TC-24** | Fail five sign-ins, probe forbidden endpoints, try to approve one's own correction; run the analysis twice; triage a finding as Admin, as the Auditor, and as the Auditor about themselves | Each pattern becomes one finding with the right subject; the second run adds nothing; only the Auditor may triage, never a finding about themselves (403, logged; database refuses too); user risk hidden from engineers | ✅ `tests/test_behaviour.py` (13 tests); `db_checks` 45/45; live check on PostgreSQL |
 | **TC-25** | Sign in to the dashboard as each role; read another role's page through the API with the dashboard's client; reuse the token after *Sign out*; put formula text in the data; load the page with the browser's script checks | Each role is offered only its pages and the API refuses the rest (403); the old token is refused (401); formula text shown neutralised; no script outside the policy runs, nothing is cached across users, the container holds no secret | ✅ `tests/test_dashboard.py` (15 tests); live check in a browser through Nginx |
 | **TC-26** | Export sites and equipment as an engineer; export as an Intern and an Admin; export a record changed in the database; ask for more rows than the limit; export five times in a few minutes | Coordinates to 2 decimals and serials `****1234` even for the engineer; 403 for Intern and Admin; the changed record marked `mismatch` and logged; 400 asking for a filter; each export logged without data, and SB-10 raised | ✅ `tests/test_exports.py` (16 tests), SB-10 in `tests/test_behaviour.py`; live check through Nginx and in the dashboard |
+| **TC-27** | Run `python -m tools.security_scan` on the laptop with the lab running | Bandit: no unreviewed finding in our code; pip-audit: no known vulnerability in any requirement file or in the packages inside the running containers; gitleaks: no secret anywhere in the Git history | 🟡 Bandit ✅ and pip-audit ✅ (first scan found and fixed F-10 and F-11; `tests/test_security_scan.py`, 10 tests); gitleaks run on the laptop pending |
 
-**Summary:** 25 passing, 1 partly (TC-12 waits for the ZAP scan in W7), 0 planned. 266 automated tests pass today (three of them need Nginx or Streamlit on the machine and are skipped otherwise).
+**Summary:** 25 passing, 2 partly (TC-12 waits for the ZAP scan in W7; TC-27 for the first gitleaks run), 0 planned. 276 automated tests pass today (three of them need Nginx or Streamlit on the machine and are skipped otherwise).
 
 ### 6.3 Entry and exit criteria
 

@@ -24,7 +24,8 @@ from app.permissions import PERMISSIONS, is_allowed
 security_log = logging.getLogger("ran_security")
 
 NOT_ALLOWED = "Not allowed"
-CHANGE_PASSWORD_FIRST = "Password change required"
+# An error message, not a password (Bandit B105 reviewed 5 Oct)
+CHANGE_PASSWORD_FIRST = "Password change required"  # nosec B105
 
 
 def route_template(request: Request) -> str:

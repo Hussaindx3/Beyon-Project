@@ -1,0 +1,20 @@
+# gitleaks settings for `python -m tools.security_scan`: the default rules, plus the invented
+# values that the tests and the .env template use. They are not secrets and never were.
+# Every entry must say why it is safe; a real secret found in the history is never allowlisted:
+# it is changed (rotated) first, then removed from the history.
+title = "RAN data security lab"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Invented values used only by the automated tests and the .env template"
+regexes = [
+  '''test-only-[A-Za-z0-9-]+''',                          # tests/conftest.py: settings for the in-memory test database
+  '''correct-horse-battery-staple''',                     # tests/test_auth.py: the test users' password
+  '''(not-the-right|wrong|whatever)-password[A-Za-z0-9-]*''',  # wrong passwords that tests type on purpose
+  '''some-other-secret-key-that-is-long-enough''',        # tests/test_auth.py: a token signed with a different key
+  '''a-brand-new-long-password''',                        # tests/test_login_hardening.py
+  '''Summer2026-Summer2026''',                            # tests/test_login_hardening.py: password spraying test
+  '''CHANGE_ME[A-Za-z0-9_]*''',                           # .env.example placeholders
+]

@@ -74,7 +74,7 @@ class Settings(BaseSettings):
     audit_anchor_minutes: int = Field(60, ge=1, le=1440)       # verify the audit chain and anchor its head
     token_cleanup_minutes: int = Field(60, ge=1, le=1440)      # forget revocations of expired tokens (F-08)
     behaviour_analysis_minutes: int = Field(60, ge=1, le=1440)  # look for suspicious patterns in the audit log
-    jobs_heartbeat_file: str = "/tmp/jobs_heartbeat"           # touched every loop; Docker health check reads it
+    jobs_heartbeat_file: str = "/run/ran/jobs_heartbeat"       # touched every loop; Docker health check reads it
 
     @field_validator("jwt_secret")
     @classmethod

@@ -247,7 +247,10 @@ def main(argv=None) -> None:
     base, out = Path(args.base), Path(args.out)
     if base.resolve() == out.resolve():
         raise SystemExit("--out must be a different folder from --base")
-    data, truth = drift(read_dataset(base), touched_by_errors(base), random.Random(args.seed), args.mass_change)
+    # A seeded generator on purpose: the same seed must give the same synthetic export, not security
+    # (Bandit B311 reviewed 5 Oct)
+    rng = random.Random(args.seed)  # nosec B311
+    data, truth = drift(read_dataset(base), touched_by_errors(base), rng, args.mass_change)
     out.mkdir(parents=True, exist_ok=True)
     for name in TABLES:
         write_csv(out / f"{name}.csv", data[name], read_header(base / f"{name}.csv"))

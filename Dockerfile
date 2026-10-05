@@ -7,8 +7,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # Create a normal user so the app does not run as root inside the container
+# /anchors: audit chain anchors (separate volume); /run/ran: the jobs heartbeat, in a folder only
+# appuser can write (not the shared /tmp, Bandit B108)
 RUN useradd --create-home --uid 10001 appuser \
-    && mkdir /anchors && chown appuser /anchors     # audit chain anchors (separate volume)
+    && mkdir /anchors /run/ran && chown appuser /anchors /run/ran && chmod 700 /run/ran
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
