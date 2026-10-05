@@ -285,7 +285,7 @@ Modelling the running prototype, not only the design, found the following issues
 | SR-02 | Short-lived, fixed-algorithm tokens; logout revokes | `app/security.py`, `app/auth.py`, migrations `0002` and `0003` (sessions end on password change) | 6 token tests incl. `test_alg_none_token_is_rejected`, `test_logout_revokes_the_token`; `test_change_password_ends_every_session` | Done |
 | SR-03 | Lockout and rate limiting | Lockout in `app/auth.py`; SlowAPI limit in `app/ratelimit.py` | `test_account_locks_after_five_failed_attempts`, `test_login_is_rate_limited_per_client` | Done (Nginx layer W5) |
 | SR-04 | Deny-by-default server-side authorisation | `get_current_user`; `app/permissions.py` matrix; `require()` dependency on every protected route | `test_every_route_is_public_session_or_protected`, `test_every_role_against_every_protected_route`, `test_code_matrix_matches_design_document`, `test_analyst_sees_only_own_requests` | Done |
-| SR-05 | Separation of duties; admin actions audited | SoD-1 (API + DB constraint `ck_correction_four_eyes`) and SoD-4 in the API; admin actions logged | `test_nobody_approves_their_own_correction`, `test_database_itself_refuses_self_approval`, `test_admin_cannot_change_own_role_or_disable_self`; `db_checks` | Partial (SoD-3 audit evidence W5) |
+| SR-05 | Separation of duties; admin actions audited | SoD-1 (API + DB constraint `ck_correction_four_eyes`), SoD-4 and SoD-6 (API + DB constraint `ck_finding_not_own`); SoD-3: the `audit` schema is append-only for `ran_app` and a trigger refuses changes even for the superuser; admin actions logged as warnings in the hash-chained audit log | `test_nobody_approves_their_own_correction`, `test_database_itself_refuses_self_approval`, `test_admin_cannot_change_own_role_or_disable_self`, `test_role_change_applies_at_once_and_is_logged`, `tests/test_audit.py`, `tests/test_behaviour.py`; `db_checks` 45/45 | Done |
 | SR-06 | HMAC-SHA256 record integrity, key outside DB | `app/sealing.py`, `app/integrity.py`; seals written by publication; `POST /integrity/verify`; hourly scheduled check (`app/jobs.py`); check on read in `GET /sites` and equipment; migration `0008` | `tests/test_integrity.py`, `tests/test_jobs.py`; `db_checks` | Done |
 | SR-07 | Append-only, hash-chained audit log, UTC | `app/audit.py`: every `ran_security` event chained with HMAC-SHA256 in `audit.audit_event`; anchors in `audit.chain_anchor` and on the `anchors` volume, refreshed every hour by `app/jobs.py`; append-only `audit` schema with a trigger; migration `0009` | `tests/test_audit.py`, `tests/test_jobs.py`; `db_checks` | Done (external anchor storage for production) |
 | SR-08 | TLS; database not reachable from outside | Nginx: TLS 1.2/1.3 only, HTTP redirects; only Nginx is published (127.0.0.1); database on an internal network | `tests/test_proxy.py`; live check with `openssl s_client` (TLS 1.0/1.1 refused) | Done (company CA certificate in production) |
@@ -298,7 +298,7 @@ Modelling the running prototype, not only the design, found the following issues
 | SR-15 | No unresolved high-severity dependency issues | Pinned versions | — | Planned W7 (pip-audit) |
 | SR-16 | Non-root containers; least-privilege DB roles; no default credentials | `appuser` (uid 10001); `ran_app` grants; statement timeout; admin password only in `migrate` | `python -m app.db_checks`: 13/13; `test_hardening.py` | Done |
 
-**Summary:** 13 done, 2 partial, 1 planned.
+**Summary:** 14 done, 1 partial, 1 planned.
 
 ---
 

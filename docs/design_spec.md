@@ -458,7 +458,7 @@ findings; a fifth export within a minute raised SB-10 for that engineer; the Int
 
 ### 6.2 Security test cases
 
-| ID | Test | Expected | Status (4 Oct) |
+| ID | Test | Expected | Status (5 Oct) |
 |---|---|---|---|
 | TC-01 | Five failed logins for one account | Account locked; event logged | ✅ `test_account_locks_after_five_failed_attempts` (security event table W5) |
 | TC-02 | Missing or expired token | 401, no data | ✅ `test_request_without_token_is_rejected`, `test_expired_token_is_rejected` |
@@ -474,7 +474,7 @@ findings; a fifth export within a minute raised SB-10 for that engineer; the Int
 | TC-12 | SQL-injection payloads in search and filter parameters | Treated as data; no leakage | 🟡 filters validated, injection string refused (`test_issue_filters_are_validated`); ZAP W7 |
 | TC-13 | Burst of login requests above the limit | 429; event logged | ✅ `test_login_is_rate_limited_per_client`, `test_spraying_many_usernames_is_also_limited` |
 | TC-14 | Data Analyst retrieves a site | Coordinates and serials masked | ✅ `test_published_coordinates_are_masked_by_role` (sites), `test_published_serials_are_encrypted_and_shown_by_role` (equipment: Engineer full, Analyst `****1234`, Intern hidden), `test_sensitive_fields_are_engineer_only_and_masked` and `test_serial_number_corrections_are_encrypted_masked_and_cannot_be_swapped` (corrections) |
-| TC-15 | Admin changes a role, then tries to delete the log entry | Change logged as high-risk; deletion impossible | 🟡 role change logged, own role blocked ✅; log deletion W5 |
+| TC-15 | Admin changes a role, then tries to delete the log entry | Change logged as high-risk; deletion impossible | ✅ role change logged as a warning in the chained audit log and own role blocked (`test_role_change_applies_at_once_and_is_logged`, `test_admin_cannot_change_own_role_or_disable_self`); no endpoint deletes audit events, `ran_app` cannot (`db_checks`) and the trigger refuses it even for the superuser (TC-09) |
 | **TC-16** | Invalid input submitted | 422 with field names only; no values or rules echoed | ✅ `test_invalid_input_is_not_echoed_back` |
 | **TC-17** | API tries to use administrator credentials | Refused; `db_checks` confirms the password is absent | ✅ `test_hardening.py`, `db_checks` 13/13 |
 | **TC-18** | User signs in with a temporary password and calls a normal endpoint; later tries it after it expired | 403 "Password change required" until changed, denial logged; expired password refused with the generic 401 | ✅ `test_temporary_password_only_lets_the_user_change_it`, `test_expired_temporary_password_no_longer_signs_in` |
@@ -487,7 +487,7 @@ findings; a fifth export within a minute raised SB-10 for that engineer; the Int
 | **TC-25** | Sign in to the dashboard as each role; read another role's page through the API with the dashboard's client; reuse the token after *Sign out*; put formula text in the data; load the page with the browser's script checks | Each role is offered only its pages and the API refuses the rest (403); the old token is refused (401); formula text shown neutralised; no script outside the policy runs, nothing is cached across users, the container holds no secret | ✅ `tests/test_dashboard.py` (15 tests); live check in a browser through Nginx |
 | **TC-26** | Export sites and equipment as an engineer; export as an Intern and an Admin; export a record changed in the database; ask for more rows than the limit; export five times in a few minutes | Coordinates to 2 decimals and serials `****1234` even for the engineer; 403 for Intern and Admin; the changed record marked `mismatch` and logged; 400 asking for a filter; each export logged without data, and SB-10 raised | ✅ `tests/test_exports.py` (16 tests), SB-10 in `tests/test_behaviour.py`; live check through Nginx and in the dashboard |
 
-**Summary:** 24 passing, 2 partly, 0 planned. 266 automated tests pass today (three of them need Nginx or Streamlit on the machine and are skipped otherwise).
+**Summary:** 25 passing, 1 partly (TC-12 waits for the ZAP scan in W7), 0 planned. 266 automated tests pass today (three of them need Nginx or Streamlit on the machine and are skipped otherwise).
 
 ### 6.3 Entry and exit criteria
 
