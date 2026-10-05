@@ -32,6 +32,10 @@ REQUIREMENT_FILES = ["requirements.txt", "dashboard/requirements.txt", "requirem
 SERVICES = ["api", "dashboard"]                         # jobs and migrate run the api image
 GITLEAKS_IMAGE = "zricethezav/gitleaks:v8.18.4"
 CHECKS = ["bandit", "packages", "containers", "gitleaks"]
+STARTING = {"bandit": "Bandit on our code (a few seconds)",
+            "packages": "pip-audit on the requirement files (about a minute: it resolves every package)",
+            "containers": "pip-audit on the running containers",
+            "gitleaks": "gitleaks on the Git history (the first run downloads its image)"}
 
 
 @dataclass
@@ -194,7 +198,13 @@ def main(argv=None) -> int:
     parser.add_argument("--skip", nargs="*", choices=CHECKS, default=[], help="checks to leave out")
     args = parser.parse_args(argv)
     steps = {"bandit": bandit, "packages": packages, "containers": containers, "gitleaks": gitleaks}
-    return report([steps[name]() for name in CHECKS if name not in args.skip])
+    results = []
+    for name in CHECKS:
+        if name not in args.skip:
+            print(f"... {STARTING[name]}", flush=True)       # long steps must not look stuck
+            results.append(steps[name]())
+    print()
+    return report(results)
 
 
 if __name__ == "__main__":
