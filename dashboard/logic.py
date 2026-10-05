@@ -10,7 +10,8 @@ from datetime import datetime, timedelta, timezone
 REGIONS = ("Capital", "Muharraq", "Northern", "Southern")
 SITE_STATUSES = ("Active", "Planned", "Decommissioned")
 LEVELS = ("High", "Medium", "Low")
-FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+FORMULA_START = ("=", "+", "-", "@", "\uff1d", "\uff0b", "\uff0d", "\uff20")   # also full-width
+CONTROL_START = ("\t", "\r", "\n")
 TIME_COLUMNS = {"occurred_at", "checked_at", "started_at", "triaged_at", "found_at", "published_at", "detected_at"}
 BAHRAIN = timezone(timedelta(hours=3))
 
@@ -29,8 +30,9 @@ def pages_for(permissions) -> list:
 
 
 def neutralise(value):
-    """Text that a spreadsheet would run as a formula is shown with a leading apostrophe (CSV injection)."""
-    if isinstance(value, str) and value.startswith(FORMULA_START):
+    """Text that a spreadsheet would run as a formula is shown with a leading apostrophe (CSV injection).
+    The same rule as the API's exports (app/exports.py), so what is on screen matches the file."""
+    if isinstance(value, str) and (value.startswith(CONTROL_START) or value.lstrip().startswith(FORMULA_START)):
         return "'" + value
     return value
 
@@ -47,9 +49,18 @@ def local_time(value) -> str:
 
 
 def rows(items: list, columns: list) -> list:
-    """Table rows with only the chosen columns: times in Bahrain time, every text value neutralised."""
-    return [{column: local_time(item.get(column)) if column in TIME_COLUMNS and item.get(column)
-             else neutralise(item.get(column)) for column in columns} for item in items]
+    """Table rows with only the chosen columns: times in Bahrain time, every text value neutralised,
+    and an empty cell (not "None") where a text column has no value."""
+    textual = {column for column in columns
+               if all(item.get(column) is None or isinstance(item.get(column), str) for item in items)}
+
+    def cell(item, column):
+        value = item.get(column)
+        if value is None:
+            return "" if column in textual else None
+        return local_time(value) if column in TIME_COLUMNS else neutralise(value)
+
+    return [{column: cell(item, column) for column in columns} for item in items]
 
 
 def all_pages(api, path: str, limit: int = 100, maximum: int = 1000, **params) -> list:

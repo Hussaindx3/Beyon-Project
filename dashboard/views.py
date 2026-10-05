@@ -4,10 +4,13 @@ Display rules:
 * everything is shown with st.metric, st.dataframe or Altair charts, never as raw HTML, so
   text from the data (site names, notes, messages) cannot inject markup or scripts;
 * text that a spreadsheet would treat as a formula is neutralised before it is shown, and
-  table downloads are switched off (client.disableDataExport): exports come from the API;
+  table downloads are switched off (client.disableDataExport): files come only from the API's
+  exports, which are masked for every role, neutralised and logged;
 * charts: one series in one colour; risk levels in the fixed status colours, always with the
   level written next to the bar (colour never carries meaning alone).
 """
+from datetime import date
+
 import altair as alt
 import pandas as pd
 import streamlit as st
@@ -18,6 +21,8 @@ from dashboard.client import ApiError, NotAllowed, SessionExpired
 SERIES = "#2a78d6"                                                  # categorical slot 1 (blue)
 INK_SECONDARY = "#52514e"
 LEVEL_COLOURS = {"High": "#d03b3b", "Medium": "#fab219", "Low": "#0ca30c"}   # status: critical, warning, good
+EXPORT_NOTE = ("Files are made by the API: always masked (coordinates to about 1 km, serial numbers as ****1234), "
+               "formula text neutralised, and every export is logged.")
 
 
 def api():
@@ -51,7 +56,7 @@ def bar_chart(data: list, label: str, value: str, axis_title: str, tooltip: list
     frame = pd.DataFrame(data)
     base = alt.Chart(frame).encode(
         y=alt.Y(f"{label}:N", sort=_order(frame, label, value), title=None, axis=alt.Axis(labelLimit=260)),
-        x=alt.X(f"{value}:Q", title=axis_title, axis=alt.Axis(tickMinStep=1, grid=True)),
+        x=alt.X(f"{value}:Q", title=axis_title, axis=alt.Axis(tickMinStep=1, tickCount=6, grid=True)),
         tooltip=tooltip)
     bars = base.mark_bar(color=SERIES, cornerRadiusEnd=4, height={"band": 0.6})
     labels = base.mark_text(align="left", dx=4, color=INK_SECONDARY).encode(text=f"{value}:Q")
@@ -63,7 +68,8 @@ def risk_chart(data: list, label: str) -> alt.Chart:
     frame["text"] = frame["level"] + " " + frame["risk"].astype(str)
     base = alt.Chart(frame).encode(
         y=alt.Y(f"{label}:N", sort=_order(frame, label, "risk"), title=None),
-        x=alt.X("risk:Q", title="Risk (0-100)", scale=alt.Scale(domain=[0, 100])),
+        x=alt.X("risk:Q", title="Risk (0-100)", scale=alt.Scale(domain=[0, 100]),
+                axis=alt.Axis(values=[0, 20, 40, 60, 80, 100])),
         tooltip=[label, "risk", "level", "findings"])
     bars = base.mark_bar(cornerRadiusEnd=4, height={"band": 0.6}).encode(
         color=alt.Color("level:N", title="Level", scale=alt.Scale(domain=list(LEVEL_COLOURS),
@@ -111,10 +117,24 @@ def quality_page() -> None:
                        m["duplicate_sites_after"] - m["duplicate_sites_before"], delta_color="inverse")
         cols[2].metric("Issues left after corrections", m["issues_after_corrections"],
                        m["issues_after_corrections"] - m["issues_before"], delta_color="inverse")
-        cols[3].metric("Records published", f"{publication['records_published']:,}",
-                       f"{publication['records_held_back']:,} held back", delta_color="off")
+        cols[3].metric("Records published", f"{publication['records_published']:,}")
+        cols[3].caption(f"{publication['records_held_back']:,} held back (a blocking issue, or linked to a record "
+                        "that had one)")
     st.subheader("Latest validation runs")
     table(data["runs"], ["run_id", "batch_id", "kind", "issue_count", "corrections_applied", "started_by", "as_of"])
+    if api().can("data:export"):
+        st.subheader("Exports (CSV)")
+        st.caption(EXPORT_NOTE)
+        cols = st.columns(3)
+        with cols[0]:
+            export_button("published sites", "/exports/sites", "sites")
+        with cols[1]:
+            export_button("equipment", "/exports/equipment", "equipment")
+        if data["runs"]:
+            run_id = data["runs"][0]["run_id"]
+            with cols[2]:
+                export_button(f"issues of run {run_id}", "/exports/validation-issues", f"validation_issues_run{run_id}",
+                              run_id=run_id)
 
 
 def anomalies_page() -> None:
@@ -157,8 +177,11 @@ def anomalies_page() -> None:
     shown = [f for f in data["findings"] if f["detector_id"] in chosen]
     table(shown, ["anomaly_id", "detector_id", "detector_name", "score", "site_id", "table_name", "record_id",
                   "message", "status", "triaged_by"])
+    if api().can("data:export"):
+        st.caption(EXPORT_NOTE)
+        export_button(f"findings of run {run_id}", "/exports/anomalies", f"anomalies_run{run_id}", run_id=run_id)
     if api().can("anomalies:run"):
-        triage_form("anomaly", "/anomalies/{}/triage")
+        triage_form("an anomaly", "/anomalies/{}/triage")
 
 
 def security_page() -> None:
@@ -192,7 +215,7 @@ def security_page() -> None:
     table(shown, ["finding_id", "detector_id", "detector_name", "subject", "score", "occurred_at", "message",
                   "status", "triaged_by"])
     if api().can("security_findings:triage"):
-        triage_form("security finding", "/security/findings/{}/triage")
+        triage_form("a security finding", "/security/findings/{}/triage")
     if "checks" in data:
         st.subheader("Integrity checks")
         table(data["checks"], ["check_id", "checked_at", "started_by", "records_checked", "verified", "mismatched",
@@ -211,8 +234,21 @@ def security_page() -> None:
             handle(error)
 
 
+def export_button(label: str, path: str, name: str, **params) -> None:
+    """Ask the API for a CSV, then offer it once. The file is not kept: any other click removes it."""
+    key = "export-" + name
+    if not st.button(f"Prepare {label}", key=key):
+        return
+    try:
+        data = api().download(path, **params)
+    except ApiError as error:
+        return handle(error)
+    st.download_button(f"Download {label}", data, file_name=f"{name}_{date.today().isoformat()}.csv",
+                       mime="text/csv", on_click="ignore", key=key + "-file", type="primary")
+
+
 def triage_form(kind: str, path: str) -> None:
-    with st.expander(f"Review a {kind}"):
+    with st.expander(f"Review {kind}"):
         with st.form(f"triage-{kind}", clear_on_submit=True):
             item_id = st.number_input("ID", min_value=1, step=1)
             decision = st.selectbox("Decision", ["confirmed", "false_positive", "open"])

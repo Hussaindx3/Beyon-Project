@@ -273,6 +273,15 @@ def bulk_dismissal(det, events, rules, report):
                                            f"within {det.params['minutes']} minutes")
 
 
+def bulk_export(det, events, rules, report):
+    for user, own in _people(events, "data_exported").items():
+        for first, last in _bursts(own, det.params["count"], timedelta(minutes=det.params["minutes"])):
+            rows = sum(int(e.fields.get("rows", "0")) for e in own
+                       if first.event_id <= e.event_id <= last.event_id and e.fields.get("rows", "").isdigit())
+            report(det, user, first, last, f"{det.params['count']} data exports ({rows:,} row"
+                                           f"{'' if rows == 1 else 's'}) within {_minutes(first, last)}")
+
+
 def integrity_alarm(det, events, rules, report):
     seen = set()
     for event in events:
@@ -301,13 +310,13 @@ def integrity_alarm(det, events, rules, report):
 DETECTORS = {"failed_login_burst": failed_login_burst, "password_spraying": password_spraying,
              "repeated_lockouts": repeated_lockouts, "permission_probing": permission_probing,
              "sod_violation": sod_violation, "mutual_approvals": mutual_approvals, "off_hours": off_hours,
-             "bulk_dismissal": bulk_dismissal, "integrity_alarm": integrity_alarm}
+             "bulk_dismissal": bulk_dismissal, "bulk_export": bulk_export, "integrity_alarm": integrity_alarm}
 
 PARAMS = {"failed_login_burst": {"count", "minutes"}, "password_spraying": {"accounts", "minutes"},
           "repeated_lockouts": {"count", "hours"}, "permission_probing": {"count", "minutes"},
           "sod_violation": set(), "mutual_approvals": {"each_way", "hours"},
           "off_hours": {"start_hour", "end_hour", "events"}, "bulk_dismissal": {"count", "minutes"},
-          "integrity_alarm": set()}
+          "bulk_export": {"count", "minutes"}, "integrity_alarm": set()}
 
 
 # --------------------------------------------------------------------------- running and scoring

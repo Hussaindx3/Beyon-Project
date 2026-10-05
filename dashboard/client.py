@@ -52,7 +52,8 @@ class Api:
             headers["X-Forwarded-For"] = self.client_ip
         return headers
 
-    def request(self, method: str, path: str, params: dict | None = None, body: dict | None = None):
+    def request(self, method: str, path: str, params: dict | None = None, body: dict | None = None,
+                raw: bool = False):
         try:
             extra = {"timeout": self.timeout} if self.timeout else {}
             response = self.http.request(method, self.base_url + path, params=params, json=body,
@@ -61,6 +62,8 @@ class Api:
             raise ApiError(503, "The API cannot be reached") from None
         if response.status_code == 204:
             return None
+        if raw and response.status_code < 400:
+            return response.content                 # a file made by the API (exports)
         try:
             data = response.json()
         except ValueError:
@@ -77,6 +80,10 @@ class Api:
 
     def post(self, path: str, body: dict | None = None):
         return self.request("POST", path, body=body)
+
+    def download(self, path: str, **params) -> bytes:
+        """A CSV export, exactly as the API made it (masked, formula text neutralised, logged by the API)."""
+        return self.request("GET", path, params={k: v for k, v in params.items() if v is not None}, raw=True)
 
     # ------------------------------------------------------------------ session
     def login(self, username: str, password: str) -> dict:

@@ -5,7 +5,7 @@
 # confirmed findings of the last risk_days days, at most 100. Changing this file
 # changes its SHA-256 fingerprint, which is logged with every analysis.
 
-version: "1.0"
+version: "1.1"
 updated: 2026-10-05
 utc_offset_hours: 3          # Bahrain time, for working hours
 risk_days: 30
@@ -64,7 +64,7 @@ detectors:
     params:
       start_hour: 6
       end_hour: 22
-      events: [correction_approved, publication, admin_action, anomaly_triaged]
+      events: [correction_approved, publication, admin_action, anomaly_triaged, data_exported]
     action: Confirm the action was planned (night work) and done by the account owner
 
   - id: SB-08
@@ -80,3 +80,10 @@ detectors:
     score: 80
     params: {}
     action: Data or evidence changed outside the system; investigate before trusting the affected records
+
+  - id: SB-10
+    name: Bulk data export
+    kind: bulk_export
+    score: 40
+    params: {count: 5, minutes: 30}
+    action: Many files were exported in a short time; check the person needed them (data leaving the system)
