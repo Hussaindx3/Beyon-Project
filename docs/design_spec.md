@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.15 draft, 4 October 2026 (anomaly detection on uploads, risk scores and triage) |
+| **Version** | 0.16 draft, 5 October 2026 (behaviour analysis of the audit log, user risk, Auditor triage) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Related** | D2 threat model (`docs/threat_model.md`), data dictionary (`docs/data_dictionary.md`) |
 
@@ -32,6 +32,7 @@ This document fixes the design decisions that the remaining build weeks depend o
 | DC-14 | Serial numbers are **encrypted at rest in the API** with AES-256-GCM (`app/field_crypto.py`), not with pgcrypto as first planned. They are encrypted in every table that holds them (raw uploads, correction requests, `core`); CHECK constraints make the database refuse clear text. A new key, `DATA_ENCRYPTION_KEY`, goes to the API and to the `migrate` job, which encrypted the rows already stored (migration `0010`). Integrity seals cover the decrypted content. Coordinates stay masked by role but are not encrypted. New endpoint `GET /sites/{site_id}/equipment`; test case TC-21 added. | pgcrypto runs inside the database server, so the key and the clear values would reach the server with every query and could appear in its activity view and logs (PostgreSQL documentation, pgcrypto "Security Limitations"); in the API the database never sees either. Sealing the content means encrypting stored rows, or rotating the data key later, does not break any seal. Coordinates keep their database range checks and are needed for duplicate-site and (W6) location checks; a mast's position is also physically visible. |
 | DC-15 | A separate **`jobs` container** (`python -m app.jobs`) runs the integrity check, the audit-chain anchoring and the clean-up of expired token revocations every hour (settings `INTEGRITY_CHECK_MINUTES`, `AUDIT_ANCHOR_MINUTES`, `TOKEN_CLEANUP_MINUTES`). It has no port, is only on the `backend` network, acts as `system:jobs` and holds neither the token key nor the administrator password. `ran_app` gets DELETE on `app.revoked_tokens` only, guarded by a trigger (migration `0011`); test case TC-22 added. | Checks that depend on someone clicking are not monitoring: a change made directly in the database must be found even if nobody looks (SR-06, SR-07), and the revocation list must not grow for ever (F-08). A separate container keeps long-running work out of the request path and away from the internet-facing network. |
 | DC-16 | **Anomaly detection compares an upload with the trusted data** before it is published, with eight rule-based detectors in a versioned catalogue (`quality/anomaly_catalogue.yaml`, AN-01 to AN-08). Each finding has a score; a site's risk is the sum, at most 100 (High ≥ 70, Medium ≥ 40). Findings can be triaged as confirmed or false positive (note required, logged). Endpoints are `POST /anomalies/runs` (not `/anomalies/run`, to match `/validation/runs`), `GET /anomalies/runs`, `GET /anomalies`, `POST /anomalies/{id}/triage` and `GET /risk/scores`, with the permissions already in the matrix. Isolation Forest is not used yet. Test case TC-23 added. | Validation rules catch values that are wrong; what a tamperer, a replayed old file or a broken export leaves behind is usually valid but different from what was trusted, so the comparison with `core` is the stronger signal. Rules are explainable to engineers and testable against an answer key, which the D1 decision asked for (rules first, Isolation Forest only if time allows). Triage keeps findings as leads, never as proof (R-S10). |
+| DC-17 | **Behaviour analysis of the audit log**: nine detectors (`app/behaviour_rules.yaml`, SB-01 to SB-09) read the whole hash-chained log and store findings in `app.security_finding` (unique fingerprint, so a finding is never stored twice); the jobs container runs it every hour. Per-user risk (sum of scores of the last 30 days, at most 100) is visible to Admins and Auditors only. A new permission, `security_findings:triage`, is held by the **Auditor only**, never for a finding about themselves (SoD-6). All services restart by themselves (`restart: unless-stopped`). Test case TC-24 added. | Each event is harmless on its own; the risk is in the pattern (a burst, a pair, the time of day). Reading the whole chained log keeps the analysis deterministic and tamper-evident. Triage by an independent role keeps people from clearing their own record (R-S10); after a reboot on 5 Oct the API stayed down until started by hand, hence the restart policy. |
 
 ---
 
@@ -49,9 +50,9 @@ This document fixes the design decisions that the remaining build weeks depend o
 ### 2.2 Tables
 
 **Built** (see `app/schema.py` and `docs/data_dictionary.md` for every column):
-`staging.load_batch`, six `staging.*` tables, `core.controllers`, `core.sites`, `core.sectors`, `core.cells`, `core.equipment`, `core.transmission` (each with `last_publication_id`: which publication last wrote the record), `app.users`, `app.revoked_tokens`, `app.validation_run`, `app.validation_issue`, `app.correction_request`, `app.publication` (one per published run: who, when, catalogue version and fingerprint, counts, before/after figures) and `app.publication_holdback` (every record not published, with its reasons), `audit.integrity_seal`, `audit.integrity_check` and `audit.integrity_alert` (section 5c), `audit.audit_event` and `audit.chain_anchor` (section 5d), `app.anomaly_run` and `app.anomaly` (section 5g).
+`staging.load_batch`, six `staging.*` tables, `core.controllers`, `core.sites`, `core.sectors`, `core.cells`, `core.equipment`, `core.transmission` (each with `last_publication_id`: which publication last wrote the record), `app.users`, `app.revoked_tokens`, `app.validation_run`, `app.validation_issue`, `app.correction_request`, `app.publication` (one per published run: who, when, catalogue version and fingerprint, counts, before/after figures) and `app.publication_holdback` (every record not published, with its reasons), `audit.integrity_seal`, `audit.integrity_check` and `audit.integrity_alert` (section 5c), `audit.audit_event` and `audit.chain_anchor` (section 5d), `app.anomaly_run` and `app.anomaly` (section 5g), `app.security_finding` (section 5h).
 
-**Planned:** risk scores for security behaviour (failed-login bursts, repeated lockouts, unusual approvals) with triage (W6).
+**Planned:** none for W6 data storage; the dashboard (W6) reads through the API.
 
 ### 2.3 Database roles
 
@@ -100,7 +101,8 @@ Each user has exactly one role. The role is read from the database on every requ
 | `integrity:read_alerts` | ✅ | ❌ | ❌ | ✅ | ❌ |
 | `audit:read` — audit events | ✅ | ❌ | ❌ | ✅ | ❌ |
 | `audit:verify_chain` | ✅ | ❌ | ❌ | ✅ | ❌ |
-| `security_events:read` | ✅ | ❌ | ❌ | ✅ | ❌ |
+| `security_events:read` — security events, behaviour findings and user risk | ✅ | ❌ | ❌ | ✅ | ❌ |
+| `security_findings:triage` — confirm or dismiss a behaviour finding (never one about yourself) | ❌ | ❌ | ❌ | ✅ | ❌ |
 | `anomalies:run` | ❌ | ✅ | ✅ | ❌ | ❌ |
 | `anomalies:read` | ❌ | ✅ | ✅ | ✅ | ❌ |
 | `risk:read` | ❌ | ✅ | ✅ | ✅ | ❌ |
@@ -113,7 +115,7 @@ Each user has exactly one role. The role is read from the database on every requ
 ² Never for a request the engineer proposed (four-eyes rule).
 ³ Never for the admin's own account; every role change is a high-risk audit event.
 
-**Count:** 21 permissions. Admin 10, RAN Engineer 13, Data Analyst 10, Auditor 12, Intern 2. Nothing is allowed unless it appears in this table (deny by default).
+**Count:** 22 permissions. Admin 10, RAN Engineer 13, Data Analyst 10, Auditor 13, Intern 2. Nothing is allowed unless it appears in this table (deny by default).
 
 ### 4.2 Separation-of-duties rules
 
@@ -123,7 +125,8 @@ Each user has exactly one role. The role is read from the database on every requ
 | SoD-2 | The Admin cannot change RAN data, corrections or validation results. | No data permissions in the matrix |
 | SoD-3 | Nobody can change or delete audit or security evidence, through the API or directly with `ran_app`. | No endpoint exists; `ran_app` has INSERT and SELECT only; a trigger refuses UPDATE, DELETE and TRUNCATE for everyone; the hash chain reveals any change made with the trigger disabled (built) |
 | SoD-4 | The Admin cannot change their own role or disable their own account. | API check; attempt logged as high-risk |
-| SoD-5 | The Auditor is read-only everywhere (verification runs only read and report). | Matrix; verification writes only alerts |
+| SoD-5 | The Auditor is read-only everywhere except triage of security findings (verification runs only read and report). | Matrix; verification writes only alerts |
+| SoD-6 | Nobody triages a security finding about themselves. | API check (logged as `sod_violation rule=SoD-6`) **and** database constraint `ck_finding_not_own` (built) |
 
 ### 4.3 Field-level visibility (property-level authorisation, API3:2023)
 
@@ -178,6 +181,8 @@ The full machine-readable contract is generated by FastAPI at `/openapi.json` (d
 | Audit | `GET /audit/events` (filters: event type, user; 100 per page) | `audit:read` | Built |
 | Audit | `POST /audit/verify-chain` (checks every event and anchor; anchors the head when intact) | `audit:verify_chain` | Built |
 | Security | `GET /security/events` (warnings and errors only) | `security_events:read` | Built |
+| Security | `POST /security/analyse` (read the whole audit log, store new findings), `GET /security/findings` (filters: status, detector, subject), `GET /security/risk` (users ranked by risk) | `security_events:read` | Built |
+| Security | `POST /security/findings/{id}/triage` (confirmed, false positive or open; note required; never about yourself) | `security_findings:triage` | Built |
 | Anomalies | `POST /anomalies/runs` (`{"batch_id": …}`: compare an upload, with its approved corrections, with `core`), `POST /anomalies/{id}/triage` (confirmed, false positive or open; note required) | `anomalies:run` | Built |
 | Anomalies | `GET /anomalies/runs`, `GET /anomalies/runs/{id}`, `GET /anomalies` (filters: detector, status, site; 100 per page), `GET /risk/scores` (sites ranked by risk; false positives excluded) | `anomalies:read`, `risk:read` | Built |
 | Dashboard | `GET /dashboard/quality` | `dashboard:quality` | W6 |
@@ -328,6 +333,36 @@ the audit chain.
 detector does what it specifies, not how it would perform on real Batelco data. The thresholds (200 m, tenfold, 20°,
 10%) are starting points to be tuned with the mentor; that is why they live in the catalogue, not in the code.
 
+## 5h. Behaviour analysis and user risk (built 5 Oct)
+
+| ID | Detector | Pattern in the audit log | Score |
+|---|---|---|---|
+| SB-01 | Failed sign-in burst | 5 failed sign-ins for one account within 15 minutes | 40 |
+| SB-02 | Password spraying | Failed sign-ins on 5 different accounts within 10 minutes | 60 |
+| SB-03 | Repeated lockouts | One account locked twice within 24 hours | 50 |
+| SB-04 | Permission probing | 5 refused requests by one user within 10 minutes | 50 |
+| SB-05 | Separation-of-duties attempt | Any refused attempt, for example approving one's own correction | 60 |
+| SB-06 | Mutual approvals | Two people approving 5 or more of each other's corrections within 24 hours | 40 |
+| SB-07 | Sensitive action out of hours | Approval, publication, admin action or triage outside 06:00–22:00 Bahrain time | 20 |
+| SB-08 | Findings dismissed in bulk | 10 anomaly findings marked false positive within 10 minutes | 50 |
+| SB-09 | Integrity or audit alarm | Integrity alert, broken audit chain or rejected encrypted value (one finding per problem) | 80 |
+
+The analysis reads the whole log from the start, so it is deterministic: a finding's fingerprint is its detector,
+its subject and the event that completed the pattern, and running it again adds nothing. The system's own account
+(`system:jobs`) is never a suspect. Findings with a score of 60 or more are logged as warnings, so they appear in the
+security events. A user's risk is the sum of the scores of their open and confirmed findings of the last 30 days, at
+most 100.
+
+**Evaluation** (`tests/test_behaviour.py`): a simulated month of normal work for six people (daily sign-ins with
+occasional typos, a few refused requests, approvals between three engineers, daily publications in office hours)
+raised **no finding**; a failed sign-in burst, a probing session and a night-time role change mixed into it were
+each found.
+
+**First result** (PostgreSQL, 5 Oct): five wrong passwords, five refused publications by an analyst and an attempt to
+approve one's own correction, made through the API, were all found by one analysis (0.03 s for 86 events), together
+with the integrity alarms of earlier tamper tests; a second run added nothing; an engineer could not read user
+risk; the Auditor's triage was logged.
+
 ## 6. Test plan
 
 ### 6.1 Test levels
@@ -372,8 +407,9 @@ detector does what it specifies, not how it would perform on real Batelco data. 
 | **TC-21** | Read serial numbers straight from the database; write one in clear text; copy a ciphertext to another record or swap a correction's old and proposed value | Only ciphertext is stored; clear text refused by the database; moved or swapped values detected (`mismatch`, 409) and logged | ✅ `tests/test_encryption.py` (12 tests); `db_checks` 36/36; live check on PostgreSQL |
 | **TC-22** | Change a trusted record directly in the database and let nobody start a check; break the audit chain; try to remove the revocation of a token that is still valid | Found by the next scheduled check (`system:jobs`) and listed in the security events; broken chain logged as ERROR and not anchored; removal refused by the database, also for the superuser | ✅ `tests/test_jobs.py` (10 tests); `db_checks` 39/39; live check on PostgreSQL |
 | **TC-23** | Upload next month's export with suspicious and normal changes; triage a finding as a false positive; try to rewrite or delete a finding | Every injected anomaly found, no normal change flagged; the site's risk drops after triage, which is logged; rewriting or deleting a finding is refused by the database | ✅ `tests/test_anomalies.py` (17 tests); `db_checks` 42/42; live check on PostgreSQL |
+| **TC-24** | Fail five sign-ins, probe forbidden endpoints, try to approve one's own correction; run the analysis twice; triage a finding as Admin, as the Auditor, and as the Auditor about themselves | Each pattern becomes one finding with the right subject; the second run adds nothing; only the Auditor may triage, never a finding about themselves (403, logged; database refuses too); user risk hidden from engineers | ✅ `tests/test_behaviour.py` (13 tests); `db_checks` 45/45; live check on PostgreSQL |
 
-**Summary:** 20 passing, 3 partly, 0 planned. 221 automated tests pass today.
+**Summary:** 21 passing, 3 partly, 0 planned. 234 automated tests pass today.
 
 ### 6.3 Entry and exit criteria
 

@@ -1,0 +1,82 @@
+# Security behaviour detectors (W6): patterns in the hash-chained audit log that deserve a look.
+#
+# A finding is a lead for an Auditor, never proof of misconduct (threat model R-S10).
+# Each finding has a score; a user's risk is the sum of the scores of their open and
+# confirmed findings of the last risk_days days, at most 100. Changing this file
+# changes its SHA-256 fingerprint, which is logged with every analysis.
+
+version: "1.0"
+updated: 2026-10-05
+utc_offset_hours: 3          # Bahrain time, for working hours
+risk_days: 30
+
+risk_levels:
+  high: 70
+  medium: 40
+
+detectors:
+  - id: SB-01
+    name: Failed sign-in burst
+    kind: failed_login_burst
+    score: 40
+    params: {count: 5, minutes: 15}
+    action: Ask the user whether it was them; if not, the password may be under attack
+
+  - id: SB-02
+    name: Password spraying
+    kind: password_spraying
+    score: 60
+    params: {accounts: 5, minutes: 10}
+    action: Several accounts were tried in a short time; check the proxy log for the source
+
+  - id: SB-03
+    name: Repeated lockouts
+    kind: repeated_lockouts
+    score: 50
+    params: {count: 2, hours: 24}
+    action: The account is locked again and again; someone may be guessing or locking it on purpose
+
+  - id: SB-04
+    name: Permission probing
+    kind: permission_probing
+    score: 50
+    params: {count: 5, minutes: 10}
+    action: Many refused requests in a short time; check whether the user is exploring what they can reach
+
+  - id: SB-05
+    name: Separation-of-duties attempt
+    kind: sod_violation
+    score: 60
+    params: {}
+    action: The user tried an action the rules forbid them (for example approving their own correction)
+
+  - id: SB-06
+    name: Mutual approvals
+    kind: mutual_approvals
+    score: 40
+    params: {each_way: 5, hours: 24}
+    action: Two people approve each other's corrections a lot; check the corrections were really reviewed
+
+  - id: SB-07
+    name: Sensitive action out of hours
+    kind: off_hours
+    score: 20
+    params:
+      start_hour: 6
+      end_hour: 22
+      events: [correction_approved, publication, admin_action, anomaly_triaged]
+    action: Confirm the action was planned (night work) and done by the account owner
+
+  - id: SB-08
+    name: Findings dismissed in bulk
+    kind: bulk_dismissal
+    score: 50
+    params: {count: 10, minutes: 10}
+    action: Many anomaly findings were marked false positive at once; check they were really reviewed
+
+  - id: SB-09
+    name: Integrity or audit alarm
+    kind: integrity_alarm
+    score: 80
+    params: {}
+    action: Data or evidence changed outside the system; investigate before trusting the affected records

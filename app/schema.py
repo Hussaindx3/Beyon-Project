@@ -368,6 +368,35 @@ anomaly = Table(
 )
 
 
+# Security behaviour findings (W6): patterns found in the audit log. Insert-only for the API
+# (a finding is never rewritten; the same finding is never stored twice, thanks to its
+# fingerprint); only the triage columns can change, and only an Auditor may triage.
+security_finding = Table(
+    "security_finding", metadata,
+    Column("finding_id", BigId, Identity(), primary_key=True),
+    Column("fingerprint", String(32), nullable=False, unique=True),
+    Column("detector_id", String(10), nullable=False),
+    Column("detector_name", String(60), nullable=False),
+    Column("score", SmallInteger, nullable=False),
+    Column("subject", String(50), nullable=False),            # the user concerned, or "system"
+    Column("first_event_id", BigInteger, nullable=False),     # the audit events behind the finding
+    Column("last_event_id", BigInteger, nullable=False),
+    Column("occurred_at", DateTime(timezone=True), nullable=False),
+    Column("message", Text, nullable=False),
+    Column("found_by", String(50), nullable=False),
+    Column("found_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
+    Column("status", String(20), nullable=False, server_default="open"),
+    Column("triaged_by", String(50)),
+    Column("triaged_at", DateTime(timezone=True)),
+    Column("triage_note", Text),
+    CheckConstraint("status IN ('open', 'confirmed', 'false_positive')", name="ck_finding_status"),
+    CheckConstraint("score BETWEEN 1 AND 100", name="ck_finding_score"),
+    CheckConstraint("triaged_by IS NULL OR triaged_by <> subject", name="ck_finding_not_own"),
+    Index("ix_finding_subject", "subject", "occurred_at"),
+    schema=APP,
+)
+
+
 # --------------------------------------------------------------------------- audit (evidence)
 # Append-only for the API: INSERT and SELECT only, and a trigger refuses UPDATE, DELETE and
 # TRUNCATE even for an account that was given more rights by mistake (SoD-3, SR-07).

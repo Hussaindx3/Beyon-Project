@@ -31,7 +31,8 @@ PERMISSIONS: dict[str, frozenset] = {
     "integrity:read_alerts": frozenset({ADMIN, AUDITOR}),
     "audit:read":            frozenset({ADMIN, AUDITOR}),
     "audit:verify_chain":    frozenset({ADMIN, AUDITOR}),
-    "security_events:read":  frozenset({ADMIN, AUDITOR}),
+    "security_events:read":  frozenset({ADMIN, AUDITOR}),                # also behaviour findings and user risk
+    "security_findings:triage": frozenset({AUDITOR}),                    # independent review; never own findings
     # Anomaly detection and risk
     "anomalies:run":         frozenset({ENGINEER, ANALYST}),
     "anomalies:read":        frozenset({ENGINEER, ANALYST, AUDITOR}),

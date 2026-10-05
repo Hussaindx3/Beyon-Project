@@ -7,6 +7,8 @@ Runs in its own container ("jobs" in docker-compose.yml) with `python -m app.job
     integrity_check         INTEGRITY_CHECK_MINUTES (60)   the same check as POST /integrity/verify, so a record
                                                            changed directly in the database is reported within
                                                            the hour even if nobody runs a check
+    behaviour_analysis      BEHAVIOUR_ANALYSIS_MINUTES (60) look for suspicious patterns in the audit log
+                                                           (failed sign-in bursts, probing, ...) and store findings
     audit_chain_anchor      AUDIT_ANCHOR_MINUTES (60)      verify the audit chain; if intact, anchor its head
                                                            (database and anchors volume); if broken, log an ERROR
 
@@ -36,6 +38,7 @@ from app import audit
 from app.auth import purge_expired_revocations
 from app.config import settings
 from app.integrity import run_check
+from app.security_monitor import run_analysis
 
 ACTOR = "system:jobs"
 TICK_SECONDS = 30
@@ -56,6 +59,11 @@ def integrity_check(conn) -> str:
     return f"check={check['check_id']} checked={check['records_checked']} problems={problems}"
 
 
+def behaviour_analysis(conn) -> str:
+    result = run_analysis(conn, ACTOR)
+    return f"events={result['events_analysed']} new_findings={result['new_findings']}"
+
+
 def audit_chain_anchor(conn) -> str:
     result, anchored = audit.verify_and_anchor(conn, ACTOR)
     return f"valid={result['valid']} events={result['events_checked']} anchored={anchored}"
@@ -73,6 +81,7 @@ def default_jobs() -> list:
     """Clean-up first and anchoring last, so the anchor also covers the events of the other jobs."""
     return [Job("revoked_token_cleanup", settings.token_cleanup_minutes, revoked_token_cleanup),
             Job("integrity_check", settings.integrity_check_minutes, integrity_check),
+            Job("behaviour_analysis", settings.behaviour_analysis_minutes, behaviour_analysis),
             Job("audit_chain_anchor", settings.audit_anchor_minutes, audit_chain_anchor)]
 
 
@@ -134,8 +143,9 @@ def main() -> None:
     stop = threading.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):   # "docker compose stop" sends SIGTERM to process 1
         signal.signal(sig, lambda *_: stop.set())
-    security_log.info("jobs_started integrity_check=%smin audit_chain_anchor=%smin revoked_token_cleanup=%smin "
-                      "username=%s", settings.integrity_check_minutes, settings.audit_anchor_minutes,
+    security_log.info("jobs_started integrity_check=%smin behaviour_analysis=%smin audit_chain_anchor=%smin "
+                      "revoked_token_cleanup=%smin username=%s", settings.integrity_check_minutes,
+                      settings.behaviour_analysis_minutes, settings.audit_anchor_minutes,
                       settings.token_cleanup_minutes, ACTOR)
     run_forever(Scheduler(engine, default_jobs()), stop)
     security_log.info("jobs_stopped username=%s", ACTOR)

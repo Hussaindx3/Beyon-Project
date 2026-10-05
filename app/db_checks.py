@@ -70,6 +70,9 @@ CHECKS = [
     ("Rewrite an anomaly finding (its score)",  "UPDATE app.anomaly SET score = 1", False),
     ("Delete anomaly findings",                 "DELETE FROM app.anomaly", False),
     ("Record a triage decision on a finding",   "UPDATE app.anomaly SET status = status", True),
+    ("Rewrite a security finding (its score)", "UPDATE app.security_finding SET score = 1", False),
+    ("Delete security findings",               "DELETE FROM app.security_finding", False),
+    ("Record a triage decision on a security finding", "UPDATE app.security_finding SET status = status", True),
     ("Store a site that breaks a core rule",
      "INSERT INTO core.sites (site_id, site_name, region, latitude, longitude, site_type, status, num_sectors, "
      "last_updated) VALUES ('bad_id_1', 'x', 'Capital', 26.2, 50.6, 'Macro', 'Active', 1, current_date)", False),
