@@ -1,0 +1,225 @@
+"""Dashboard pages (Streamlit). Data comes from dashboard.logic, which calls the API as the user.
+
+Display rules:
+* everything is shown with st.metric, st.dataframe or Altair charts, never as raw HTML, so
+  text from the data (site names, notes, messages) cannot inject markup or scripts;
+* text that a spreadsheet would treat as a formula is neutralised before it is shown, and
+  table downloads are switched off (client.disableDataExport): exports come from the API;
+* charts: one series in one colour; risk levels in the fixed status colours, always with the
+  level written next to the bar (colour never carries meaning alone).
+"""
+import altair as alt
+import pandas as pd
+import streamlit as st
+
+from dashboard import logic
+from dashboard.client import ApiError, NotAllowed, SessionExpired
+
+SERIES = "#2a78d6"                                                  # categorical slot 1 (blue)
+INK_SECONDARY = "#52514e"
+LEVEL_COLOURS = {"High": "#d03b3b", "Medium": "#fab219", "Low": "#0ca30c"}   # status: critical, warning, good
+
+
+def api():
+    return st.session_state["api"]
+
+
+def handle(error: ApiError) -> None:
+    """Show an API refusal; an expired session sends the user back to sign in."""
+    if isinstance(error, SessionExpired):
+        st.session_state.pop("api", None)
+        st.warning("Your session has ended (tokens last 15 minutes). Please sign in again.")
+        st.stop()
+    if isinstance(error, NotAllowed):
+        st.error("Your role may not see this.")
+    else:
+        st.error(error.detail)
+
+
+# --------------------------------------------------------------------------- charts
+
+def _height(count: int) -> int:
+    return 36 * count + 40                          # room for every label plus the axis
+
+
+def _order(frame: pd.DataFrame, label: str, value: str) -> list:
+    """One explicit order for both layers (largest first), so bars and labels share one axis."""
+    return list(frame.sort_values([value, label], ascending=[False, True])[label])
+
+
+def bar_chart(data: list, label: str, value: str, axis_title: str, tooltip: list) -> alt.Chart:
+    frame = pd.DataFrame(data)
+    base = alt.Chart(frame).encode(
+        y=alt.Y(f"{label}:N", sort=_order(frame, label, value), title=None, axis=alt.Axis(labelLimit=260)),
+        x=alt.X(f"{value}:Q", title=axis_title, axis=alt.Axis(tickMinStep=1, grid=True)),
+        tooltip=tooltip)
+    bars = base.mark_bar(color=SERIES, cornerRadiusEnd=4, height={"band": 0.6})
+    labels = base.mark_text(align="left", dx=4, color=INK_SECONDARY).encode(text=f"{value}:Q")
+    return (bars + labels).properties(height=_height(len(frame)))
+
+
+def risk_chart(data: list, label: str) -> alt.Chart:
+    frame = pd.DataFrame(data)
+    frame["text"] = frame["level"] + " " + frame["risk"].astype(str)
+    base = alt.Chart(frame).encode(
+        y=alt.Y(f"{label}:N", sort=_order(frame, label, "risk"), title=None),
+        x=alt.X("risk:Q", title="Risk (0-100)", scale=alt.Scale(domain=[0, 100])),
+        tooltip=[label, "risk", "level", "findings"])
+    bars = base.mark_bar(cornerRadiusEnd=4, height={"band": 0.6}).encode(
+        color=alt.Color("level:N", title="Level", scale=alt.Scale(domain=list(LEVEL_COLOURS),
+                                                                    range=list(LEVEL_COLOURS.values()))))
+    labels = base.mark_text(align="left", dx=4, color=INK_SECONDARY).encode(text="text:N")
+    return (bars + labels).properties(height=_height(len(frame)))
+
+
+def table(items: list, columns: list) -> None:
+    if items:
+        st.dataframe(logic.rows(items, columns), hide_index=True, width="stretch")
+        if any(column in logic.TIME_COLUMNS for column in columns):
+            st.caption("Times are Bahrain time.")
+    else:
+        st.caption("Nothing to show.")
+
+
+# --------------------------------------------------------------------------- pages
+
+def quality_page() -> None:
+    st.title("Data quality")
+    try:
+        data = logic.quality_overview(api())
+    except ApiError as error:
+        return handle(error)
+    cols = st.columns(4)
+    cols[0].metric("Published sites", f"{data['sites_total']:,}")
+    for column, status in zip(cols[1:], logic.SITE_STATUSES):
+        column.metric(status, f"{data['sites_by_status'][status]:,}")
+    if data["sites_total"]:
+        st.subheader("Published sites by region")
+        st.altair_chart(bar_chart([{"region": r, "sites": n} for r, n in data["sites_by_region"].items()],
+                                  "region", "sites", "Sites", ["region", "sites"]), width="stretch")
+    if "runs" not in data:
+        st.caption("Validation runs and publications are shown to engineers, analysts and auditors.")
+        return
+    publication = data["publication"]
+    if publication:
+        st.subheader(f"Latest publication (#{publication['publication_id']}): before and after cleaning")
+        m = publication["metrics"]
+        cols = st.columns(4)
+        cols[0].metric("Completeness", f"{m['completeness_after_pct']:.2f}%",
+                       f"{m['completeness_after_pct'] - m['completeness_before_pct']:+.2f} pts")
+        cols[1].metric("Duplicate sites", m["duplicate_sites_after"],
+                       m["duplicate_sites_after"] - m["duplicate_sites_before"], delta_color="inverse")
+        cols[2].metric("Issues left after corrections", m["issues_after_corrections"],
+                       m["issues_after_corrections"] - m["issues_before"], delta_color="inverse")
+        cols[3].metric("Records published", f"{publication['records_published']:,}",
+                       f"{publication['records_held_back']:,} held back", delta_color="off")
+    st.subheader("Latest validation runs")
+    table(data["runs"], ["run_id", "batch_id", "kind", "issue_count", "corrections_applied", "started_by", "as_of"])
+
+
+def anomalies_page() -> None:
+    st.title("Anomalies and site risk")
+    st.caption("Valid-looking but suspicious changes between an upload and the trusted data. A finding is a lead "
+               "to check, not proof of a mistake or of misconduct.")
+    try:
+        runs = api().get("/anomalies/runs", limit=50)
+    except ApiError as error:
+        return handle(error)
+    if not runs:
+        st.info("No anomaly run yet. Start one with POST /anomalies/runs.")
+        return
+    labels = {r["run_id"]: f"Run {r['run_id']} · upload {r['batch_id']} · {r['anomaly_count']} findings · "
+                           f"{logic.local_time(r['started_at'])}" for r in runs}
+    run_id = st.selectbox("Run", list(labels), format_func=labels.get)
+    try:
+        data = logic.anomaly_view(api(), run_id)
+    except ApiError as error:
+        return handle(error)
+    run = data["run"]
+    cols = st.columns(5)
+    cols[0].metric("Findings", run["anomaly_count"])
+    cols[1].metric("Sites at high risk", run["sites_high"])
+    cols[2].metric("Medium", run["sites_medium"])
+    cols[3].metric("Low", run["sites_low"])
+    cols[4].metric("Whole-upload alerts", run["batch_flags"])
+    if data["by_detector"]:
+        st.subheader("Findings by detector")
+        st.altair_chart(bar_chart([{**d, "label": f"{d['detector']} {d['name']}"} for d in data["by_detector"]],
+                                  "label", "findings", "Findings", ["detector", "name", "findings"]), width="stretch")
+    if data["risks"]:
+        st.subheader("Sites with the highest risk")
+        top = data["risks"][:15]
+        st.altair_chart(risk_chart(top, "site_id"), width="stretch")
+        table(data["risks"], ["site_id", "risk", "level", "findings", "detectors"])
+    st.subheader("Findings")
+    detectors = sorted({f["detector_id"] for f in data["findings"]})
+    chosen = st.multiselect("Detectors", detectors, default=detectors)
+    shown = [f for f in data["findings"] if f["detector_id"] in chosen]
+    table(shown, ["anomaly_id", "detector_id", "detector_name", "score", "site_id", "table_name", "record_id",
+                  "message", "status", "triaged_by"])
+    if api().can("anomalies:run"):
+        triage_form("anomaly", "/anomalies/{}/triage")
+
+
+def security_page() -> None:
+    st.title("Security")
+    st.caption("Patterns in the tamper-evident audit log. Visible to Admins and Auditors only; only an Auditor "
+               "may confirm or dismiss a finding, and never one about themselves.")
+    if st.button("Analyse the audit log now"):
+        try:
+            result = api().post("/security/analyse")
+            st.success(f"{result['events_analysed']:,} events analysed, {result['new_findings']} new finding(s).")
+        except ApiError as error:
+            handle(error)
+    try:
+        data = logic.security_view(api())
+    except ApiError as error:
+        return handle(error)
+    cols = st.columns(3)
+    cols[0].metric("Open findings", data["open"])
+    cols[1].metric("Users at high risk", sum(1 for r in data["risks"] if r["level"] == "High"))
+    cols[2].metric("Users with findings", len(data["risks"]))
+    if data["risks"]:
+        st.subheader("User risk (last 30 days)")
+        st.altair_chart(risk_chart(data["risks"], "username"), width="stretch")
+    if data["by_detector"]:
+        st.subheader("Findings by detector")
+        st.altair_chart(bar_chart([{**d, "label": f"{d['detector']} {d['name']}"} for d in data["by_detector"]],
+                                  "label", "findings", "Findings", ["detector", "name", "findings"]), width="stretch")
+    st.subheader("Findings")
+    status = st.selectbox("Status", ["all", "open", "confirmed", "false_positive"])
+    shown = [f for f in data["findings"] if status == "all" or f["status"] == status]
+    table(shown, ["finding_id", "detector_id", "detector_name", "subject", "score", "occurred_at", "message",
+                  "status", "triaged_by"])
+    if api().can("security_findings:triage"):
+        triage_form("security finding", "/security/findings/{}/triage")
+    if "checks" in data:
+        st.subheader("Integrity checks")
+        table(data["checks"], ["check_id", "checked_at", "started_by", "records_checked", "verified", "mismatched",
+                               "unsealed", "missing", "clean"])
+    st.subheader("Recent warnings")
+    table(data["events"], ["event_id", "occurred_at", "severity", "event_type", "username", "message"])
+    if api().can("audit:verify_chain") and st.button("Verify the audit chain now"):
+        try:
+            result = api().post("/audit/verify-chain")
+            if result["valid"]:
+                st.success(f"Chain intact: {result['events_checked']:,} events, anchored at event "
+                           f"{result['anchored_event_id']}.")
+            else:
+                st.error(f"Chain broken ({result['problem']}) at event {result['first_bad_event_id']}.")
+        except ApiError as error:
+            handle(error)
+
+
+def triage_form(kind: str, path: str) -> None:
+    with st.expander(f"Review a {kind}"):
+        with st.form(f"triage-{kind}", clear_on_submit=True):
+            item_id = st.number_input("ID", min_value=1, step=1)
+            decision = st.selectbox("Decision", ["confirmed", "false_positive", "open"])
+            note = st.text_area("Note (what you checked)", max_chars=1000)
+            if st.form_submit_button("Save decision"):
+                try:
+                    api().post(path.format(int(item_id)), {"status": decision, "note": note})
+                    st.success("Saved and logged.")
+                except ApiError as error:
+                    handle(error)

@@ -1,0 +1,100 @@
+"""The dashboard's only way to data: the secured API, called with the signed-in user's own token.
+
+The dashboard holds no password, key or database account of its own. Every request
+carries the user's token, so the API applies exactly the same permissions,
+masking and logging as for any other client; the dashboard can never show more
+than the user may see. The token lives only in the server-side session of one
+browser tab (never in a cookie or in the browser).
+
+The client address that Nginx recorded is passed on, so the API's per-client
+login limit still counts each person separately rather than "the dashboard".
+"""
+import os
+
+import requests
+
+DEFAULT_API_URL = os.environ.get("DASHBOARD_API_URL", "http://api:8000")
+TIMEOUT_SECONDS = 15
+
+
+class ApiError(Exception):
+    """The API refused or failed; `detail` is its generic message (never a stack trace)."""
+
+    def __init__(self, status: int, detail: str):
+        super().__init__(f"{status}: {detail}")
+        self.status, self.detail = status, detail
+
+
+class SessionExpired(ApiError):
+    """401: the token expired or was revoked; the user must sign in again."""
+
+
+class NotAllowed(ApiError):
+    """403: the user's role may not do this (or must change a temporary password first)."""
+
+
+class Api:
+    def __init__(self, base_url: str = DEFAULT_API_URL, http=None, client_ip: str | None = None,
+                 timeout: float | None = TIMEOUT_SECONDS):
+        self.base_url = base_url.rstrip("/")
+        self.http = http or requests.Session()
+        self.client_ip = client_ip
+        self.timeout = timeout                  # a slow API never freezes the page for long
+        self.token: str | None = None
+        self.me: dict = {}
+
+    # ------------------------------------------------------------------ low level
+    def _headers(self) -> dict:
+        headers = {"Accept": "application/json"}
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        if self.client_ip:
+            headers["X-Forwarded-For"] = self.client_ip
+        return headers
+
+    def request(self, method: str, path: str, params: dict | None = None, body: dict | None = None):
+        try:
+            extra = {"timeout": self.timeout} if self.timeout else {}
+            response = self.http.request(method, self.base_url + path, params=params, json=body,
+                                         headers=self._headers(), **extra)
+        except requests.RequestException:
+            raise ApiError(503, "The API cannot be reached") from None
+        if response.status_code == 204:
+            return None
+        try:
+            data = response.json()
+        except ValueError:
+            data = {}
+        if response.status_code >= 400:
+            detail = data.get("detail") if isinstance(data, dict) else None
+            detail = detail if isinstance(detail, str) else "Request refused"
+            error = {401: SessionExpired, 403: NotAllowed}.get(response.status_code, ApiError)
+            raise error(response.status_code, detail)
+        return data
+
+    def get(self, path: str, **params):
+        return self.request("GET", path, params={k: v for k, v in params.items() if v is not None})
+
+    def post(self, path: str, body: dict | None = None):
+        return self.request("POST", path, body=body)
+
+    # ------------------------------------------------------------------ session
+    def login(self, username: str, password: str) -> dict:
+        result = self.request("POST", "/auth/login", body={"username": username, "password": password})
+        self.token = result["access_token"]
+        self.me = self.get("/auth/me")
+        return result
+
+    def change_password(self, current: str, new: str) -> None:
+        self.request("POST", "/auth/change-password", body={"current_password": current, "new_password": new})
+
+    def logout(self) -> None:
+        if self.token:
+            try:
+                self.request("POST", "/auth/logout")
+            except ApiError:
+                pass                            # an expired token is already useless
+        self.token, self.me = None, {}
+
+    def can(self, permission: str) -> bool:
+        return permission in self.me.get("permissions", [])

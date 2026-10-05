@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.17 draft, 5 October 2026 (behaviour analysis of the audit log; user risk; F-07 closed) |
+| **Version** | 0.18 draft, 5 October 2026 (dashboard built: DF-10, T-39 to T-41) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Method** | Data-flow diagram + STRIDE per element (Shostack, 2014), risk rating by likelihood × impact |
 
@@ -39,7 +39,7 @@ This is a *living document*. Version 0.2 records the first three findings as fix
 | Secrets | Docker secret files (`secrets/` on the host, `/run/secrets` in containers); each service gets only its own | Built |
 | Security log and audit chain | Every security event in the container log (`ran_security`) and in the hash-chained `audit.audit_event` | Built |
 | Nginx reverse proxy | The only published service: TLS 1.2/1.3, security headers, rate limiting | Built |
-| Streamlit dashboard | Role-based views that call the API with the user's token | Planned W6 |
+| Streamlit dashboard | Role-based pages served by Nginx at `/dashboard/`; calls the API with the signed-in user's token; no secret, volume, port or database access | Built (5 Oct) |
 | Scheduled jobs | `jobs` container: hourly integrity check, audit-chain anchoring and clean-up of expired revocations; anomaly runs W6 | Built (anomalies W6) |
 | Anchor store | Separate volume (`anchors`) holding audit-chain checkpoints, written by the API and the jobs | Built |
 
@@ -58,7 +58,7 @@ flowchart LR
 
     subgraph Z2["Docker lab - internal network"]
         PROXY["Nginx reverse proxy<br/>TLS 1.2/1.3, headers, rate limit"]
-        DASH["Streamlit dashboard<br/>(planned W6)"]
+        DASH["Streamlit dashboard<br/>pages by role, no secrets"]
         API["FastAPI application<br/>auth, validation, RBAC"]
         JOBS["Scheduled jobs<br/>integrity check, chain anchor,<br/>token clean-up"]
         ANCH[/"Anchor file<br/>separate volume"/]
@@ -80,8 +80,8 @@ flowchart LR
     BROWSER -->|"DF-1 login, DF-3 requests over HTTPS (TB-1)"| PROXY
     PROXY -->|"DF-2 token, responses"| BROWSER
     PROXY --> API
-    PROXY -.-> DASH
-    DASH -.->|"DF-10"| API
+    PROXY --> DASH
+    DASH -->|"DF-10 user's token"| API
     API <-->|"DF-4 SQL (TB-3)"| DB
     JOBS <-->|"DF-9 (TB-3)"| DB
     API --> ANCH
@@ -107,7 +107,7 @@ flowchart LR
 | DF-7 | Secrets → containers | Each container's own keys and passwords, as files under `/run/secrets` | TB-4 |
 | DF-8 | API → container log | Security events (never passwords or tokens) | — |
 | DF-9 | Jobs ↔ PostgreSQL | Integrity checks and alerts, chain anchors, clean-up of expired revocations (anomaly runs W6), as `ran_app` | TB-3 |
-| DF-10 | Dashboard → API *(planned)* | The signed-in user's token | TB-1 |
+| DF-10 | Dashboard → API | The signed-in user's token and the client address recorded by Nginx; answers for that user only (masked by the API) | TB-1 (relayed) |
 | DF-11 | Workstation → GitHub | Source code and documentation only | TB-5 |
 
 ### 3.2 Trust boundaries
@@ -161,6 +161,7 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 | T-04 | DF-2, DF-3 | Stolen or replayed token (from browser, screenshot, log or network) | 15-minute expiry; logout revokes the token by `jti`; tokens never logged; a password change or admin reset ends every older session (done). HTTPS only through Nginx (done) | SR-02, SR-08 · TC-02 | M/H **High** |
 | T-35 | `app.revoked_tokens` | Someone with the application's database account removes the revocation of a stolen, logged-out token to make it work again, using the DELETE right the clean-up job needs | The clean-up removes only entries whose token has expired anyway (5-minute margin); a database trigger refuses to delete, change or truncate the revocation of a token that is still valid, even for the superuser; `ran_app` has no UPDATE (done, 1 test, `db_checks`, live check on PostgreSQL) | SR-02 · TC-22 | L/H **Med** |
 | T-05 | DF-1 login | Username enumeration through different messages or response times | One generic message; dummy Argon2 check for unknown and locked users (done, tested) | SR-13 | M/L **Low** |
+| T-41 | DF-10 | The dashboard relays sign-ins for many people, so the API could count them all as one client (one person's failures blocking everyone) or a user could send a made-up address to escape the per-client limit; dashboard sign-ins also do not pass the Nginx login limit | Nginx overwrites `X-Forwarded-For` with the browser's real address; the dashboard passes only that value to the API, so the API's limit, lockout and security log see the person (done, tested). Lockout and SB-01/SB-02 apply as for any client. The missing Nginx layer for dashboard sign-ins is accepted: the API's own limit still applies | SR-03 · TC-13, TC-25 | M/M **Med** |
 | T-32 | DF-1 login | Someone who saw a temporary password (the admin who reset it, or a shoulder-surfer) signs in as that user, for example to approve a correction under an engineer's name and defeat the four-eyes rule | **Fixed (F-09):** a temporary password only allows changing it (403 on every other endpoint), cannot be kept as the new password, and expires after 24 hours; resets are logged as admin actions (done, 4 tests, live check on PostgreSQL) | SR-01, SR-05 · TC-18 | M/H **High** |
 | T-06 | DF-4 database | Direct login to PostgreSQL with a guessed or default password | No published database port; generated unique passwords; no default credentials (done). Docker secrets (W5) | SR-08, SR-16 | L/H **Med** |
 
@@ -180,6 +181,7 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 | T-34 | Encrypted fields | Someone with database access copies a valid ciphertext from another record, swaps the old and proposed value of a correction (silently undoing it), or writes the clear value back to get around encryption | Each ciphertext is bound to its place (area, table, field, record, batch, old/proposed) as authenticated data, so a moved or swapped value cannot be decrypted; clear text is never accepted where a ciphertext is expected; such a record shows as `mismatch` in integrity checks and on read, and a dataset or correction with one is refused (409) and logged (`encrypted_value_rejected`) (done, 3 tests, live check on PostgreSQL) | SR-06, SR-09 · TC-21 | L/H **Med** |
 | T-37 | DF-6 → `core` | Valid-looking but malicious or mistaken changes pass validation and reach the trusted data: a site moved, a decommissioned site revived, a serial number cloned onto another unit, an old export replayed, sites silently dropped, or a bulk change | Anomaly detection compares every upload with `core` before publication (AN-01 to AN-08, versioned catalogue with fingerprint); findings scored per site and logged as warnings when a site is High risk; runs and findings insert-only, only triage columns can change (done, 17 tests, `db_checks`, live check: 82 of 82 injected anomalies found, 0 of 121 normal changes flagged) | FR, SR-07 · TC-23 | M/H **High** |
 | T-30 | Rule catalogue | Someone edits the rule catalogue to hide bad data (switch a rule off, loosen a threshold) | Catalogue kept in Git and changed only through a reviewed pull request; strict schema, invalid catalogue refused (fail closed); SHA-256 fingerprint and version written into every report (done, tested). Fingerprint stored in the audit log (W5) | SR-07, NFR-04 | L/H **Med** |
+| T-40 | Dashboard page | Text from the data (a site name, a triage note, a log message) injects HTML or a script into another user's dashboard, which would then act with their token; or the page is framed to trick a click (clickjacking) | Nothing is rendered as raw HTML: metrics, tables and charts only (done, tested). Content policy: scripts only from the dashboard plus one inline Streamlit line pinned by its hash; no `unsafe-inline`/`unsafe-eval` for scripts, nothing from other sites, `frame-ancestors 'none'`, `object-src 'none'` (done, tested; no blocked script in a browser). Inline styles allowed because Streamlit needs them (accepted: styles cannot run code). Streamlit XSRF protection on | SR-13 · TC-25 | M/H **High** |
 
 ### 6.3 Repudiation
 
@@ -199,7 +201,8 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 | T-19 | DF-7 secrets | Secrets leaked through Git, the image, logs or the process environment | `.env` and `secrets/` excluded from Git and image; `SecretStr`; passwords and tokens never logged; **Fixed (F-06):** every password and key is a Docker secret file under `/run/secrets`, given only to the containers that need it, never an environment variable (done, 11 tests, `db_checks`). gitleaks (W7) | SR-14 | M/H **High** |
 | T-20 | `staging`, `core`, corrections | Precise coordinates or serial numbers seen by roles that do not need them, or read straight from the database, a backup or a stolen disk | Masking by role on the server for corrections, sites and equipment; report messages rounded to about 1 km; only Engineers may propose sensitive values (done, tested). **Serial numbers encrypted at rest** with AES-256-GCM in the API in every table that holds them (raw uploads, correction requests, `core`); the database never sees the key or a clear value; CHECK constraints make the database refuse clear text, even from the superuser (done, 12 tests, `db_checks`, live check on PostgreSQL). Coordinates are masked but not encrypted (DC-14) | SR-09 · TC-06, TC-14, TC-21 | M/M **Med** |
 | T-21 | DF-1 to DF-3 | Credentials and tokens captured on the network | HTTPS only through Nginx: TLS 1.2 and 1.3 with forward-secret AEAD ciphers; plain HTTP only redirects; TLS 1.0 and 1.1 refused by the server; the API itself is no longer published; Nginx bound to 127.0.0.1 (done, tested live). Lab certificate is self-signed; a company CA certificate in production | SR-08 | L/H **Med** |
-| T-22 | TB-5 | Data leaked through exports, reports, screenshots or Git | Synthetic data only; `data/` and `*.csv` excluded from Git; screenshots reviewed (done). Masked exports (W6) | R-S5 | M/H **High** |
+| T-22 | TB-5 | Data leaked through exports, reports, screenshots or Git | Synthetic data only; `data/` and `*.csv` excluded from Git; screenshots reviewed (done). Dashboard: table downloads off, formula text neutralised on screen (done). Masked exports from the API (W6) | R-S5 | M/H **High** |
+| T-39 | Dashboard | One user's data shown to another through a shared cache in the dashboard process, or the token stolen from the browser; a role sees more on the dashboard than through the API | No Streamlit cache used, so answers are never shared between sessions; the token is kept only in the tab's server-side session, never in a cookie or browser storage; refreshing ends the dashboard session and *Sign out* revokes the token; the dashboard reads only through the API with the user's token, so roles and masking are the API's; error details off; table downloads off (done, tested). The container has no secret and cannot reach the database (done, tested) | SR-04, SR-09 · TC-25 | M/H **High** |
 
 ### 6.5 Denial of service
 
@@ -257,7 +260,7 @@ Modelling the running prototype, not only the design, found the following issues
 | R-S2 | Insider with database superuser access rewrites records and the audit chain | L | H | Med | Mostly done: separate DB roles; record seals detect direct changes and are checked every hour; evidence tables refuse changes unless the trigger is first disabled; chain anchors on a separate volume, refreshed every hour. Anchors on a separate system recommended for production | Low |
 | R-S3 | Broken object- or function-level authorisation | M | H | High | **Done**: central RBAC, route-coverage and role matrix tests (new endpoints included automatically), object-level check on corrections (404), property-level masking on sites | Low |
 | R-S4 | JWT misconfiguration (weak secret, long expiry, unexpected algorithm) | M | H | High | **Done**: fixed algorithm, secret length check, 15 min, revocation; 6 tests | Low |
-| R-S5 | Data leakage via Git, reports, screenshots or a shared dashboard | M | H | High | Partial: synthetic data, `.gitignore`, screenshot review; gitleaks W7 | Low |
+| R-S5 | Data leakage via Git, reports, screenshots or a shared dashboard | M | H | High | Partial: synthetic data, `.gitignore`, screenshot review; dashboard reads only through the API as the user, shares nothing between sessions and has downloads off (5 Oct); gitleaks W7 | Low |
 | R-S6 | Synthetic data unintentionally mirrors real sites | L | M | Low | Done: invented names and IDs, random coordinates; supervisor sample review pending | Low |
 | R-S7 | Malicious upload (oversized, malformed, formula payloads) | M | M | Med | Partial: loader and upload checks done; export neutralisation W6 | Low |
 | R-S8 | Brute-force or credential-stuffing attack on login | M | M | Med | **Done**: lockout, rate limiting, generic errors; Nginx layer W5 | Low |
@@ -285,8 +288,8 @@ Modelling the running prototype, not only the design, found the following issues
 | SR-09 | Encryption at rest; masking by role | `app/masking.py` (coordinates to 2 decimals, serials to last 4), used by corrections, sites and equipment; `app/field_crypto.py`: AES-256-GCM encryption of serial numbers in raw uploads, corrections and `core`, key from a Docker secret; CHECK constraints refuse clear text; migration `0010` encrypted the rows already stored | `tests/test_encryption.py` (12 tests), `test_published_coordinates_are_masked_by_role`, `test_sensitive_fields_are_engineer_only_and_masked`; `db_checks` 36/36 (no clear-text serial stored); live check on PostgreSQL | Done (coordinates masked only, DC-14) |
 | SR-10 | Input validation; upload limits | Pydantic schemas with unknown fields refused; shared file checks in `app/loader.py`; size limit before reading in `app/datasets.py` | 5 loader tests, 9 upload tests, filter validation tests | Done |
 | SR-11 | Parameterised queries only | SQLAlchemy Core throughout | Code review; Bandit W7 | Done (scan W7) |
-| SR-12 | CSV-injection-safe exports | Formula text stored as plain text | `test_formula_text_is_stored_as_plain_text` | Partial (exports W6) |
-| SR-13 | Security headers, CORS, generic errors | Generic errors (also from Nginx: JSON 413 and 429); input never echoed; no server header or version; docs off by default; security headers and CSP in `nginx/snippets`; no CORS headers, so browsers block other sites from calling the API | `test_db_down_returns_generic_error`, `test_invalid_input_is_not_echoed_back`, `test_every_answer_carries_the_security_headers` | Done |
+| SR-12 | CSV-injection-safe exports | Formula text stored as plain text; the dashboard shows it with a leading apostrophe and has downloads off | `test_formula_text_is_stored_as_plain_text`, `test_formula_text_is_neutralised_and_times_are_local` | Partial (API exports, step 29) |
+| SR-13 | Security headers, CORS, generic errors | Generic errors (also from Nginx: JSON 413 and 429); input never echoed; no server header or version; docs off by default; security headers and CSP in `nginx/snippets` (the dashboard has its own policy, `dashboard_headers.conf`); no CORS headers, so browsers block other sites from calling the API | `test_db_down_returns_generic_error`, `test_invalid_input_is_not_echoed_back`, `test_every_answer_carries_the_security_headers`, `test_the_dashboard_policy_allows_no_inline_or_foreign_script` | Done |
 | SR-14 | No secrets in code or Git; secret scanning | `.gitignore`, `.dockerignore`, `SecretStr`, key length and separation checks; Docker secrets under `/run/secrets` (`app/make_secrets.py`) | `test_no_secret_is_passed_as_an_environment_variable`, `test_each_service_gets_only_its_own_secrets`, `tests/test_secrets.py`; `db_checks` | Partial (gitleaks W7) |
 | SR-15 | No unresolved high-severity dependency issues | Pinned versions | — | Planned W7 (pip-audit) |
 | SR-16 | Non-root containers; least-privilege DB roles; no default credentials | `appuser` (uid 10001); `ran_app` grants; statement timeout; admin password only in `migrate` | `python -m app.db_checks`: 13/13; `test_hardening.py` | Done |
@@ -304,7 +307,7 @@ Modelling the running prototype, not only the design, found the following issues
 3. **Authorisation:** one central deny-by-default dependency, object- and property-level checks, four-eyes approval (W4).
 4. **Data:** database constraints and least-privilege grants; HMAC seals on trusted records; AES-256-GCM encryption of sensitive fields, done in the API so the database never holds the key (done).
 5. **Evidence:** append-only, hash-chained audit log with anchors on a separate volume, refreshed every hour by the scheduled jobs (done).
-6. **Detection:** rule-based anomaly detection on every upload with per-site risk (done); behaviour analysis of the audit log every hour with per-user risk and Auditor triage (done).
+6. **Detection:** rule-based anomaly detection on every upload with per-site risk (done); behaviour analysis of the audit log every hour with per-user risk and Auditor triage (done); both shown by role on the dashboard, which reads only through the API (done).
 7. **Pipeline:** Bandit, pip-audit, gitleaks and ZAP (W7).
 
 **Key separation.** Each secret has one purpose and only the components that need it can read it.
