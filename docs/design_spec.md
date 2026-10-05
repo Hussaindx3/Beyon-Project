@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.22 draft, 5 October 2026 (site access and landlord details, VR-11 to VR-14, TC-29; TC-28 passed on the laptop) |
+| **Version** | 0.23 draft, 5 October 2026 (evaluation report; site access and landlord details, VR-11 to VR-14, TC-29; TC-28 passed on the laptop) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Related** | D2 threat model (`docs/threat_model.md`), data dictionary (`docs/data_dictionary.md`) |
 
@@ -442,6 +442,25 @@ the same engineer reads 6 decimals through the API, 5,052 units with `****` seri
 findings; a fifth export within a minute raised SB-10 for that engineer; the Intern and the Admin were refused
 (403); from the dashboard, *Prepare* and *Download* gave the same files in a browser with no blocked script.
 
+## 5k. Evaluation report (built 5 Oct)
+
+`python -m tools.evaluate` measures every evaluation metric in one run and writes `reports/evaluation.md`;
+the copy kept in `docs/evaluation.md` is the latest full run. The figures are measured by the project's own code
+on synthetic data with fixed seeds, never typed by hand, and `tests/test_evaluation.py` fails if any of them
+changes.
+
+| Part | What is measured | Result (5 Oct) |
+|---|---|---|
+| Data quality before and after (EM-01 to EM-03) | Completeness, probable duplicates, issues in the raw upload and in what the publication gate lets into `core` | 99.92% → 100%; 20 → 0 duplicates; 301 → 0 blocking issues |
+| Validation rules (EM-03) | Recall and precision of all 14 rules against the answer key | 461 of 461 found, 0 false alarms |
+| Anomaly detection | Suspicious changes found, normal changes flagged | 82 of 82; 0 of 121 normal changes |
+| Behaviour analysis | Attacks found in a simulated month; findings from normal work | 4 of 4; 0 |
+| Record seals | Changes made directly in the database found by the check | 40 of 40 changed, 10 of 10 deleted, 10 of 10 planted; 0 untouched records flagged |
+| Audit chain (EM-06) | Edited, deleted, truncated and re-keyed chains | 4 of 4 detected |
+| Performance (NFR-01) | Validating 10,000 sites (166,094 records) | 0.63 s (target 2 minutes) |
+| Tests and access control (EM-07) | Whole suite; role × endpoint matrix | in the full run |
+| Security scans (EM-08) | Bandit, pip-audit, hardening, gitleaks | in the full run |
+
 ## 6. Test plan
 
 ### 6.1 Test levels
@@ -474,7 +493,7 @@ findings; a fifth export within a minute raised SB-10 for that engineer; the Int
 | TC-09 | `ran_app` tries UPDATE or DELETE on an audit table | Permission denied | ✅ `db_checks` (UPDATE, DELETE and TRUNCATE on `audit` refused); the trigger also refuses them for the database superuser (live check) |
 | TC-10 | Oversized, wrong-type or malformed upload | Rejected with a generic error | ✅ loader (5 tests) and upload endpoint (9 tests incl. 413 before reading the body) |
 | TC-11 | Formula payload in an uploaded cell, later exported | Neutralised in export | ✅ `test_formula_text_from_an_upload_is_neutralised_in_the_export` (site names uploaded, published and exported), triage notes too |
-| TC-12 | SQL-injection payloads in search and filter parameters | Treated as data; no leakage | ✅ `tests/test_injection.py`: 18 payloads in all 70 parameters of every read endpoint (1,260 requests) as an allowed role: no 5xx, no echo, nothing matched, database and audit chain unchanged; same run live on PostgreSQL; sign-in and stored free text too. Found and fixed F-12. ZAP API scan available with `--zap` |
+| TC-12 | SQL-injection payloads in search and filter parameters | Treated as data; no leakage | ✅ `tests/test_injection.py`: 18 payloads in all 70 parameters of every read endpoint (1,260 requests) as an allowed role: no 5xx, no echo, nothing matched, database and audit chain unchanged; same run live on PostgreSQL; sign-in and stored free text too. Found and fixed F-12. OWASP ZAP API scan on the laptop (5 Oct, signed in as an engineer): 21 read endpoints attacked, 0 medium or high alerts, 1 low (the CSV exports, by design) and 2 informational (4,780 attack requests refused with 4xx; a cache-control note) |
 | TC-13 | Burst of login requests above the limit | 429; event logged | ✅ `test_login_is_rate_limited_per_client`, `test_spraying_many_usernames_is_also_limited` |
 | TC-14 | Data Analyst retrieves a site | Coordinates and serials masked | ✅ `test_published_coordinates_are_masked_by_role` (sites), `test_published_serials_are_encrypted_and_shown_by_role` (equipment: Engineer full, Analyst `****1234`, Intern hidden), `test_sensitive_fields_are_engineer_only_and_masked` and `test_serial_number_corrections_are_encrypted_masked_and_cannot_be_swapped` (corrections) |
 | TC-15 | Admin changes a role, then tries to delete the log entry | Change logged as high-risk; deletion impossible | ✅ role change logged as a warning in the chained audit log and own role blocked (`test_role_change_applies_at_once_and_is_logged`, `test_admin_cannot_change_own_role_or_disable_self`); no endpoint deletes audit events, `ran_app` cannot (`db_checks`) and the trigger refuses it even for the superuser (TC-09) |
@@ -493,7 +512,7 @@ findings; a fifth export within a minute raised SB-10 for that engineer; the Int
 | **TC-28** | Start the lab and inspect every container as Docker runs it (the hardening check of `python -m tools.security_scan`); try to write a file inside the API container | All six containers read-only, all capabilities dropped (db and proxy keep only the named ones), `no-new-privileges`, memory and process limits; only the proxy publishes ports, on 127.0.0.1; the write is refused (read-only file system) | ✅ Laptop, 5 Oct: `[PASS] hardening 6 containers ...`; `touch /app/hacked.txt` → `Read-only file system`; all services healthy; 277 tests pass |
 | **TC-29** | Upload sites with missing access or landlord details and a wrong phone format; read a site as each role; read the database directly; propose a phone correction as an Analyst and as an Engineer | VR-11 to VR-13 find every gap without repeating a value; Engineer sees full details, others `(provided)` and `****1234`, Intern nothing; the database holds only ciphertext and refuses clear text; only the Engineer may propose the change, and it is stored encrypted | ✅ `tests/test_site_details.py` (5 tests), `tests/test_rules.py`; `db_checks` 47/47 on PostgreSQL; seals made before migration `0014` still verified (14,940 of 14,940) |
 
-**Summary:** 29 passing, 0 partly, 0 planned. 290 automated tests pass today (three of them need Nginx or Streamlit on the machine and are skipped otherwise).
+**Summary:** 29 passing, 0 partly, 0 planned. 291 automated tests pass today (three of them need Nginx or Streamlit on the machine and are skipped otherwise).
 
 ### 6.3 Entry and exit criteria
 
