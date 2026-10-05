@@ -10,11 +10,15 @@ Senior Project (CLP), Bahrain Polytechnic, with Batelco (Beyon).
 
 | Path | Purpose |
 |------|---------|
-| `app/` | FastAPI application (API, settings, database connection) |
+| `app/` | FastAPI application: API, security (sign-in, roles, encryption, seals, audit chain), scheduled jobs |
+| `quality/` | Validation rules and engine, publication gate, anomaly detectors, baseline profiler |
 | `dashboard/` | Streamlit dashboard (role-based pages that read the API with the user's token) |
-| `data_generator/` | Synthetic RAN data generator |
+| `data_generator/` | Synthetic RAN data generator with answer keys |
+| `migrations/` | Database schema changes (Alembic) |
+| `nginx/` | The HTTPS proxy: the only way into the lab |
+| `tools/` | Security scan and evaluation report (developer tools, not in any image) |
 | `tests/` | Automated tests (pytest) |
-| `docs/` | Work log and project documents |
+| `docs/` | Design, threat model, data dictionary, evaluation report and work log |
 | `docker-compose.yml` | Starts PostgreSQL, the API, the jobs, the dashboard and Nginx together |
 | `Dockerfile` | Builds the API image (Python 3.12, non-root user) |
 | `.env.example` | Template for local settings; copy it to `.env` |
@@ -383,6 +387,19 @@ The last line says `Overall: PASS` or `FAIL` with what to fix. A Bandit finding 
 reviewed: its line is marked `nosec` with the test id, and a comment just above says why. A secret
 found in the history is never allowlisted: it is changed first, then removed from the history.
 Only package names and versions leave the computer (pip-audit asks PyPI about them).
+
+## Evaluation report
+
+```powershell
+docker compose up -d
+.venv\Scripts\python -m tools.evaluate
+```
+
+Measures every evaluation metric in one run (a few minutes): data quality before and after, the
+rules against the answer key, anomaly and behaviour detection, tampering with seals and the audit
+chain, performance, the test suite with the role × endpoint matrix, and the security scan. The
+report is written to `reports/evaluation.md`; `--quick` leaves out the tests and the scan.
+`docs/evaluation.md` keeps the latest full run.
 
 ## Run the tests
 
