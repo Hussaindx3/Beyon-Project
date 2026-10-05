@@ -282,7 +282,9 @@ def inject_errors(ds: Dataset, rng: random.Random, as_of: date) -> None:
 # --------------------------------------------------------------------------- output
 
 def generate(num_sites=1000, seed=42, as_of=None, with_errors=True) -> Dataset:
-    rng = random.Random(seed)          # fixed seed = the same dataset every time
+    # A seeded generator on purpose: the same seed gives the same synthetic dataset, not security
+    # (Bandit B311 reviewed 5 Oct)
+    rng = random.Random(seed)  # nosec B311
     as_of = as_of or date.today()
     ds = build_clean(num_sites, rng, as_of)
     if with_errors:

@@ -20,11 +20,12 @@ import stat
 import sys
 from pathlib import Path
 
-# .env variable -> secret file name (the same name the application setting has)
+# .env variable -> secret file name (the same name the application setting has).
+# File names, not passwords (Bandit B105 reviewed 5 Oct).
 SECRETS = {
-    "POSTGRES_PASSWORD": "postgres_password",
-    "APP_DB_PASSWORD": "app_db_password",
-    "JWT_SECRET": "jwt_secret",
+    "POSTGRES_PASSWORD": "postgres_password",  # nosec B105
+    "APP_DB_PASSWORD": "app_db_password",  # nosec B105
+    "JWT_SECRET": "jwt_secret",  # nosec B105
     "RECORD_HMAC_KEY": "record_hmac_key",
     "AUDIT_CHAIN_KEY": "audit_chain_key",
     "DATA_ENCRYPTION_KEY": "data_encryption_key",

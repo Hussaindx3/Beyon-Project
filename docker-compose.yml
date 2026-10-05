@@ -128,7 +128,7 @@ services:
         condition: service_completed_successfully
     healthcheck:
       # Healthy while the loop keeps touching its heartbeat file (every 30 seconds)
-      test: ["CMD", "python", "-c", "import os, sys, time; sys.exit(time.time() - os.path.getmtime('/tmp/jobs_heartbeat') > 120)"]
+      test: ["CMD", "python", "-c", "import os, sys, time; sys.exit(time.time() - os.path.getmtime('/run/ran/jobs_heartbeat') > 120)"]
       interval: 30s
       timeout: 5s
       start_period: 60s

@@ -4,3 +4,6 @@ pytest==9.1.1
 httpx2==2.13.1
 # The dashboard's API client (dashboard/client.py), so its tests run on the laptop too
 requests==2.33.1
+# Security scanning (python -m tools.security_scan): code analysis and known-vulnerability audit
+bandit==1.9.4
+pip-audit==2.10.1
