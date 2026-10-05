@@ -40,6 +40,7 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+    restart: unless-stopped       # comes back by itself after a reboot or a crash
     networks:
       - backend
     # No "ports:" on purpose. The database is reachable only inside the
@@ -93,12 +94,13 @@ services:
       - ./data:/data:ro
       # Audit chain anchors: a copy of the chain head kept OUTSIDE the database volume
       - anchors:/anchors
+    restart: unless-stopped
     networks:
       - edge
       - backend
 
-  # Scheduled jobs (app/jobs.py): integrity check, audit chain anchor and clean-up of expired
-  # token revocations, every hour by default. No port, not on the proxy network, and neither
+  # Scheduled jobs (app/jobs.py): integrity check, behaviour analysis, audit chain anchor and
+  # clean-up of expired token revocations, every hour by default. No port, not on the proxy network, and neither
   # the token signing key nor the administrator password.
   jobs:
     build: .
@@ -111,6 +113,7 @@ services:
       INTEGRITY_CHECK_MINUTES: ${INTEGRITY_CHECK_MINUTES:-60}
       AUDIT_ANCHOR_MINUTES: ${AUDIT_ANCHOR_MINUTES:-60}
       TOKEN_CLEANUP_MINUTES: ${TOKEN_CLEANUP_MINUTES:-60}
+      BEHAVIOUR_ANALYSIS_MINUTES: ${BEHAVIOUR_ANALYSIS_MINUTES:-60}
     secrets:
       - app_db_password
       - record_hmac_key
@@ -150,6 +153,7 @@ services:
     depends_on:
       api:
         condition: service_started
+    restart: unless-stopped
     networks:
       - edge
 

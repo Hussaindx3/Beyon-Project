@@ -62,7 +62,7 @@ does the API start. It is the only service that holds the database administrator
 docker compose run --rm migrate
 # Load the synthetic CSV files from ./data into the staging area
 docker compose exec api python -m app.loader --data /data
-# Check that the API has only the permissions it needs (42 checks)
+# Check that the API has only the permissions it needs (45 checks)
 docker compose exec api python -m app.db_checks
 ```
 
@@ -94,7 +94,7 @@ role is always read from the database. Security events are written to the API lo
 
 ## Roles and permissions
 
-Five roles (Admin, RAN Engineer, Data Analyst, Auditor, Intern) and 21 permissions are
+Five roles (Admin, RAN Engineer, Data Analyst, Auditor, Intern) and 22 permissions are
 defined in `app/permissions.py`, the single source of truth for the RBAC table in
 `docs/design_spec.md`. Every endpoint is protected by one dependency, `require("<permission>")`;
 anything not listed is denied (HTTP 403) and the denial is logged. `GET /auth/me` shows
@@ -283,6 +283,9 @@ The `jobs` container runs these every hour, as `system:jobs`, without anyone sta
 
 - **integrity check** of every trusted record (a change made directly in the database is reported
   in `GET /integrity/alerts` and `GET /security/events`);
+- **behaviour analysis** of the audit log (failed sign-in bursts, password spraying, repeated
+  lockouts, permission probing, separation-of-duties attempts, mutual approvals, night-time
+  actions, findings dismissed in bulk, integrity alarms);
 - **audit chain check and anchor** (a broken chain is logged as an ERROR and never anchored);
 - **clean-up of expired token revocations** (finding F-08). The database refuses to remove the
   revocation of a token that is still valid, so a logged-out token can never come back.
@@ -295,6 +298,17 @@ docker compose logs jobs          # job_finished lines for each run
 For a demo, set `INTEGRITY_CHECK_MINUTES=1` in `.env` and run `docker compose up -d jobs`.
 The container has no port, is not on the proxy network, and holds neither the token key nor the
 administrator password.
+
+## Security behaviour findings and user risk
+
+`POST /security/analyse` (Admin or Auditor; the jobs container also runs it every hour) reads the
+whole audit log and stores new findings (rules in `app/behaviour_rules.yaml`, SB-01 to SB-09).
+`GET /security/findings` lists them and `GET /security/risk` ranks users by risk (Admin and
+Auditor only). Only an **Auditor** may triage a finding (`POST /security/findings/{id}/triage`,
+note required), and never one about themselves.
+
+All services restart by themselves after a reboot (`restart: unless-stopped`); start Docker
+Desktop and wait about a minute.
 
 ## Run the tests
 

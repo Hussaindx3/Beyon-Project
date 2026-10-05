@@ -92,7 +92,8 @@ def test_the_loop_stops_when_docker_asks(db):
 def test_schedule_comes_from_the_settings(monkeypatch):
     monkeypatch.setattr(settings, "integrity_check_minutes", 5)
     found = {job.name: job.minutes for job in default_jobs()}
-    assert found == {"revoked_token_cleanup": 60, "integrity_check": 5, "audit_chain_anchor": 60}
+    assert found == {"revoked_token_cleanup": 60, "integrity_check": 5, "behaviour_analysis": 60,
+                     "audit_chain_anchor": 60}
     assert list(found)[-1] == "audit_chain_anchor"                           # anchors the other jobs' events too
 
 
@@ -128,7 +129,8 @@ def test_a_direct_change_is_found_by_the_scheduled_check_without_anyone_starting
         conn.execute(update(sites).where(sites.c.site_id == target).values(latitude=Decimal("26.000000")))
         conn.commit()
 
-    assert Scheduler(db, default_jobs()).tick() == ["revoked_token_cleanup", "integrity_check", "audit_chain_anchor"]
+    assert Scheduler(db, default_jobs()).tick() == ["revoked_token_cleanup", "integrity_check", "behaviour_analysis",
+                                                    "audit_chain_anchor"]
 
     with db.connect() as conn:
         check = conn.execute(select(integrity_check).order_by(integrity_check.c.check_id.desc())).mappings().first()
@@ -169,6 +171,7 @@ def test_no_account_can_be_named_like_the_scheduler(client, db, people):
 def test_the_jobs_container_is_unreachable_and_holds_only_what_it_needs():
     service = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]["jobs"]
     assert service["command"] == ["python", "-m", "app.jobs"]
+    assert "BEHAVIOUR_ANALYSIS_MINUTES" in service["environment"]
     assert "ports" not in service and service["networks"] == ["backend"]     # no port, not on the proxy network
     assert set(service["secrets"]) == {"app_db_password", "record_hmac_key", "audit_chain_key", "data_encryption_key"}
     assert "jobs_heartbeat" in " ".join(service["healthcheck"]["test"]) and service["restart"] == "unless-stopped"
