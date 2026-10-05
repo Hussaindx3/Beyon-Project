@@ -46,8 +46,10 @@ ZAP_IMAGE = "zaproxy/zap-stable:2.16.1"
 LAB_URL = "https://127.0.0.1:8443"
 ZAP_MINUTES = 10                                    # the active scan stops in time for the 15-minute token
 RISKS = {0: "info", 1: "low", 2: "medium", 3: "high"}
-# ZAP alerts reviewed and accepted, by plugin id, each with its reason (none yet)
-ZAP_ACCEPTED: dict = {}
+# ZAP alerts reviewed and accepted, by plugin id, each with its reason (first scan, 5 Oct)
+ZAP_ACCEPTED: dict = {
+    "100001": "the /exports endpoints return CSV files on purpose (text/csv, step 29), not JSON",
+}
 CHECKS = ["bandit", "packages", "containers", "hardening", "gitleaks"]
 # Capabilities a service may keep: the official database and Nginx images start as root, prepare their
 # folders and then switch to their own user. Every other service keeps none.
