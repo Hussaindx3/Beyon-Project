@@ -101,3 +101,28 @@ def test_the_command_says_what_it_is_doing_and_passes_when_nothing_fails(capsys)
     assert scan.main(["--skip", *scan.CHECKS]) == 0
     assert capsys.readouterr().out.strip().endswith("Overall: PASS")
     assert set(scan.STARTING) == set(scan.CHECKS)
+
+
+def container(service, **host):
+    hardened = {"ReadonlyRootfs": True, "CapDrop": ["ALL"], "CapAdd": None, "SecurityOpt": ["no-new-privileges:true"],
+                "Memory": 536870912, "PidsLimit": 200, "PortBindings": {}}
+    return {"Name": f"/lab-{service}-1", "Config": {"User": "" if service in ("db", "proxy") else "appuser",
+                                                    "Labels": {"com.docker.compose.service": service}},
+            "HostConfig": {**hardened, **host}}
+
+
+def test_the_hardening_check_reads_docker_inspect():
+    good = [container("api"), container("db", CapAdd=["CAP_CHOWN", "CAP_SETUID"]),
+            container("proxy", CapAdd=["NET_BIND_SERVICE"], PortBindings={"443/tcp": [{"HostIp": "127.0.0.1"}]})]
+    result = scan.summarise_hardening(good)
+    assert result.passed and result.summary.startswith("3 containers (api, db, proxy): read-only")
+
+    bad = [container("api", ReadonlyRootfs=False, CapAdd=["NET_RAW"], Memory=0),
+           container("dashboard", PortBindings={"8501/tcp": [{"HostIp": "0.0.0.0"}]}, SecurityOpt=[]),
+           {**container("jobs"), "Config": {"User": "root", "Labels": {"com.docker.compose.service": "jobs"}}}]
+    result = scan.summarise_hardening(bad)
+    assert not result.passed and result.summary == "3 of 3 containers need attention"
+    assert result.details == [
+        "api: its files are writable, unexpected capabilities ['NET_RAW'], no memory limit",
+        "dashboard: no-new-privileges missing, port published on 0.0.0.0",
+        "jobs: runs as root"]

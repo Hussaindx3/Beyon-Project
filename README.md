@@ -365,6 +365,7 @@ docker compose up -d
 | Bandit | Security mistakes in our own Python code (`bandit.yaml`) |
 | pip-audit, files | Known vulnerabilities in every pinned requirement file |
 | pip-audit, running | Known vulnerabilities in the packages actually installed in the `api` and `dashboard` containers |
+| hardening | Every container as Docker runs it: read-only, capabilities dropped, no-new-privileges, memory and process limits, ports only on 127.0.0.1 |
 | gitleaks | Passwords, keys or tokens anywhere in the Git history (in Docker, offline, findings redacted; `.gitleaks.toml`) |
 
 The last line says `Overall: PASS` or `FAIL` with what to fix. A Bandit finding is either fixed or
@@ -401,6 +402,8 @@ python -m venv .venv
 - The dashboard holds no secrets, reads only through the API with the user's token, shares no cache
   between users, renders no raw HTML and runs under its own strict content policy.
 - Exports are always masked, neutralise spreadsheet formulas (CSV injection) and are logged.
+- Every container is read-only, runs without Linux capabilities (the database and Nginx keep only
+  the few their start-up needs), cannot gain new privileges, and has memory and process limits.
 
 The full threat model (data-flow diagram, STRIDE analysis, risk register, open
 findings and requirement-to-test mapping) is in [`docs/threat_model.md`](docs/threat_model.md).

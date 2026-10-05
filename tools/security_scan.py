@@ -8,7 +8,9 @@
 2. pip-audit   known vulnerabilities (PyPI advisory data) in every pinned requirement file ...
 3.             ... and in the packages actually installed in the running api and dashboard containers,
                which include the dependencies that the requirement files do not pin.
-4. gitleaks    secrets anywhere in the Git history, run in Docker with no network and a read-only
+4. hardening   every container of the lab as Docker actually runs it: read-only files, capabilities
+               dropped, no-new-privileges, memory and process limits, ports only on 127.0.0.1.
+5. gitleaks    secrets anywhere in the Git history, run in Docker with no network and a read-only
                copy of the repository; findings are printed redacted (.gitleaks.toml).
 
 The exit code is 0 only when every check that ran passed. Only package names and versions leave
@@ -31,10 +33,17 @@ BANDIT_TARGETS = ["app", "quality", "data_generator", "dashboard", "migrations",
 REQUIREMENT_FILES = ["requirements.txt", "dashboard/requirements.txt", "requirements-dev.txt"]
 SERVICES = ["api", "dashboard"]                         # jobs and migrate run the api image
 GITLEAKS_IMAGE = "zricethezav/gitleaks:v8.18.4"
-CHECKS = ["bandit", "packages", "containers", "gitleaks"]
+CHECKS = ["bandit", "packages", "containers", "hardening", "gitleaks"]
+# Capabilities a service may keep: the official database and Nginx images start as root, prepare their
+# folders and then switch to their own user. Every other service keeps none.
+ALLOWED_CAPABILITIES = {"db": {"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"},
+                        "proxy": {"CHOWN", "SETGID", "SETUID", "NET_BIND_SERVICE"}}
+STARTS_AS_ROOT = {"db", "proxy"}
+PUBLISHED = {"proxy"}
 STARTING = {"bandit": "Bandit on our code (a few seconds)",
             "packages": "pip-audit on the requirement files (about a minute: it resolves every package)",
             "containers": "pip-audit on the running containers",
+            "hardening": "how Docker runs each container",
             "gitleaks": "gitleaks on the Git history (the first run downloads its image)"}
 
 
@@ -148,7 +157,62 @@ def containers() -> Result:
     return Result("pip-audit, running", not findings, summary, findings)
 
 
-# --------------------------------------------------------------------------- 4. gitleaks
+# --------------------------------------------------------------------------- 4. hardening
+
+def container_problems(container: dict) -> tuple:
+    """(service, problems) for one container as `docker inspect` describes it."""
+    service = container.get("Config", {}).get("Labels", {}).get("com.docker.compose.service") or container.get("Name", "?")
+    host = container.get("HostConfig", {})
+    problems = []
+    if not host.get("ReadonlyRootfs"):
+        problems.append("its files are writable")
+    if "ALL" not in [c.upper().removeprefix("CAP_") for c in host.get("CapDrop") or []]:
+        problems.append("capabilities not dropped")
+    extra = {c.upper().removeprefix("CAP_") for c in host.get("CapAdd") or []} - ALLOWED_CAPABILITIES.get(service, set())
+    if extra:
+        problems.append(f"unexpected capabilities {sorted(extra)}")
+    if not any(o.replace("=", ":").startswith("no-new-privileges") for o in host.get("SecurityOpt") or []):
+        problems.append("no-new-privileges missing")
+    if host.get("Privileged"):
+        problems.append("privileged")
+    if not host.get("Memory"):
+        problems.append("no memory limit")
+    if not (host.get("PidsLimit") or 0) > 0:
+        problems.append("no process limit")
+    user = container.get("Config", {}).get("User", "")
+    if service not in STARTS_AS_ROOT and user in ("", "0", "root"):
+        problems.append("runs as root")
+    for bindings in (host.get("PortBindings") or {}).values():
+        for binding in bindings or []:
+            if service not in PUBLISHED or binding.get("HostIp") != "127.0.0.1":
+                problems.append(f"port published on {binding.get('HostIp') or 'every address'}")
+    return service, problems
+
+
+def summarise_hardening(containers: list) -> Result:
+    found = [container_problems(c) for c in containers]
+    bad = [f"{service}: {', '.join(problems)}" for service, problems in found if problems]
+    names = ", ".join(sorted(service for service, _ in found))
+    if bad:
+        return Result("hardening", False, f"{len(bad)} of {len(found)} containers need attention", bad)
+    return Result("hardening", True, f"{len(found)} containers ({names}): read-only, capabilities dropped, "
+                                     f"no-new-privileges, memory and process limits, ports only on 127.0.0.1")
+
+
+def hardening() -> Result:
+    if shutil.which("docker") is None:
+        return Result("hardening", None, "skipped: Docker not found")
+    ids = run(["docker", "compose", "ps", "--all", "--quiet"]).stdout.split()
+    if not ids:
+        return Result("hardening", None, "skipped: start the lab first (docker compose up -d)")
+    proc = run(["docker", "inspect", *ids])
+    try:
+        return summarise_hardening(json.loads(proc.stdout))
+    except ValueError:
+        return Result("hardening", False, "docker inspect did not answer", [proc.stderr.strip()[-300:]])
+
+
+# --------------------------------------------------------------------------- 5. gitleaks
 
 def gitleaks_command(root: Path) -> list:
     return ["docker", "run", "--rm", "--network", "none",
@@ -197,7 +261,8 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--skip", nargs="*", choices=CHECKS, default=[], help="checks to leave out")
     args = parser.parse_args(argv)
-    steps = {"bandit": bandit, "packages": packages, "containers": containers, "gitleaks": gitleaks}
+    steps = {"bandit": bandit, "packages": packages, "containers": containers, "hardening": hardening,
+             "gitleaks": gitleaks}
     results = []
     for name in CHECKS:
         if name not in args.skip:

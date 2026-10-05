@@ -148,3 +148,30 @@ def test_rejected_input_is_logged_without_values(client, caplog):
 def test_server_header_is_disabled_in_the_image():
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
     assert "--no-server-header" in dockerfile
+
+
+# --------------------------------------------------------------------------- container hardening (T-29, SR-16)
+
+def test_every_container_is_read_only_without_capabilities_and_limited():
+    """Step 31: a break-in cannot change the image, gain rights or starve the laptop."""
+    from tools.security_scan import ALLOWED_CAPABILITIES
+    for name, service in compose()["services"].items():
+        assert service["read_only"] is True, f"{name}: its files must be read-only"
+        assert service["cap_drop"] == ["ALL"], name
+        assert set(service.get("cap_add", [])) == ALLOWED_CAPABILITIES.get(name, set()), name
+        assert "no-new-privileges:true" in service["security_opt"], name
+        assert service["mem_limit"] and 0 < service["pids_limit"] <= 500, name
+        assert service["logging"]["options"]["max-size"], f"{name}: logs must be rotated"
+        assert "privileged" not in service and "network_mode" not in service, name
+        for mount in service.get("tmpfs", []):
+            assert "size=" in mount, f"{name}: in-memory folder {mount} needs a size limit"
+
+
+def test_the_only_writable_places_are_the_ones_each_service_needs():
+    services = compose()["services"]
+    folders = {name: {m.split(":", 1)[0] for m in s.get("tmpfs", [])} for name, s in services.items()}
+    assert folders["jobs"] >= {Settings.model_fields["jobs_heartbeat_file"].default.rsplit("/", 1)[0]}
+    assert "uid=10001" in next(m for m in services["jobs"]["tmpfs"] if m.startswith("/run/ran"))
+    assert folders["db"] == {"/var/run/postgresql", "/tmp"} and folders["proxy"] >= {"/var/cache/nginx", "/var/run"}
+    assert services["api"]["volumes"] == ["./data:/data:ro", "anchors:/anchors"]
+    assert "volumes" not in services["dashboard"]
