@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.14 draft, 4 October 2026 (scheduled jobs container; expired token revocations cleaned up, F-08) |
+| **Version** | 0.15 draft, 4 October 2026 (anomaly detection on uploads, risk scores and triage) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Related** | D2 threat model (`docs/threat_model.md`), data dictionary (`docs/data_dictionary.md`) |
 
@@ -31,6 +31,7 @@ This document fixes the design decisions that the remaining build weeks depend o
 | DC-13 | No region-based restrictions: an engineer may work on sites in every region. | Mentor review, 4 Oct: engineers are not responsible for particular regions. Authorisation stays role-based only, which is simpler to test; misuse across regions is still covered by the four-eyes rule and the audit log. |
 | DC-14 | Serial numbers are **encrypted at rest in the API** with AES-256-GCM (`app/field_crypto.py`), not with pgcrypto as first planned. They are encrypted in every table that holds them (raw uploads, correction requests, `core`); CHECK constraints make the database refuse clear text. A new key, `DATA_ENCRYPTION_KEY`, goes to the API and to the `migrate` job, which encrypted the rows already stored (migration `0010`). Integrity seals cover the decrypted content. Coordinates stay masked by role but are not encrypted. New endpoint `GET /sites/{site_id}/equipment`; test case TC-21 added. | pgcrypto runs inside the database server, so the key and the clear values would reach the server with every query and could appear in its activity view and logs (PostgreSQL documentation, pgcrypto "Security Limitations"); in the API the database never sees either. Sealing the content means encrypting stored rows, or rotating the data key later, does not break any seal. Coordinates keep their database range checks and are needed for duplicate-site and (W6) location checks; a mast's position is also physically visible. |
 | DC-15 | A separate **`jobs` container** (`python -m app.jobs`) runs the integrity check, the audit-chain anchoring and the clean-up of expired token revocations every hour (settings `INTEGRITY_CHECK_MINUTES`, `AUDIT_ANCHOR_MINUTES`, `TOKEN_CLEANUP_MINUTES`). It has no port, is only on the `backend` network, acts as `system:jobs` and holds neither the token key nor the administrator password. `ran_app` gets DELETE on `app.revoked_tokens` only, guarded by a trigger (migration `0011`); test case TC-22 added. | Checks that depend on someone clicking are not monitoring: a change made directly in the database must be found even if nobody looks (SR-06, SR-07), and the revocation list must not grow for ever (F-08). A separate container keeps long-running work out of the request path and away from the internet-facing network. |
+| DC-16 | **Anomaly detection compares an upload with the trusted data** before it is published, with eight rule-based detectors in a versioned catalogue (`quality/anomaly_catalogue.yaml`, AN-01 to AN-08). Each finding has a score; a site's risk is the sum, at most 100 (High ≥ 70, Medium ≥ 40). Findings can be triaged as confirmed or false positive (note required, logged). Endpoints are `POST /anomalies/runs` (not `/anomalies/run`, to match `/validation/runs`), `GET /anomalies/runs`, `GET /anomalies`, `POST /anomalies/{id}/triage` and `GET /risk/scores`, with the permissions already in the matrix. Isolation Forest is not used yet. Test case TC-23 added. | Validation rules catch values that are wrong; what a tamperer, a replayed old file or a broken export leaves behind is usually valid but different from what was trusted, so the comparison with `core` is the stronger signal. Rules are explainable to engineers and testable against an answer key, which the D1 decision asked for (rules first, Isolation Forest only if time allows). Triage keeps findings as leads, never as proof (R-S10). |
 
 ---
 
@@ -48,16 +49,16 @@ This document fixes the design decisions that the remaining build weeks depend o
 ### 2.2 Tables
 
 **Built** (see `app/schema.py` and `docs/data_dictionary.md` for every column):
-`staging.load_batch`, six `staging.*` tables, `core.controllers`, `core.sites`, `core.sectors`, `core.cells`, `core.equipment`, `core.transmission` (each with `last_publication_id`: which publication last wrote the record), `app.users`, `app.revoked_tokens`, `app.validation_run`, `app.validation_issue`, `app.correction_request`, `app.publication` (one per published run: who, when, catalogue version and fingerprint, counts, before/after figures) and `app.publication_holdback` (every record not published, with its reasons), `audit.integrity_seal`, `audit.integrity_check` and `audit.integrity_alert` (section 5c), `audit.audit_event` and `audit.chain_anchor` (section 5d).
+`staging.load_batch`, six `staging.*` tables, `core.controllers`, `core.sites`, `core.sectors`, `core.cells`, `core.equipment`, `core.transmission` (each with `last_publication_id`: which publication last wrote the record), `app.users`, `app.revoked_tokens`, `app.validation_run`, `app.validation_issue`, `app.correction_request`, `app.publication` (one per published run: who, when, catalogue version and fingerprint, counts, before/after figures) and `app.publication_holdback` (every record not published, with its reasons), `audit.integrity_seal`, `audit.integrity_check` and `audit.integrity_alert` (section 5c), `audit.audit_event` and `audit.chain_anchor` (section 5d), `app.anomaly_run` and `app.anomaly` (section 5g).
 
-**Planned:** a triage table for security events with risk score and status (W6, anomaly detection).
+**Planned:** risk scores for security behaviour (failed-login bursts, repeated lockouts, unusual approvals) with triage (W6).
 
 ### 2.3 Database roles
 
 | Role | Privileges | Used by | Status |
 |---|---|---|---|
 | `ran_admin` | Superuser; creates schemas, tables and roles | `db` and `migrate` services only | Built |
-| `ran_app` | `staging`: SELECT, INSERT · `core`: SELECT, INSERT, UPDATE · `app`: SELECT, INSERT, UPDATE (no DELETE, no DDL, except DELETE on `revoked_tokens`, where a trigger allows only entries of expired tokens); validation runs and publication records insert-only; issues and corrections may change only their status or decision columns · `audit`: SELECT, INSERT only · 30 s statement timeout | API and `jobs` | Built |
+| `ran_app` | `staging`: SELECT, INSERT · `core`: SELECT, INSERT, UPDATE · `app`: SELECT, INSERT, UPDATE (no DELETE, no DDL, except DELETE on `revoked_tokens`, where a trigger allows only entries of expired tokens); validation runs, publication records and anomaly runs insert-only; issues, corrections and anomaly findings may change only their status, decision or triage columns · `audit`: SELECT, INSERT only · 30 s statement timeout | API and `jobs` | Built |
 | `ran_audit_ro` | SELECT on `audit` only | A separate verification job, if verification is moved out of the API | Optional |
 
 A trigger on every `audit` table rejects UPDATE and DELETE even for a role that was wrongly granted them (defence in depth, SR-07, TC-09).
@@ -177,8 +178,8 @@ The full machine-readable contract is generated by FastAPI at `/openapi.json` (d
 | Audit | `GET /audit/events` (filters: event type, user; 100 per page) | `audit:read` | Built |
 | Audit | `POST /audit/verify-chain` (checks every event and anchor; anchors the head when intact) | `audit:verify_chain` | Built |
 | Security | `GET /security/events` (warnings and errors only) | `security_events:read` | Built |
-| Anomalies | `POST /anomalies/run` | `anomalies:run` | W6 |
-| Anomalies | `GET /anomalies`, `GET /risk/scores` | `anomalies:read`, `risk:read` | W6 |
+| Anomalies | `POST /anomalies/runs` (`{"batch_id": …}`: compare an upload, with its approved corrections, with `core`), `POST /anomalies/{id}/triage` (confirmed, false positive or open; note required) | `anomalies:run` | Built |
+| Anomalies | `GET /anomalies/runs`, `GET /anomalies/runs/{id}`, `GET /anomalies` (filters: detector, status, site; 100 per page), `GET /risk/scores` (sites ranked by risk; false positives excluded) | `anomalies:read`, `risk:read` | Built |
 | Dashboard | `GET /dashboard/quality` | `dashboard:quality` | W6 |
 | Dashboard | `GET /dashboard/security` | `dashboard:security` | W6 |
 | Admin | `GET /admin/users`, `POST /admin/users`, `POST /admin/users/{id}/disable`, `/enable`, `/unlock`, `/reset-password` (random temporary password shown once with its expiry; ends the user's sessions). Passwords set here are temporary (DC-7) | `users:manage` (never on own account for disable and reset) | Built |
@@ -287,6 +288,46 @@ and kept the valid one (which the superuser could not delete either); a site cha
 seconds later was reported by the next scheduled check (`mismatch`, `detected_by = system:jobs`). A check of 14,940
 records took 0.4 s.
 
+## 5g. Anomaly detection (built 4 Oct)
+
+Validation rules find records that are wrong. The detectors find records that are valid but suspicious when an
+upload is compared with the trusted data in `core`:
+
+| ID | Detector | Finds | Score |
+|---|---|---|---|
+| AN-01 | Site moved | Coordinates more than 200 m from the trusted position (a mast does not move) | 80 |
+| AN-02 | Status went backwards | Decommissioned → Active or Planned, Active → Planned | 70 |
+| AN-03 | Serial number on two units | The same serial on two pieces of equipment (checked on decrypted values in memory, because the database cannot check uniqueness of encrypted values) | 90 |
+| AN-04 | Record older than the trusted version | `last_updated` earlier than in `core`: an old export loaded again (replay) | 60 |
+| AN-05 | Site missing from the upload | A trusted site absent from a full export | 70 |
+| AN-06 | Capacity jump | Link capacity changed tenfold or more | 40 |
+| AN-07 | Sectors pointing the same way | Two sectors of one site less than 20° apart | 30 |
+| AN-08 | Mass change | More than 10% of the trusted sites changed key fields in one upload (one finding about the upload) | 90 |
+
+A site's risk is the sum of the scores of its open and confirmed findings, at most 100: **High** from 70, **Medium**
+from 40. Findings never contain coordinates or serial numbers, so every role allowed to read them can see them.
+
+**Evaluation.** `python -m data_generator.drift` makes "next month's export" from the published one: 82 suspicious
+changes (X1–X7) and 121 normal changes that must not be flagged (survey corrections under 200 m, go-lives, routine
+updates, capacity upgrades, re-aiming by a few degrees), with an answer key; `--mass-change` makes a bulk
+decommissioning instead. `python -m quality.anomaly_eval` scores the detectors.
+
+| Result (seed-42 data, 1,000 sites) | Value |
+|---|---|
+| Injected anomalies found (recall) | 82 / 82 (100%) |
+| Findings that were real (precision) | 82 / 82 (100%) |
+| Normal changes flagged by mistake | 0 / 121 |
+| Bulk decommissioning of 15% of sites | Found by AN-08 only |
+
+**First result** (PostgreSQL, 4 Oct): the run through the API compared 16,367 uploaded records with `core` in 0.44 s
+and returned exactly the 82 findings of the answer key (52 sites High, 20 Medium, 10 Low). Marking a finding as a false
+positive lowered its site's risk at once; the Auditor could read but not triage; every run and triage decision is in
+the audit chain.
+
+**Limit:** the injected anomalies were designed together with the detectors, so the perfect scores show that each
+detector does what it specifies, not how it would perform on real Batelco data. The thresholds (200 m, tenfold, 20°,
+10%) are starting points to be tuned with the mentor; that is why they live in the catalogue, not in the code.
+
 ## 6. Test plan
 
 ### 6.1 Test levels
@@ -300,7 +341,7 @@ records took 0.4 s.
 | Security abuse cases | TC-01 to TC-20 below | pytest, SQL scripts | `tests/`, Docker lab |
 | Static and dependency scans | Code patterns, known vulnerable packages, secrets in Git | Bandit, pip-audit, gitleaks | W7 |
 | Dynamic scan | Baseline and active scan of the local API only | OWASP ZAP | W7 |
-| Anomaly evaluation | Precision, recall, F1 on labelled data | scikit-learn metrics | W6 |
+| Anomaly evaluation | Precision, recall, F1 on labelled data, and false alarms on normal changes | `quality/anomaly_eval.py` with the answer key from `data_generator/drift.py` | Built |
 | Performance | p95 latency, validation of 10,000 records | pytest-benchmark | W7 |
 | User acceptance | Usefulness and clarity of findings for RAN engineers | Feedback form | W8 |
 
@@ -330,8 +371,9 @@ records took 0.4 s.
 | **TC-20** | Publish a raw run, a run reviewed before more corrections were approved or the rules changed, or the same run twice | 422 or 409; refusal logged | ✅ `test_only_a_reviewed_up_to_date_run_can_be_published` |
 | **TC-21** | Read serial numbers straight from the database; write one in clear text; copy a ciphertext to another record or swap a correction's old and proposed value | Only ciphertext is stored; clear text refused by the database; moved or swapped values detected (`mismatch`, 409) and logged | ✅ `tests/test_encryption.py` (12 tests); `db_checks` 36/36; live check on PostgreSQL |
 | **TC-22** | Change a trusted record directly in the database and let nobody start a check; break the audit chain; try to remove the revocation of a token that is still valid | Found by the next scheduled check (`system:jobs`) and listed in the security events; broken chain logged as ERROR and not anchored; removal refused by the database, also for the superuser | ✅ `tests/test_jobs.py` (10 tests); `db_checks` 39/39; live check on PostgreSQL |
+| **TC-23** | Upload next month's export with suspicious and normal changes; triage a finding as a false positive; try to rewrite or delete a finding | Every injected anomaly found, no normal change flagged; the site's risk drops after triage, which is logged; rewriting or deleting a finding is refused by the database | ✅ `tests/test_anomalies.py` (17 tests); `db_checks` 42/42; live check on PostgreSQL |
 
-**Summary:** 19 passing, 3 partly, 0 planned. 204 automated tests pass today.
+**Summary:** 20 passing, 3 partly, 0 planned. 221 automated tests pass today.
 
 ### 6.3 Entry and exit criteria
 

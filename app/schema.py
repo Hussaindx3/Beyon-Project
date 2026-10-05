@@ -323,6 +323,51 @@ publication_holdback = Table(
 )
 
 
+# Anomaly detection (W6): an upload compared with the trusted data. Runs and findings are
+# insert-only for the API; a finding may change only its triage columns (confirmed or false
+# positive, by whom, when and why), so the original finding is never rewritten.
+anomaly_run = Table(
+    "anomaly_run", metadata,
+    Column("run_id", BigId, Identity(), primary_key=True),
+    Column("batch_id", BigInteger, ForeignKey(f"{STAGING}.load_batch.batch_id"), nullable=False),
+    Column("started_by", String(50), nullable=False),
+    Column("started_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
+    Column("catalogue_version", String(20), nullable=False),
+    Column("catalogue_sha256", String(64), nullable=False),
+    Column("corrections_applied", Integer, nullable=False),
+    Column("records_compared", Integer, nullable=False),
+    Column("anomaly_count", Integer, nullable=False),
+    Column("by_detector", JSON, nullable=False),            # {detector_id: count}
+    Column("sites_high", Integer, nullable=False),
+    Column("sites_medium", Integer, nullable=False),
+    Column("sites_low", Integer, nullable=False),
+    Column("batch_flags", Integer, nullable=False),         # findings about the upload as a whole
+    schema=APP,
+)
+
+anomaly = Table(
+    "anomaly", metadata,
+    Column("anomaly_id", BigId, Identity(), primary_key=True),
+    Column("run_id", BigInteger, ForeignKey(f"{APP}.anomaly_run.run_id"), nullable=False),
+    Column("detector_id", String(10), nullable=False),
+    Column("detector_name", String(60), nullable=False),
+    Column("score", SmallInteger, nullable=False),
+    Column("table_name", String(20), nullable=False),
+    Column("record_id", Text, nullable=False),
+    Column("site_id", Text),
+    Column("related_id", Text, nullable=False, server_default=""),
+    Column("message", Text, nullable=False),               # never coordinates or serial numbers
+    Column("status", String(20), nullable=False, server_default="open"),
+    Column("triaged_by", String(50)),
+    Column("triaged_at", DateTime(timezone=True)),
+    Column("triage_note", Text),
+    CheckConstraint("status IN ('open', 'confirmed', 'false_positive')", name="ck_anomaly_status"),
+    CheckConstraint("score BETWEEN 1 AND 100", name="ck_anomaly_score"),
+    Index("ix_anomaly_run_detector", "run_id", "detector_id"),
+    schema=APP,
+)
+
+
 # --------------------------------------------------------------------------- audit (evidence)
 # Append-only for the API: INSERT and SELECT only, and a trigger refuses UPDATE, DELETE and
 # TRUNCATE even for an account that was given more rights by mistake (SoD-3, SR-07).

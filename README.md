@@ -62,7 +62,7 @@ does the API start. It is the only service that holds the database administrator
 docker compose run --rm migrate
 # Load the synthetic CSV files from ./data into the staging area
 docker compose exec api python -m app.loader --data /data
-# Check that the API has only the permissions it needs (39 checks)
+# Check that the API has only the permissions it needs (42 checks)
 docker compose exec api python -m app.db_checks
 ```
 
@@ -254,6 +254,28 @@ is stored in `audit.audit_event`, each chained to the one before it with HMAC-SH
   re-ordered event, or events cut off the end, are reported with the exact event ID. When
   the chain is intact, its head is anchored in the database and in a file on the separate
   `anchors` volume.
+
+## Anomaly detection and risk scores
+
+Validation rules find values that are wrong. Anomaly detection finds changes that look valid but
+are suspicious when an upload is compared with the trusted data: a mast that moved, a site brought
+back from decommissioning, one serial number on two units, an old file loaded again, sites that
+vanished, a tenfold capacity jump, sectors pointing the same way, or a mass change. The detectors
+and their thresholds are in `quality/anomaly_catalogue.yaml` (AN-01 to AN-08).
+
+```powershell
+# 1. Make "next month's export" with anomalies and normal changes, and score the detectors offline
+python -m data_generator.drift              # writes data/next/ and its answer key
+python -m quality.anomaly_eval              # precision, recall, F1 -> data/next/anomaly_report.md
+# 2. Load it into the lab (after data/ was published) and check it through the API
+docker compose exec api python -m app.loader --data /data/next
+```
+
+In `/docs` (Engineer or Analyst): `POST /anomalies/runs` with `{"batch_id": <new batch>}`, then
+`GET /anomalies?run_id=<id>` for the findings and `GET /risk/scores?run_id=<id>` for the sites
+ranked by risk (High from 70). A finding is a lead, not proof: `POST /anomalies/{id}/triage` marks
+it `confirmed` or `false_positive` with a note, and false positives stop counting towards risk.
+Auditors can read everything but not triage.
 
 ## Scheduled jobs (checks that run by themselves)
 

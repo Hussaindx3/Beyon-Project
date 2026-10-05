@@ -108,7 +108,25 @@ should be adjusted to match what engineers see in practice.
 
 ---
 
-## 8. Mentor review (4 October 2026)
+## 8. Anomalies injected on purpose ("next month's export")
+
+`python -m data_generator.drift` copies the published export and changes some records in ways that are valid but
+suspicious, plus normal everyday changes that must not be flagged. Only records without an injected data-quality error
+are changed, one change per record, all listed in `anomaly_truth.csv`.
+
+| # | Change | Rate | Detector |
+|---|---|---|---|
+| X1 | Site moved 0.5–3 km | 1% of sites | AN-01 |
+| X2 | Decommissioned site set back to Active | 1% of sites | AN-02 |
+| X3 | Equipment given another unit's serial number | 0.5% of equipment | AN-03 |
+| X4 | Site record 30–400 days older than the trusted one | 1% of sites | AN-04 |
+| X5 | Site removed with everything attached to it | 0.5% of sites | AN-05 |
+| X6 | Link capacity changed tenfold or more | 1% of links | AN-06 |
+| X7 | Second sector re-aimed within 10° of the first | 1% of sites | AN-07 |
+| X8 | 15% of active sites decommissioned in one upload (`--mass-change` only) | once | AN-08 |
+| B1–B5 | Normal: survey corrections of 20–150 m, go-lives, routine updates, capacity upgrades, re-aiming by 1–5° | 1–5% | none |
+
+## 9. Mentor review (4 October 2026)
 
 The four questions of draft v0.1 were sent to the industry mentor. His answers, and what they mean for the
 synthetic data:
