@@ -512,7 +512,7 @@ changes.
 | **TC-28** | Start the lab and inspect every container as Docker runs it (the hardening check of `python -m tools.security_scan`); try to write a file inside the API container | All six containers read-only, all capabilities dropped (db and proxy keep only the named ones), `no-new-privileges`, memory and process limits; only the proxy publishes ports, on 127.0.0.1; the write is refused (read-only file system) | ✅ Laptop, 5 Oct: `[PASS] hardening 6 containers ...`; `touch /app/hacked.txt` → `Read-only file system`; all services healthy; 277 tests pass |
 | **TC-29** | Upload sites with missing access or landlord details and a wrong phone format; read a site as each role; read the database directly; propose a phone correction as an Analyst and as an Engineer | VR-11 to VR-13 find every gap without repeating a value; Engineer sees full details, others `(provided)` and `****1234`, Intern nothing; the database holds only ciphertext and refuses clear text; only the Engineer may propose the change, and it is stored encrypted | ✅ `tests/test_site_details.py` (5 tests), `tests/test_rules.py`; `db_checks` 47/47 on PostgreSQL; seals made before migration `0014` still verified (14,940 of 14,940) |
 
-**Summary:** 29 passing, 0 partly, 0 planned. 291 automated tests pass today (three of them need Nginx or Streamlit on the machine and are skipped otherwise).
+**Summary:** 29 passing, 0 partly, 0 planned. 292 automated tests pass today (three of them need Nginx or Streamlit on the machine and are skipped otherwise).
 
 ### 6.3 Entry and exit criteria
 
