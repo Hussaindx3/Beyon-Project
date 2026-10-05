@@ -33,7 +33,7 @@ def test_only_the_proxy_is_published_and_only_on_this_laptop():
 def test_networks_keep_the_proxy_away_from_the_database():
     nets = {name: set(svc.get("networks", [])) for name, svc in services().items()}
     assert nets == {"db": {"backend"}, "migrate": {"backend"}, "jobs": {"backend"}, "api": {"edge", "backend"},
-                    "proxy": {"edge"}}
+                    "proxy": {"edge"}, "dashboard": {"edge"}}
     compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
     assert compose["networks"]["backend"]["internal"] is True          # no internet for the database
 
@@ -86,6 +86,7 @@ def test_nginx_accepts_the_configuration(tmp_path):
     for name, text in SNIPPETS.items():
         (tmp_path / "snippets" / name).write_text(text)
     conf = (NGINX.replace("server api:8000;", "server 127.0.0.1:8000;")
+            .replace("server dashboard:8501;", "server 127.0.0.1:8501;")
             .replace("/run/secrets/", f"{tmp_path}/tls/").replace("/etc/nginx/snippets", f"{tmp_path}/snippets"))
     (tmp_path / "default.conf").write_text(conf)
     (tmp_path / "nginx.conf").write_text(f"pid {tmp_path}/nginx.pid; error_log {tmp_path}/error.log;\n"

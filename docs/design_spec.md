@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.16 draft, 5 October 2026 (behaviour analysis of the audit log, user risk, Auditor triage) |
+| **Version** | 0.17 draft, 5 October 2026 (role-based dashboard) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Related** | D2 threat model (`docs/threat_model.md`), data dictionary (`docs/data_dictionary.md`) |
 
@@ -33,6 +33,7 @@ This document fixes the design decisions that the remaining build weeks depend o
 | DC-15 | A separate **`jobs` container** (`python -m app.jobs`) runs the integrity check, the audit-chain anchoring and the clean-up of expired token revocations every hour (settings `INTEGRITY_CHECK_MINUTES`, `AUDIT_ANCHOR_MINUTES`, `TOKEN_CLEANUP_MINUTES`). It has no port, is only on the `backend` network, acts as `system:jobs` and holds neither the token key nor the administrator password. `ran_app` gets DELETE on `app.revoked_tokens` only, guarded by a trigger (migration `0011`); test case TC-22 added. | Checks that depend on someone clicking are not monitoring: a change made directly in the database must be found even if nobody looks (SR-06, SR-07), and the revocation list must not grow for ever (F-08). A separate container keeps long-running work out of the request path and away from the internet-facing network. |
 | DC-16 | **Anomaly detection compares an upload with the trusted data** before it is published, with eight rule-based detectors in a versioned catalogue (`quality/anomaly_catalogue.yaml`, AN-01 to AN-08). Each finding has a score; a site's risk is the sum, at most 100 (High ≥ 70, Medium ≥ 40). Findings can be triaged as confirmed or false positive (note required, logged). Endpoints are `POST /anomalies/runs` (not `/anomalies/run`, to match `/validation/runs`), `GET /anomalies/runs`, `GET /anomalies`, `POST /anomalies/{id}/triage` and `GET /risk/scores`, with the permissions already in the matrix. Isolation Forest is not used yet. Test case TC-23 added. | Validation rules catch values that are wrong; what a tamperer, a replayed old file or a broken export leaves behind is usually valid but different from what was trusted, so the comparison with `core` is the stronger signal. Rules are explainable to engineers and testable against an answer key, which the D1 decision asked for (rules first, Isolation Forest only if time allows). Triage keeps findings as leads, never as proof (R-S10). |
 | DC-17 | **Behaviour analysis of the audit log**: nine detectors (`app/behaviour_rules.yaml`, SB-01 to SB-09) read the whole hash-chained log and store findings in `app.security_finding` (unique fingerprint, so a finding is never stored twice); the jobs container runs it every hour. Per-user risk (sum of scores of the last 30 days, at most 100) is visible to Admins and Auditors only. A new permission, `security_findings:triage`, is held by the **Auditor only**, never for a finding about themselves (SoD-6). All services restart by themselves (`restart: unless-stopped`). Test case TC-24 added. | Each event is harmless on its own; the risk is in the pattern (a burst, a pair, the time of day). Reading the whole chained log keeps the analysis deterministic and tamper-evident. Triage by an independent role keeps people from clearing their own record (R-S10); after a reboot on 5 Oct the API stayed down until started by hand, hence the restart policy. |
+| DC-18 | **The dashboard is a separate Streamlit container that reads the existing API endpoints with the user's own token** (section 5i), instead of two new endpoints `GET /dashboard/quality` and `GET /dashboard/security`. `dashboard:quality` and `dashboard:security` now decide which pages are offered; what each page may read is still decided by the API, endpoint by endpoint. The container has no secret, no volume, no published port and no route to the database; Nginx serves it at `/dashboard/` with its own content policy. Test case TC-25 added. | Two summary endpoints would have repeated permissions, masking and logging that the API already enforces and tests, and would have needed their own tests. Reading the same endpoints as any other client means the dashboard can never show more than its user may see, and a compromised dashboard gains nothing it could not get with that user's token. |
 
 ---
 
@@ -52,7 +53,7 @@ This document fixes the design decisions that the remaining build weeks depend o
 **Built** (see `app/schema.py` and `docs/data_dictionary.md` for every column):
 `staging.load_batch`, six `staging.*` tables, `core.controllers`, `core.sites`, `core.sectors`, `core.cells`, `core.equipment`, `core.transmission` (each with `last_publication_id`: which publication last wrote the record), `app.users`, `app.revoked_tokens`, `app.validation_run`, `app.validation_issue`, `app.correction_request`, `app.publication` (one per published run: who, when, catalogue version and fingerprint, counts, before/after figures) and `app.publication_holdback` (every record not published, with its reasons), `audit.integrity_seal`, `audit.integrity_check` and `audit.integrity_alert` (section 5c), `audit.audit_event` and `audit.chain_anchor` (section 5d), `app.anomaly_run` and `app.anomaly` (section 5g), `app.security_finding` (section 5h).
 
-**Planned:** none for W6 data storage; the dashboard (W6) reads through the API.
+**Planned:** none. The dashboard (section 5i) stores nothing; it reads through the API.
 
 ### 2.3 Database roles
 
@@ -185,8 +186,7 @@ The full machine-readable contract is generated by FastAPI at `/openapi.json` (d
 | Security | `POST /security/findings/{id}/triage` (confirmed, false positive or open; note required; never about yourself) | `security_findings:triage` | Built |
 | Anomalies | `POST /anomalies/runs` (`{"batch_id": …}`: compare an upload, with its approved corrections, with `core`), `POST /anomalies/{id}/triage` (confirmed, false positive or open; note required) | `anomalies:run` | Built |
 | Anomalies | `GET /anomalies/runs`, `GET /anomalies/runs/{id}`, `GET /anomalies` (filters: detector, status, site; 100 per page), `GET /risk/scores` (sites ranked by risk; false positives excluded) | `anomalies:read`, `risk:read` | Built |
-| Dashboard | `GET /dashboard/quality` | `dashboard:quality` | W6 |
-| Dashboard | `GET /dashboard/security` | `dashboard:security` | W6 |
+| Dashboard | No endpoints of its own (DC-18): the pages at `/dashboard/` read the endpoints above with the user's token. `dashboard:quality` offers the Data quality page, `dashboard:security` the Security page; the anomaly page needs `anomalies:read` | Those of the endpoints it reads | Built (5 Oct) |
 | Admin | `GET /admin/users`, `POST /admin/users`, `POST /admin/users/{id}/disable`, `/enable`, `/unlock`, `/reset-password` (random temporary password shown once with its expiry; ends the user's sessions). Passwords set here are temporary (DC-7) | `users:manage` (never on own account for disable and reset) | Built |
 | Admin | `PATCH /admin/users/{id}/role` | `users:change_role` (not own) | Built |
 
@@ -363,6 +363,47 @@ approve one's own correction, made through the API, were all found by one analys
 with the integrity alarms of earlier tamper tests; a second run added nothing; an engineer could not read user
 risk; the Auditor's triage was logged.
 
+## 5i. Dashboard (built 5 Oct)
+
+A Streamlit application (`dashboard/`) in its own container, served by Nginx at
+`https://127.0.0.1:8443/dashboard/`. It is a client of the API like `/docs` or a script: sign-in goes to
+`POST /auth/login` (same lockout, rate limit and logging), and every page calls the API with the signed-in user's
+token.
+
+| Page | Offered with | What it shows (each from the API endpoint that already enforces it) |
+|---|---|---|
+| Data quality | `dashboard:quality` (all roles) | Published sites by region and status (`GET /sites`); with `validation:read`: the latest publication's before/after figures and the latest validation runs |
+| Anomalies and site risk | `anomalies:read` (Engineer, Analyst, Auditor) | One anomaly run: findings by detector, the sites with the highest risk (`risk:read`), the findings; triage form with `anomalies:run` |
+| Security | `dashboard:security` (Admin, Auditor) | User risk, behaviour findings by detector and status, integrity checks (`integrity:read_alerts`), recent warnings; analyse button; triage form for the Auditor only (`security_findings:triage`); chain verification (`audit:verify_chain`) |
+
+Security rules of the dashboard:
+
+* **No secrets and no database.** The container gets no Docker secret, no volume and no port, and is only on the
+  `edge` network, so it cannot reach PostgreSQL. It runs as a non-root user (uid 10002).
+* **The API decides.** Pages are offered by permission only so that nobody sees an empty page; a hidden page is never
+  the protection. If a page asks for something the role may not read, the API answers 403 and the page says so.
+* **The token stays on the server.** It is kept in the server-side session of one browser tab, never in a cookie or
+  in the browser's storage; refreshing the page or closing the tab ends the dashboard session, and *Sign out*
+  revokes the token. A temporary password must be changed in the dashboard before any page opens.
+* **Nothing is shared between users.** No Streamlit cache (`st.cache_data`, `st.cache_resource`) is used, so one
+  person's answers can never be served to another.
+* **No markup from data.** Everything is shown with metrics, tables and charts, never raw HTML, so a site name,
+  note or message cannot inject a script. Text that a spreadsheet would run as a formula is shown with a leading
+  apostrophe, and table downloads are switched off (exports will come from the API, step 29).
+* **Strict content policy.** Scripts only from the dashboard itself plus one inline line of Streamlit pinned by its
+  SHA-256 hash; no `unsafe-inline` or `unsafe-eval` for scripts, no outside fonts or icons, no framing, no plug-ins.
+  Inline styles are allowed because Streamlit's components need them (styles cannot run code). Streamlit's XSRF
+  protection is on, error details and usage statistics are off.
+* **Each person still counts separately.** Nginx overwrites `X-Forwarded-For` with the browser's address; the
+  dashboard passes that address to the API, so the per-client login limit and the security log see the person,
+  not the dashboard.
+* **Readable charts.** One colour for a single series; risk levels in fixed status colours (High red, Medium amber,
+  Low green), always with the level written beside the bar; all times in Bahrain time.
+
+**First result** (5 Oct, through Nginx with the real content policy, in a browser): the Auditor saw three pages, an
+Engineer two (quality and anomalies), the Admin two (quality and security) and an Intern one; a temporary password had to be
+changed first and the change was logged; signing out revoked the token; the browser reported no blocked script.
+
 ## 6. Test plan
 
 ### 6.1 Test levels
@@ -408,8 +449,9 @@ risk; the Auditor's triage was logged.
 | **TC-22** | Change a trusted record directly in the database and let nobody start a check; break the audit chain; try to remove the revocation of a token that is still valid | Found by the next scheduled check (`system:jobs`) and listed in the security events; broken chain logged as ERROR and not anchored; removal refused by the database, also for the superuser | ✅ `tests/test_jobs.py` (10 tests); `db_checks` 39/39; live check on PostgreSQL |
 | **TC-23** | Upload next month's export with suspicious and normal changes; triage a finding as a false positive; try to rewrite or delete a finding | Every injected anomaly found, no normal change flagged; the site's risk drops after triage, which is logged; rewriting or deleting a finding is refused by the database | ✅ `tests/test_anomalies.py` (17 tests); `db_checks` 42/42; live check on PostgreSQL |
 | **TC-24** | Fail five sign-ins, probe forbidden endpoints, try to approve one's own correction; run the analysis twice; triage a finding as Admin, as the Auditor, and as the Auditor about themselves | Each pattern becomes one finding with the right subject; the second run adds nothing; only the Auditor may triage, never a finding about themselves (403, logged; database refuses too); user risk hidden from engineers | ✅ `tests/test_behaviour.py` (13 tests); `db_checks` 45/45; live check on PostgreSQL |
+| **TC-25** | Sign in to the dashboard as each role; read another role's page through the API with the dashboard's client; reuse the token after *Sign out*; put formula text in the data; load the page with the browser's script checks | Each role is offered only its pages and the API refuses the rest (403); the old token is refused (401); formula text shown neutralised; no script outside the policy runs, nothing is cached across users, the container holds no secret | ✅ `tests/test_dashboard.py` (13 tests); live check in a browser through Nginx |
 
-**Summary:** 21 passing, 3 partly, 0 planned. 234 automated tests pass today.
+**Summary:** 22 passing, 3 partly, 0 planned. 247 automated tests pass today (two of them need Nginx or Streamlit on the machine and are skipped otherwise).
 
 ### 6.3 Entry and exit criteria
 

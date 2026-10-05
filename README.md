@@ -11,10 +11,11 @@ Senior Project (CLP), Bahrain Polytechnic, with Batelco (Beyon).
 | Path | Purpose |
 |------|---------|
 | `app/` | FastAPI application (API, settings, database connection) |
+| `dashboard/` | Streamlit dashboard (role-based pages that read the API with the user's token) |
 | `data_generator/` | Synthetic RAN data generator |
 | `tests/` | Automated tests (pytest) |
 | `docs/` | Work log and project documents |
-| `docker-compose.yml` | Starts PostgreSQL and the API together |
+| `docker-compose.yml` | Starts PostgreSQL, the API, the jobs, the dashboard and Nginx together |
 | `Dockerfile` | Builds the API image (Python 3.12, non-root user) |
 | `.env.example` | Template for local settings; copy it to `.env` |
 
@@ -48,6 +49,7 @@ Then open:
 - https://127.0.0.1:8443/health  → `{"status":"ok"}`
 - https://127.0.0.1:8443/health/db  → `{"database":"ok"}`
 - https://127.0.0.1:8443/docs  → interactive API documentation
+- https://127.0.0.1:8443/dashboard/  → the dashboard (sign in with your lab account)
 
 Stop with `Ctrl + C`, or `docker compose down` from another terminal.
 
@@ -310,6 +312,22 @@ note required), and never one about themselves.
 All services restart by themselves after a reboot (`restart: unless-stopped`); start Docker
 Desktop and wait about a minute.
 
+## Dashboard
+
+`https://127.0.0.1:8443/dashboard/` shows the pages your role may see:
+
+| Page | Roles | Shows |
+|---|---|---|
+| Data quality | All | Published sites by region and status; for Engineers, Analysts and Auditors also the latest publication (before/after cleaning) and validation runs |
+| Anomalies and site risk | Engineer, Analyst, Auditor | Findings of an anomaly run by detector, the sites with the highest risk, the findings table; Engineers can triage |
+| Security | Admin, Auditor | User risk, behaviour findings, integrity checks, recent warnings; only the Auditor can triage; chain verification |
+
+The dashboard is only a client of the API: it signs in through `POST /auth/login` and reads every
+page with **your own token**, so it shows exactly what the API allows your role, masked the same way.
+It has no password, key or database access of its own. The token stays on the server for that
+browser tab only: **refreshing the page signs you out of the dashboard**, and *Sign out* revokes the
+token. A temporary password must be changed there first. Table downloads are switched off.
+
 ## Run the tests
 
 ```powershell
@@ -336,6 +354,8 @@ python -m venv .venv
   database refuses them in clear text.
 - Integrity and audit-chain checks run every hour by themselves (`jobs` container), and expired
   token revocations are cleaned up without ever allowing a valid one to be removed.
+- The dashboard holds no secrets, reads only through the API with the user's token, shares no cache
+  between users, renders no raw HTML and runs under its own strict content policy.
 
 The full threat model (data-flow diagram, STRIDE analysis, risk register, open
 findings and requirement-to-test mapping) is in [`docs/threat_model.md`](docs/threat_model.md).

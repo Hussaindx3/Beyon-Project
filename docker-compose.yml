@@ -19,7 +19,7 @@
 # (a key added later, without .env:           python -m app.make_secrets --add-key data_encryption_key)
 # and the lab certificate with:               python -m app.make_cert
 #
-# Networks: "edge" connects the proxy and the API; "backend" connects the API, the
+# Networks: "edge" connects the proxy, the API and the dashboard; "backend" connects the API, the
 # database, the migration job and the scheduled jobs, and has no internet access. The proxy cannot reach
 # the database, and the database cannot reach the internet.
 services:
@@ -137,6 +137,25 @@ services:
     networks:
       - backend
 
+  # Dashboard (Streamlit, dashboard/): role-based pages served at https://127.0.0.1:8443/dashboard/.
+  # It holds no password, key or database account: it calls the API with each user's own token.
+  dashboard:
+    build: ./dashboard
+    environment:
+      DASHBOARD_API_URL: http://api:8000
+    depends_on:
+      api:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/dashboard/_stcore/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    restart: unless-stopped
+    networks:
+      - edge
+
   # Nginx: the only door into the lab. HTTPS with security headers; http:// only redirects.
   proxy:
     image: nginx:1.27-alpine
@@ -152,6 +171,8 @@ services:
       - tls_key
     depends_on:
       api:
+        condition: service_started
+      dashboard:
         condition: service_started
     restart: unless-stopped
     networks:
