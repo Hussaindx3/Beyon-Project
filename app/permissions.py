@@ -37,6 +37,8 @@ PERMISSIONS: dict[str, frozenset] = {
     "anomalies:run":         frozenset({ENGINEER, ANALYST}),
     "anomalies:read":        frozenset({ENGINEER, ANALYST, AUDITOR}),
     "risk:read":             frozenset({ENGINEER, ANALYST, AUDITOR}),
+    # Exports (always masked; the read permission of the data is needed as well)
+    "data:export":           frozenset({ENGINEER, ANALYST, AUDITOR}),
     # Dashboards
     "dashboard:quality":     EVERYONE,
     "dashboard:security":    frozenset({ADMIN, AUDITOR}),

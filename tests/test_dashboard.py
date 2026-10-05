@@ -45,6 +45,9 @@ def test_formula_text_is_neutralised_and_times_are_local():
                       ["name", "note", "plain", "count", "occurred_at"])
     assert rows == [{"name": "'=HYPERLINK(\"http://x\")", "note": "'+1", "plain": "Seef 1", "count": 3,
                      "occurred_at": "2026-10-05 09:17"}]
+    shown = logic.rows([{"triaged_by": None, "score": None}, {"triaged_by": "eng1", "score": 90}],
+                       ["triaged_by", "score"])
+    assert shown == [{"triaged_by": "", "score": None}, {"triaged_by": "eng1", "score": 90}]   # no "None" text
 
 
 # --------------------------------------------------------------------------- through the real API
@@ -63,6 +66,13 @@ def test_every_page_reads_the_api_as_the_user_and_the_api_decides(client, db, pe
     view = logic.security_view(auditor)
     assert {"risks", "findings", "events", "checks"} <= set(view)
     assert auditor.me["role"] == "Auditor" and auditor.can("security_findings:triage")
+
+
+def test_files_come_from_the_api_export_as_the_user(client, db, people):
+    data = signed_in(db, "eng1").download("/exports/sites", region="Capital")
+    assert data.startswith("\ufeff".encode()) and data.decode("utf-8").splitlines()[0].startswith("\ufeffsite_id,")
+    with pytest.raises(NotAllowed):
+        signed_in(db, "intern1").download("/exports/sites")                  # no data:export for interns
 
 
 def test_sign_in_errors_are_generic_and_a_revoked_session_ends(client, db, people):
@@ -128,6 +138,7 @@ def test_no_user_data_is_cached_across_sessions_and_no_raw_html_is_rendered():
 class FakeApi:
     def __init__(self, role: str):
         self.me = {"username": "someone", "role": role, "permissions": permissions_of(role)}
+        self.downloads = []
 
     def can(self, permission: str) -> bool:
         return permission in self.me["permissions"]
@@ -135,7 +146,13 @@ class FakeApi:
     def get(self, path: str, **params):
         if path == "/sites":
             return {"total": 7, "items": []}
+        if path in ("/validation/runs", "/publications") and self.can("validation:read"):
+            return []
         raise NotAllowed(403, "Not allowed")
+
+    def download(self, path: str, **params) -> bytes:
+        self.downloads.append(path)
+        return "\ufeffsite_id\r\n".encode()
 
 
 def test_sign_in_page_and_an_interns_view():
@@ -151,3 +168,16 @@ def test_sign_in_page_and_an_interns_view():
     assert not page.exception and [t.value for t in page.title] == ["Data quality"]
     assert page.metric[0].value == "28"                                        # 7 sites in each of 4 regions
     assert any("shown to engineers, analysts and auditors" in c.value for c in page.caption)
+    assert not [b for b in page.button if b.label.startswith("Prepare")]           # interns export nothing
+
+
+def test_an_engineer_prepares_an_export_from_the_api():
+    testing = pytest.importorskip("streamlit.testing.v1")
+    page = testing.AppTest.from_file(str(DASHBOARD / "app.py"), default_timeout=30)
+    fake = FakeApi("RAN Engineer")
+    page.session_state["api"] = fake
+    page.run()
+    labels = [b.label for b in page.button]
+    assert "Prepare published sites" in labels and "Prepare equipment" in labels
+    page.button(key="export-sites").click().run()
+    assert not page.exception and fake.downloads == ["/exports/sites"]           # the file came from the API

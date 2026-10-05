@@ -53,6 +53,13 @@ Then open:
 
 Stop with `Ctrl + C`, or `docker compose down` from another terminal.
 
+**After a `git pull` that changed anything in `nginx/`**, restart the proxy so it reads the new
+settings (Nginx reads them only when it starts, and `--build` does not restart it):
+
+```powershell
+docker compose up -d --force-recreate proxy
+```
+
 ## Set up the database (tables, roles, data)
 
 Tables and the limited application account are created **automatically**: when the lab
@@ -326,7 +333,24 @@ The dashboard is only a client of the API: it signs in through `POST /auth/login
 page with **your own token**, so it shows exactly what the API allows your role, masked the same way.
 It has no password, key or database access of its own. The token stays on the server for that
 browser tab only: **refreshing the page signs you out of the dashboard**, and *Sign out* revokes the
-token. A temporary password must be changed there first. Table downloads are switched off.
+token. A temporary password must be changed there first. Streamlit's own table downloads are
+switched off; the *Prepare … / Download …* buttons fetch files from the API's exports instead.
+
+## Exports (CSV)
+
+| Export | What it contains |
+|---|---|
+| `GET /exports/sites` (filters: `region`, `status`) | Published sites, coordinates to 2 decimals, integrity status |
+| `GET /exports/equipment` (filter: `region`) | Published equipment, serial numbers as `****1234`, integrity status |
+| `GET /exports/validation-issues?run_id=…` | The issues of one validation run |
+| `GET /exports/anomalies?run_id=…` | The findings of one anomaly run with their triage decisions |
+
+Engineers, Analysts and Auditors may export (`data:export`); Interns and Admins may not. A file
+leaves the system's control, so it is **always masked, for every role** (an engineer reads precise
+values through the API instead). Text that a spreadsheet would run as a formula starts with an
+apostrophe, at most 50,000 rows go into one file, and every export is logged (who, which export,
+how many rows; never the data). Five exports by one person within 30 minutes become a security
+finding (SB-10).
 
 ## Run the tests
 
@@ -356,6 +380,7 @@ python -m venv .venv
   token revocations are cleaned up without ever allowing a valid one to be removed.
 - The dashboard holds no secrets, reads only through the API with the user's token, shares no cache
   between users, renders no raw HTML and runs under its own strict content policy.
+- Exports are always masked, neutralise spreadsheet formulas (CSV injection) and are logged.
 
 The full threat model (data-flow diagram, STRIDE analysis, risk register, open
 findings and requirement-to-test mapping) is in [`docs/threat_model.md`](docs/threat_model.md).

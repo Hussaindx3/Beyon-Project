@@ -35,7 +35,7 @@ class Log:
 # --------------------------------------------------------------------------- the catalogue
 
 def test_rules_are_strict_and_fingerprinted(tmp_path):
-    assert len(RULES.sha256) == 64 and [d.id for d in RULES.detectors] == [f"SB-0{i}" for i in range(1, 10)]
+    assert len(RULES.sha256) == 64 and [d.id for d in RULES.detectors] == [f"SB-{i:02d}" for i in range(1, 11)]
     original = yaml.safe_load(Path("app/behaviour_rules.yaml").read_text(encoding="utf-8"))
     for change, message in [(lambda r: r["detectors"][0].update(kind="guess"), "unknown detector kind"),
                             (lambda r: r["detectors"][0]["params"].pop("count"), "settings must be exactly"),
@@ -97,6 +97,20 @@ def test_sensitive_actions_at_night_and_bulk_dismissal():
     for i in range(9):
         log.add(30 + i * 0.5, "anomaly_triaged", "eng2", id=100 + i, to="false_positive", run=1)
     assert log.found() == {("SB-07", "eng1"), ("SB-08", "analyst1")}
+
+
+def test_many_exports_in_a_short_time_and_exports_at_night():
+    log = Log()
+    for i in range(5):
+        log.add(10 + i * 5, "data_exported", "auditor1", export="sites", rows=200, region="all")
+    for i in range(4):
+        log.add(10 + i * 5, "data_exported", "eng1", export="equipment", rows=900, region="all")   # 4: normal
+    for i in range(5):
+        log.add(100 + i * 40, "data_exported", "analyst1", export="anomalies", rows=82, run=2)      # spread out
+    log.add(16 * 60, "data_exported", "eng2", export="sites", rows=920, region="all")             # 01:00 local
+    assert log.found() == {("SB-10", "auditor1"), ("SB-07", "eng2")}
+    finding = next(f for f in analyse(to_events(log.rows), RULES) if f.detector_id == "SB-10")
+    assert finding.message == "5 data exports (1,000 rows) within 21 minutes"
 
 
 def test_integrity_alarms_are_system_findings_reported_once_per_record():
@@ -161,6 +175,9 @@ def test_a_month_of_normal_work_with_attacks_mixed_in():
             a, b = rng.sample(["eng1", "eng2", "eng3"], 2)
             log.add(base + rng.uniform(0, 480), "correction_approved", a, id=day * 10 + i, proposer=b, approver=a)
         log.add(base + rng.uniform(60, 420), "publication", "eng1", id=day, run=day)
+        for person in ("eng1", "eng2", "analyst1", "auditor1"):              # an export now and then
+            if rng.random() < 0.3:
+                log.add(base + rng.uniform(0, 480), "data_exported", person, export="sites", rows=920, region="all")
     expected = set()
     attack = 12 * 24 * 60 + 600                                               # day 12, 19:00 local
     for i in range(6):
@@ -171,6 +188,9 @@ def test_a_month_of_normal_work_with_attacks_mixed_in():
     expected.add(("SB-04", "analyst1"))
     log.add(20 * 24 * 60 + 18 * 60, "admin_action", "admin1", action="change_role", target="eng2")   # 03:00 local
     expected.add(("SB-07", "admin1"))
+    for i in range(6):                                                        # day 25, 14:00 local
+        log.add(25 * 24 * 60 + 300 + i * 3, "data_exported", "eng2", export="equipment", rows=4000, region="all")
+    expected.add(("SB-10", "eng2"))
     log.rows.sort(key=lambda r: r["occurred_at"])
     for number, row in enumerate(log.rows, start=1):
         row["event_id"] = number
