@@ -26,6 +26,7 @@ from app.db import get_connection
 from app.field_crypto import DecryptionError, decrypt_row
 from app.integrity import Status, statuses_on_read
 from app.masking import mask
+from app.params import MAX_OFFSET
 from app.responses import FORBIDDEN, INVALID, NOT_FOUND, UNAUTHORIZED
 from app.schema import equipment, sites
 
@@ -77,7 +78,7 @@ def _out(row, role: str, integrity: str) -> SiteOut:
 @router.get("", response_model=SitePage)
 def list_sites(request: Request, region: Literal["Capital", "Muharraq", "Northern", "Southern"] | None = None,
                site_status: Literal["Planned", "Active", "Decommissioned"] | None = Query(None, alias="status"),
-               limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+               limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=MAX_OFFSET),
                current: AuthContext = Depends(require("sites:read")),
                conn: Connection = Depends(get_connection)) -> SitePage:
     """Published sites, ordered by ID. Coordinates are masked unless your role may see them."""

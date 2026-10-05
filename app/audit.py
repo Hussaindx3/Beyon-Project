@@ -39,6 +39,7 @@ from app.auth import AuthContext
 from app.authz import require
 from app.config import settings
 from app.db import get_connection
+from app.params import MAX_OFFSET
 from app.responses import FORBIDDEN, INVALID, UNAUTHORIZED
 from app.schema import audit_event, chain_anchor
 
@@ -204,7 +205,7 @@ def _events(conn: Connection, query, limit: int, offset: int) -> EventPage:
 @router.get("/audit/events", response_model=EventPage)
 def list_events(event_type: str | None = Query(None, pattern=r"^[a-z_]{3,40}$"),
                 username: str | None = Query(None, pattern=r"^[A-Za-z0-9_.-]{1,50}$"),
-                limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+                limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=MAX_OFFSET),
                 current: AuthContext = Depends(require("audit:read")),
                 conn: Connection = Depends(get_connection)) -> EventPage:
     """Every security and data event, newest first."""
@@ -218,7 +219,7 @@ def list_events(event_type: str | None = Query(None, pattern=r"^[a-z_]{3,40}$"),
 
 @router.get("/security/events", response_model=EventPage)
 def list_security_events(username: str | None = Query(None, pattern=r"^[A-Za-z0-9_.-]{1,50}$"),
-                         limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+                         limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=MAX_OFFSET),
                          current: AuthContext = Depends(require("security_events:read")),
                          conn: Connection = Depends(get_connection)) -> EventPage:
     """Warnings only: failed logins, lockouts, refused requests, rule violations, integrity alerts."""

@@ -27,6 +27,7 @@ from app.authz import NOT_ALLOWED, require, route_template
 from app.db import get_connection
 from app.field_crypto import DecryptionError, decrypt_correction, decrypt_row, encrypt_correction
 from app.masking import can_see_sensitive, is_sensitive, mask
+from app.params import Id, MAX_ID, MAX_OFFSET
 from app.permissions import ANALYST
 from app.responses import CONFLICT, FORBIDDEN, INVALID, NOT_FOUND, UNAUTHORIZED
 from app.schema import (RAN_COLUMNS, correction_request, load_batch, staging_tables, validation_issue,
@@ -45,7 +46,7 @@ DATE_FIELDS = {("sites", "on_air_date"), ("sites", "last_updated")}
 class Proposal(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    batch_id: int = Field(gt=0)
+    batch_id: int = Field(gt=0, le=MAX_ID)
     table: Literal[tuple(RAN_COLUMNS)]
     record_id: str = Field(min_length=1, max_length=60)
     action: Literal["update", "exclude", "rename"]
@@ -204,8 +205,8 @@ def _get(conn: Connection, request_id: int, current: AuthContext):
 
 @router.get("", response_model=list[CorrectionOut])
 def list_corrections(status_filter: Literal["pending", "approved", "rejected"] | None = Query(None, alias="status"),
-                     batch_id: int | None = Query(None, gt=0),
-                     limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+                     batch_id: int | None = Query(None, gt=0, le=MAX_ID),
+                     limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=MAX_OFFSET),
                      current: AuthContext = Depends(require("corrections:read")),
                      conn: Connection = Depends(get_connection)) -> list[CorrectionOut]:
     """Correction requests, newest first. Data Analysts see only their own."""
@@ -221,7 +222,7 @@ def list_corrections(status_filter: Literal["pending", "approved", "rejected"] |
 
 
 @router.get("/{request_id}", response_model=CorrectionOut, responses=NOT_FOUND)
-def get_correction(request_id: int, current: AuthContext = Depends(require("corrections:read")),
+def get_correction(request_id: Id, current: AuthContext = Depends(require("corrections:read")),
                    conn: Connection = Depends(get_connection)) -> CorrectionOut:
     return _out(_get(conn, request_id, current), current.role)
 
@@ -248,7 +249,7 @@ def _decide(request_id: int, decision: str, body: Decision, request: Request, cu
 
 
 @router.post("/{request_id}/approve", response_model=CorrectionOut, responses={**NOT_FOUND, **CONFLICT})
-def approve(request_id: int, request: Request, body: Decision = Decision(),
+def approve(request_id: Id, request: Request, body: Decision = Decision(),
             current: AuthContext = Depends(require("corrections:approve")),
             conn: Connection = Depends(get_connection)) -> CorrectionOut:
     """Approve a correction proposed by someone else (four-eyes rule)."""
@@ -256,7 +257,7 @@ def approve(request_id: int, request: Request, body: Decision = Decision(),
 
 
 @router.post("/{request_id}/reject", response_model=CorrectionOut, responses={**NOT_FOUND, **CONFLICT})
-def reject(request_id: int, body: Decision, request: Request,
+def reject(request_id: Id, body: Decision, request: Request,
            current: AuthContext = Depends(require("corrections:approve")),
            conn: Connection = Depends(get_connection)) -> CorrectionOut:
     """Reject a correction proposed by someone else; a note is required."""

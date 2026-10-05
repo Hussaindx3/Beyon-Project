@@ -34,6 +34,7 @@ from app.auth import AuthContext
 from app.authz import require
 from app.db import get_connection
 from app.field_crypto import DecryptionError, decrypt_row
+from app.params import Id, MAX_ID, MAX_OFFSET
 from app.responses import FORBIDDEN, INVALID, NOT_FOUND, TAMPERED, UNAUTHORIZED, UNAVAILABLE
 from app.schema import ENCRYPTED_FIELDS, RAN_COLUMNS, anomaly, anomaly_run, core_tables, load_batch
 from app.validation import approved_corrections, read_batch
@@ -50,7 +51,7 @@ Level = Literal["High", "Medium", "Low"]
 
 class AnomalyRunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    batch_id: int = Field(gt=0, description="The upload to compare with the trusted data")
+    batch_id: int = Field(gt=0, le=MAX_ID, description="The upload to compare with the trusted data")
 
 
 class AnomalyRunOut(BaseModel):
@@ -207,7 +208,7 @@ def start_run(body: AnomalyRunRequest, current: AuthContext = Depends(require("a
 
 
 @router.get("/anomalies/runs", response_model=list[AnomalyRunOut])
-def list_runs(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+def list_runs(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=MAX_OFFSET),
               current: AuthContext = Depends(require("anomalies:read")),
               conn: Connection = Depends(get_connection)) -> list[AnomalyRunOut]:
     """Anomaly runs, newest first."""
@@ -216,17 +217,17 @@ def list_runs(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)
 
 
 @router.get("/anomalies/runs/{run_id}", response_model=AnomalyRunOut, responses=NOT_FOUND)
-def get_run(run_id: int, current: AuthContext = Depends(require("anomalies:read")),
+def get_run(run_id: Id, current: AuthContext = Depends(require("anomalies:read")),
             conn: Connection = Depends(get_connection)) -> AnomalyRunOut:
     return _run_out(_run(conn, run_id))
 
 
 @router.get("/anomalies", response_model=AnomalyPage, responses=NOT_FOUND)
-def list_anomalies(run_id: int = Query(gt=0),
+def list_anomalies(run_id: int = Query(gt=0, le=MAX_ID),
                    detector: str | None = Query(None, pattern=r"^AN-\d{2}$"),
                    anomaly_status: Literal["open", "confirmed", "false_positive"] | None = Query(None, alias="status"),
                    site_id: str | None = Query(None, max_length=20, pattern=r"^[A-Za-z0-9_-]+$"),
-                   limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+                   limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=MAX_OFFSET),
                    current: AuthContext = Depends(require("anomalies:read")),
                    conn: Connection = Depends(get_connection)) -> AnomalyPage:
     """Findings of one run, highest score first (filters: detector, status, site; 100 per page)."""
@@ -245,7 +246,7 @@ def list_anomalies(run_id: int = Query(gt=0),
 
 
 @router.post("/anomalies/{anomaly_id}/triage", response_model=AnomalyOut, responses=NOT_FOUND)
-def triage(anomaly_id: int, body: Triage, current: AuthContext = Depends(require("anomalies:run")),
+def triage(anomaly_id: Id, body: Triage, current: AuthContext = Depends(require("anomalies:run")),
            conn: Connection = Depends(get_connection)) -> AnomalyOut:
     """Mark a finding as confirmed or as a false positive (or open it again). A note is required."""
     row = conn.execute(select(anomaly).where(anomaly.c.anomaly_id == anomaly_id)).mappings().first()
@@ -262,8 +263,8 @@ def triage(anomaly_id: int, body: Triage, current: AuthContext = Depends(require
 
 
 @router.get("/risk/scores", response_model=RiskPage, responses={**NOT_FOUND, **UNAVAILABLE})
-def risk_scores(run_id: int = Query(gt=0), level: Level | None = None,
-                limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+def risk_scores(run_id: int = Query(gt=0, le=MAX_ID), level: Level | None = None,
+                limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=MAX_OFFSET),
                 current: AuthContext = Depends(require("risk:read")),
                 conn: Connection = Depends(get_connection)) -> RiskPage:
     """Sites with findings in a run, highest risk first. False positives do not count."""

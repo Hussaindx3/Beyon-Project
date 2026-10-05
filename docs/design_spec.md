@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.20 draft, 5 October 2026 (container hardening, TC-28) |
+| **Version** | 0.21 draft, 5 October 2026 (injection testing and ZAP scan, TC-12 closed; container hardening) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Related** | D2 threat model (`docs/threat_model.md`), data dictionary (`docs/data_dictionary.md`) |
 
@@ -451,7 +451,7 @@ findings; a fifth export within a minute raised SB-10 for that engineer; the Int
 | Database privileges | What `ran_app` can and cannot do | `python -m app.db_checks` | Docker lab |
 | Security abuse cases | TC-01 to TC-20 below | pytest, SQL scripts | `tests/`, Docker lab |
 | Static and dependency scans | Code patterns, known vulnerable packages, secrets in Git | Bandit, pip-audit, gitleaks (`python -m tools.security_scan`) | Built 5 Oct |
-| Dynamic scan | Baseline and active scan of the local API only | OWASP ZAP | W7 |
+| Dynamic scan | Payloads in every parameter of every read endpoint, signed in; active scan of the read endpoints through Nginx | `tests/test_injection.py`; OWASP ZAP API scan (`python -m tools.security_scan --zap`) | Built 5 Oct |
 | Anomaly evaluation | Precision, recall, F1 on labelled data, and false alarms on normal changes | `quality/anomaly_eval.py` with the answer key from `data_generator/drift.py` | Built |
 | Performance | p95 latency, validation of 10,000 records | pytest-benchmark | W7 |
 | User acceptance | Usefulness and clarity of findings for RAN engineers | Feedback form | W8 |
@@ -471,7 +471,7 @@ findings; a fifth export within a minute raised SB-10 for that engineer; the Int
 | TC-09 | `ran_app` tries UPDATE or DELETE on an audit table | Permission denied | ✅ `db_checks` (UPDATE, DELETE and TRUNCATE on `audit` refused); the trigger also refuses them for the database superuser (live check) |
 | TC-10 | Oversized, wrong-type or malformed upload | Rejected with a generic error | ✅ loader (5 tests) and upload endpoint (9 tests incl. 413 before reading the body) |
 | TC-11 | Formula payload in an uploaded cell, later exported | Neutralised in export | ✅ `test_formula_text_from_an_upload_is_neutralised_in_the_export` (site names uploaded, published and exported), triage notes too |
-| TC-12 | SQL-injection payloads in search and filter parameters | Treated as data; no leakage | 🟡 filters validated, injection string refused (`test_issue_filters_are_validated`); ZAP W7 |
+| TC-12 | SQL-injection payloads in search and filter parameters | Treated as data; no leakage | ✅ `tests/test_injection.py`: 18 payloads in all 70 parameters of every read endpoint (1,260 requests) as an allowed role: no 5xx, no echo, nothing matched, database and audit chain unchanged; same run live on PostgreSQL; sign-in and stored free text too. Found and fixed F-12. ZAP API scan available with `--zap` |
 | TC-13 | Burst of login requests above the limit | 429; event logged | ✅ `test_login_is_rate_limited_per_client`, `test_spraying_many_usernames_is_also_limited` |
 | TC-14 | Data Analyst retrieves a site | Coordinates and serials masked | ✅ `test_published_coordinates_are_masked_by_role` (sites), `test_published_serials_are_encrypted_and_shown_by_role` (equipment: Engineer full, Analyst `****1234`, Intern hidden), `test_sensitive_fields_are_engineer_only_and_masked` and `test_serial_number_corrections_are_encrypted_masked_and_cannot_be_swapped` (corrections) |
 | TC-15 | Admin changes a role, then tries to delete the log entry | Change logged as high-risk; deletion impossible | ✅ role change logged as a warning in the chained audit log and own role blocked (`test_role_change_applies_at_once_and_is_logged`, `test_admin_cannot_change_own_role_or_disable_self`); no endpoint deletes audit events, `ran_app` cannot (`db_checks`) and the trigger refuses it even for the superuser (TC-09) |
@@ -489,7 +489,7 @@ findings; a fifth export within a minute raised SB-10 for that engineer; the Int
 | **TC-27** | Run `python -m tools.security_scan` on the laptop with the lab running | Bandit: no unreviewed finding in our code; pip-audit: no known vulnerability in any requirement file or in the packages inside the running containers; gitleaks: no secret anywhere in the Git history | ✅ Laptop, 5 Oct: Bandit 7,234 lines, no unreviewed finding; pip-audit 0 known vulnerabilities in the 3 requirement files and in the running `api` (34 packages) and `dashboard` (36); gitleaks 58 commits, no secret. The first scan had found F-10 and F-11 (fixed). `tests/test_security_scan.py` (11 tests) |
 | **TC-28** | Start the lab and inspect every container as Docker runs it (the hardening check of `python -m tools.security_scan`); try to write a file inside the API container | All six containers read-only, all capabilities dropped (db and proxy keep only the named ones), `no-new-privileges`, memory and process limits; only the proxy publishes ports, on 127.0.0.1; the write is refused (read-only file system) | 🟡 settings and checks in place (`test_hardening.py`, `test_security_scan.py`); first run on the laptop pending |
 
-**Summary:** 26 passing, 2 partly (TC-12 waits for the ZAP scan in W7; TC-28 for the first run on the laptop), 0 planned. 280 automated tests pass today (three of them need Nginx or Streamlit on the machine and are skipped otherwise).
+**Summary:** 27 passing, 1 partly (TC-28 waits for the first run on the laptop), 0 planned. 285 automated tests pass today (three of them need Nginx or Streamlit on the machine and are skipped otherwise).
 
 ### 6.3 Entry and exit criteria
 

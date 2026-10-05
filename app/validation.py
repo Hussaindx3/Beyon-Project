@@ -26,6 +26,7 @@ from app.auth import AuthContext
 from app.authz import require
 from app.db import get_connection
 from app.field_crypto import DecryptionError, decrypt_correction, decrypt_row
+from app.params import Id, MAX_ID, MAX_OFFSET
 from app.responses import FORBIDDEN, INVALID, NOT_FOUND, TAMPERED, UNAUTHORIZED, UNAVAILABLE
 from app.schema import (RAN_COLUMNS, correction_request, load_batch, staging_tables, validation_issue,
                         validation_run)
@@ -39,7 +40,7 @@ logger = logging.getLogger("ran_api")
 
 class RunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    batch_id: int = Field(gt=0)
+    batch_id: int = Field(gt=0, le=MAX_ID)
     apply_corrections: bool = Field(False, description="Check the data with its approved corrections applied")
 
 
@@ -180,7 +181,7 @@ def start_run(body: RunRequest, current: AuthContext = Depends(require("validati
 
 
 @router.get("/runs", response_model=list[RunSummary])
-def list_runs(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+def list_runs(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=MAX_OFFSET),
               current: AuthContext = Depends(require("validation:read")),
               conn: Connection = Depends(get_connection)) -> list[RunSummary]:
     """Validation runs, newest first (totals only; open a run for the breakdown)."""
@@ -193,17 +194,17 @@ def list_runs(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)
 
 
 @router.get("/runs/{run_id}", response_model=RunSummary, responses=NOT_FOUND)
-def get_run(run_id: int, current: AuthContext = Depends(require("validation:read")),
+def get_run(run_id: Id, current: AuthContext = Depends(require("validation:read")),
             conn: Connection = Depends(get_connection)) -> RunSummary:
     return _summary(conn, _get_run(conn, run_id))
 
 
 @router.get("/issues", response_model=IssuePage, responses=NOT_FOUND)
-def list_issues(run_id: int = Query(gt=0),
+def list_issues(run_id: int = Query(gt=0, le=MAX_ID),
                 rule_id: str | None = Query(None, pattern=r"^VR-\d{2}$"),
                 severity: Literal["High", "Medium", "Low"] | None = None,
                 table: Literal[tuple(RAN_COLUMNS)] | None = None,
-                limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+                limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=MAX_OFFSET),
                 current: AuthContext = Depends(require("validation:read")),
                 conn: Connection = Depends(get_connection)) -> IssuePage:
     """Issues of one run, filtered and paged (at most 100 per page)."""

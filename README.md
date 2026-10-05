@@ -368,6 +368,10 @@ docker compose up -d
 | hardening | Every container as Docker runs it: read-only, capabilities dropped, no-new-privileges, memory and process limits, ports only on 127.0.0.1 |
 | gitleaks | Passwords, keys or tokens anywhere in the Git history (in Docker, offline, findings redacted; `.gitleaks.toml`) |
 
+`--zap` adds an OWASP ZAP scan (about 10 minutes): it asks for a lab account, then attacks every
+read endpoint that account may call, signed in and through Nginx; it never calls an endpoint that
+changes data. The full report goes to `reports/zap_report.html` (ignored by Git).
+
 The last line says `Overall: PASS` or `FAIL` with what to fix. A Bandit finding is either fixed or
 reviewed: its line is marked `nosec` with the test id, and a comment just above says why. A secret
 found in the history is never allowlisted: it is changed first, then removed from the history.

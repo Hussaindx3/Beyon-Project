@@ -40,6 +40,7 @@ from app.authz import require, route_template
 from app.config import settings
 from app.db import get_connection
 from app.field_crypto import DecryptionError, decrypt_row
+from app.params import MAX_ID, MAX_OFFSET
 from app.responses import FORBIDDEN, INVALID, UNAUTHORIZED
 from app.schema import core_tables, integrity_alert, integrity_check, integrity_seal
 from app.sealing import matches, seal
@@ -196,7 +197,7 @@ def verify(current: AuthContext = Depends(require("integrity:verify")),
 
 
 @router.get("/checks", response_model=list[CheckOut])
-def list_checks(limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0),
+def list_checks(limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0, le=MAX_OFFSET),
                 current: AuthContext = Depends(require("integrity:read_alerts")),
                 conn: Connection = Depends(get_connection)) -> list[CheckOut]:
     """Integrity checks, newest first."""
@@ -206,9 +207,9 @@ def list_checks(limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=
 
 
 @router.get("/alerts", response_model=AlertPage)
-def list_alerts(check_id: int | None = Query(None, gt=0), kind: AlertKind | None = None,
+def list_alerts(check_id: int | None = Query(None, gt=0, le=MAX_ID), kind: AlertKind | None = None,
                 table: Literal[tuple(core_tables)] | None = None,
-                limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+                limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=MAX_OFFSET),
                 current: AuthContext = Depends(require("integrity:read_alerts")),
                 conn: Connection = Depends(get_connection)) -> AlertPage:
     """Records that failed an integrity check (newest first; values are never shown)."""

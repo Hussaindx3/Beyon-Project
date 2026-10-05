@@ -12,12 +12,19 @@
                dropped, no-new-privileges, memory and process limits, ports only on 127.0.0.1.
 5. gitleaks    secrets anywhere in the Git history, run in Docker with no network and a read-only
                copy of the repository; findings are printed redacted (.gitleaks.toml).
+6. ZAP         only with --zap (about 10 minutes, asks for a lab account): OWASP ZAP attacks every
+               read endpoint that account may call, signed in, through Nginx (TC-12). Read endpoints
+               only, so the scan never changes lab data. Report: reports/zap_report.html.
 
 The exit code is 0 only when every check that ran passed. Only package names and versions leave
 this computer (pip-audit asks PyPI about them); no code, data or secret does.
 """
 import argparse
+import getpass
+import inspect
 import json
+import os
+import ssl
 import re
 import shutil
 # Fixed commands only, never a shell or user text (Bandit B404 and B603 reviewed 5 Oct)
@@ -27,12 +34,20 @@ import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent.parent
 BANDIT_TARGETS = ["app", "quality", "data_generator", "dashboard", "migrations", "tools"]
 REQUIREMENT_FILES = ["requirements.txt", "dashboard/requirements.txt", "requirements-dev.txt"]
 SERVICES = ["api", "dashboard"]                         # jobs and migrate run the api image
 GITLEAKS_IMAGE = "zricethezav/gitleaks:v8.18.4"
+ZAP_IMAGE = "zaproxy/zap-stable:2.16.1"
+LAB_URL = "https://127.0.0.1:8443"
+ZAP_MINUTES = 10                                    # the active scan stops in time for the 15-minute token
+RISKS = {0: "info", 1: "low", 2: "medium", 3: "high"}
+# ZAP alerts reviewed and accepted, by plugin id, each with its reason (none yet)
+ZAP_ACCEPTED: dict = {}
 CHECKS = ["bandit", "packages", "containers", "hardening", "gitleaks"]
 # Capabilities a service may keep: the official database and Nginx images start as root, prepare their
 # folders and then switch to their own user. Every other service keeps none.
@@ -243,6 +258,126 @@ def gitleaks() -> Result:
     return summarise_gitleaks(proc.returncode, proc.stdout + proc.stderr)
 
 
+# --------------------------------------------------------------------------- 6. ZAP (--zap)
+
+def restricted_spec(role: str) -> dict:
+    """The API's OpenAPI description cut down to the GET endpoints `role` may call, aimed at Nginx.
+    Runs inside the api container (its source is sent there), so it sees the deployed code."""
+    import copy
+
+    from fastapi.routing import APIRoute
+
+    from app.main import app
+    from app.permissions import is_allowed
+
+    def calls(dependant):
+        for dependency in dependant.dependencies:
+            yield dependency.call
+            yield from calls(dependency)
+
+    def routes(items):
+        for route in items:
+            if isinstance(route, APIRoute):
+                yield route
+            elif hasattr(route, "original_router"):
+                yield from routes(route.original_router.routes)
+
+    allowed = set()
+    for route in routes(app.routes):
+        permissions = [c.permission for c in calls(route.dependant) if hasattr(c, "permission")]
+        if "GET" in route.methods and permissions and is_allowed(role, permissions[0]):
+            allowed.add(route.path)
+    spec = copy.deepcopy(app.openapi())                 # FastAPI caches its description: never change it
+    spec["paths"] = {path: {"get": ops["get"]} for path, ops in spec["paths"].items() if path in allowed and "get" in ops}
+    spec["servers"] = [{"url": "https://proxy"}]
+    return spec
+
+
+def lab_request(method: str, path: str, token: str | None = None, body: dict | None = None) -> dict:
+    """Call the lab through Nginx, checking its certificate against our own lab certificate."""
+    context = ssl.create_default_context(cafile=str(ROOT / "secrets" / "tls_cert"))
+    headers = {"Content-Type": "application/json", **({"Authorization": f"Bearer {token}"} if token else {})}
+    data = json.dumps(body).encode() if body is not None else None
+    # A fixed https:// address of our own lab, never a URL from input (Bandit B310 reviewed 5 Oct)
+    with urlopen(Request(LAB_URL + path, data=data, headers=headers, method=method),  # nosec B310
+                 context=context, timeout=15) as response:
+        text = response.read().decode()
+    return json.loads(text) if text else {}
+
+
+def summarise_zap(report: dict, endpoints: int) -> Result:
+    found, reviewed, other = [], [], []
+    for site in report.get("site", []):
+        for alert in site.get("alerts", []):
+            risk, plugin = int(alert.get("riskcode", 0)), str(alert.get("pluginid", "?"))
+            urls = alert.get("count") or len(alert.get("instances", []))
+            line = f"{RISKS.get(risk, risk)} {plugin} {alert.get('alert') or alert.get('name')} ({urls} URLs)"
+            if plugin in ZAP_ACCEPTED:
+                reviewed.append(f"{line} - reviewed: {ZAP_ACCEPTED[plugin]}")
+            elif risk >= 2:
+                found.append(line)
+            else:
+                other.append(line)
+    summary = (f"{endpoints} read endpoints attacked: {len(found)} medium/high, {len(other)} low/info, "
+               f"{len(reviewed)} reviewed")
+    return Result("ZAP", not found, summary, found + other + reviewed)
+
+
+def zap() -> Result:
+    if shutil.which("docker") is None:
+        return Result("ZAP", None, "skipped: Docker not found")
+    print("    Sign in with a lab account (an Auditor sees the most read endpoints). The password is not shown.")
+    username = input("    Username: ").strip()
+    password = getpass.getpass("    Password: ")
+    try:
+        token = lab_request("POST", "/auth/login", body={"username": username, "password": password})["access_token"]
+        me = lab_request("GET", "/auth/me", token=token)
+    except (HTTPError, URLError, KeyError, ValueError, OSError) as error:
+        return Result("ZAP", False, "could not sign in to the lab", [type(error).__name__])
+    try:
+        if me.get("must_change_password"):
+            return Result("ZAP", False, "choose your own password first (temporary password)")
+        code = f"import json, sys\n{inspect.getsource(restricted_spec)}\nprint(json.dumps(restricted_spec(sys.argv[1])))"
+        proc = run(["docker", "compose", "exec", "-T", "api", "python", "-c", code, me["role"]])
+        spec = json.loads(proc.stdout)
+        network = edge_network()
+        if not network:
+            return Result("ZAP", None, "skipped: start the lab first (docker compose up -d)")
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder)
+            work.chmod(0o777)                            # ZAP runs as its own user inside its container
+            (work / "openapi.json").write_text(json.dumps(spec), encoding="utf-8")
+            command = ["docker", "run", "--rm", "--network", network, "-e", "ZAP_AUTH_HEADER_VALUE",
+                       "--mount", f"type=bind,source={work},target=/zap/wrk", ZAP_IMAGE,
+                       "zap-api-scan.py", "-t", "/zap/wrk/openapi.json", "-f", "openapi", "-I",
+                       "-J", "zap.json", "-r", "zap.html", "-z", f"-config scanner.maxScanDurationInMins={ZAP_MINUTES}"]
+            # The token goes in through the environment, never on the command line; a fixed list of
+            # arguments without a shell (Bandit B603 reviewed 5 Oct)
+            proc = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, encoding="utf-8",  # nosec B603
+                                  errors="replace", env={**os.environ, "ZAP_AUTH_HEADER_VALUE": f"Bearer {token}"})
+            if not (work / "zap.json").exists():
+                return Result("ZAP", False, "did not run", (proc.stdout + proc.stderr).strip().splitlines()[-5:])
+            (ROOT / "reports").mkdir(exist_ok=True)
+            shutil.copy(work / "zap.html", ROOT / "reports" / "zap_report.html")
+            return summarise_zap(json.loads((work / "zap.json").read_text(encoding="utf-8")), len(spec["paths"]))
+    finally:
+        try:
+            lab_request("POST", "/auth/logout", token=token)   # the scan's token is revoked at once
+        except (HTTPError, URLError, OSError):
+            pass
+
+
+def edge_network() -> str | None:
+    ids = run(["docker", "compose", "ps", "--quiet", "proxy"]).stdout.split()
+    if not ids:
+        return None
+    try:
+        networks = json.loads(run(["docker", "inspect", ids[0]]).stdout)[0]["NetworkSettings"]["Networks"]
+    except (ValueError, IndexError, KeyError):
+        return None
+    return next((name for name in networks if name.endswith("_edge")), None)
+
+
 # --------------------------------------------------------------------------- report
 
 def report(results: list) -> int:
@@ -260,6 +395,7 @@ def report(results: list) -> int:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--skip", nargs="*", choices=CHECKS, default=[], help="checks to leave out")
+    parser.add_argument("--zap", action="store_true", help="also run the OWASP ZAP scan (about 10 minutes)")
     args = parser.parse_args(argv)
     steps = {"bandit": bandit, "packages": packages, "containers": containers, "hardening": hardening,
              "gitleaks": gitleaks}
@@ -268,6 +404,9 @@ def main(argv=None) -> int:
         if name not in args.skip:
             print(f"... {STARTING[name]}", flush=True)       # long steps must not look stuck
             results.append(steps[name]())
+    if args.zap:
+        print(f"... OWASP ZAP against the read endpoints (about {ZAP_MINUTES} minutes)", flush=True)
+        results.append(zap())
     print()
     return report(results)
 

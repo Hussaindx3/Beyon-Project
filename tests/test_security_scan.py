@@ -126,3 +126,25 @@ def test_the_hardening_check_reads_docker_inspect():
         "api: its files are writable, unexpected capabilities ['NET_RAW'], no memory limit",
         "dashboard: no-new-privileges missing, port published on 0.0.0.0",
         "jobs: runs as root"]
+
+
+def test_the_zap_scan_only_attacks_read_endpoints_the_account_may_call():
+    auditor, intern = scan.restricted_spec("Auditor"), scan.restricted_spec("Intern")
+    assert auditor["servers"] == [{"url": "https://proxy"}]                      # through Nginx, inside Docker
+    assert all(list(operations) == ["get"] for operations in auditor["paths"].values())   # never changes data
+    assert "/audit/events" in auditor["paths"] and "/admin/users" not in auditor["paths"]
+    assert set(intern["paths"]) == {"/sites", "/sites/{site_id}", "/sites/{site_id}/equipment"}
+    code = f"{scan.inspect.getsource(scan.restricted_spec)}"
+    assert code.startswith("def restricted_spec(role: str) -> dict:")             # sent whole to the container
+
+
+def test_zap_alerts_are_summarised_by_risk():
+    report = {"site": [{"@name": "https://proxy", "alerts": [
+        {"pluginid": "40018", "alert": "SQL Injection", "riskcode": "3", "count": "2"},
+        {"pluginid": "10049", "alert": "Storable and Cacheable Content", "riskcode": "0", "count": "5"},
+        {"pluginid": "90004", "alert": "Insufficient Site Isolation Against Spectre Vulnerability", "riskcode": "1",
+         "instances": [{"uri": "https://proxy/sites"}]}]}]}
+    result = scan.summarise_zap(report, endpoints=27)
+    assert not result.passed and result.summary == "27 read endpoints attacked: 1 medium/high, 2 low/info, 0 reviewed"
+    assert result.details[0] == "high 40018 SQL Injection (2 URLs)"
+    assert scan.summarise_zap({"site": [{"alerts": report["site"][0]["alerts"][1:]}]}, endpoints=27).passed
