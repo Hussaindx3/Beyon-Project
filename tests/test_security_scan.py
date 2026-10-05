@@ -95,3 +95,9 @@ def test_bandit_results_are_summarised():
     result = scan.summarise_bandit(data)
     assert not result.passed and result.summary == "7,000 lines of code: 1 medium/high, 0 low (8 reviewed findings)"
     assert result.details == ["medium B108 app/config.py:77 Probable insecure usage of temp file/directory."]
+
+
+def test_the_command_says_what_it_is_doing_and_passes_when_nothing_fails(capsys):
+    assert scan.main(["--skip", *scan.CHECKS]) == 0
+    assert capsys.readouterr().out.strip().endswith("Overall: PASS")
+    assert set(scan.STARTING) == set(scan.CHECKS)
