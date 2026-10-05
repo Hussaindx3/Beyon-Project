@@ -30,6 +30,7 @@ from app.auth import AuthContext
 from app.authz import NOT_ALLOWED, require, route_template
 from app.behaviour import SYSTEM, Rules, RulesError, analyse, load_rules, to_events, user_risks
 from app.db import get_connection
+from app.params import Id, MAX_OFFSET
 from app.responses import FORBIDDEN, INVALID, NOT_FOUND, UNAUTHORIZED, UNAVAILABLE
 from app.schema import audit_event, security_finding
 
@@ -136,7 +137,7 @@ def start_analysis(current: AuthContext = Depends(require("security_events:read"
 def list_findings(finding_status: Literal["open", "confirmed", "false_positive"] | None = Query(None, alias="status"),
                   detector: str | None = Query(None, pattern=r"^SB-\d{2}$"),
                   subject: str | None = Query(None, pattern=r"^[A-Za-z0-9_.:-]{1,50}$"),
-                  limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+                  limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=MAX_OFFSET),
                   current: AuthContext = Depends(require("security_events:read")),
                   conn: Connection = Depends(get_connection)) -> FindingPage:
     """Behaviour findings, newest first."""
@@ -155,7 +156,7 @@ def list_findings(finding_status: Literal["open", "confirmed", "false_positive"]
 
 
 @router.post("/findings/{finding_id}/triage", response_model=FindingOut, responses=NOT_FOUND)
-def triage(finding_id: int, body: Triage, request: Request,
+def triage(finding_id: Id, body: Triage, request: Request,
            current: AuthContext = Depends(require("security_findings:triage")),
            conn: Connection = Depends(get_connection)) -> FindingOut:
     """Confirm or dismiss a finding (or open it again). Never a finding about yourself."""

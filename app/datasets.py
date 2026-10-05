@@ -19,6 +19,7 @@ from app.authz import require
 from app.config import settings
 from app.db import get_connection
 from app.loader import EXPECTED_FILES, MAX_FILE_BYTES, LoadError, check_uploaded, store_batch
+from app.params import Id, MAX_OFFSET
 from app.responses import FORBIDDEN, INVALID, NOT_FOUND, UNAUTHORIZED, ErrorMessage
 from app.schema import RAN_COLUMNS, load_batch, staging_tables
 
@@ -86,7 +87,7 @@ def upload_dataset(files: list[UploadFile] = File(description=f"Exactly these fi
 
 
 @router.get("", response_model=list[BatchSummary])
-def list_datasets(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+def list_datasets(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=MAX_OFFSET),
                   current: AuthContext = Depends(require("validation:read")),
                   conn: Connection = Depends(get_connection)) -> list[BatchSummary]:
     """Uploaded and loaded batches, newest first."""
@@ -97,7 +98,7 @@ def list_datasets(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, g
 
 
 @router.get("/{batch_id}", response_model=BatchSummary, responses=NOT_FOUND)
-def get_dataset(batch_id: int, current: AuthContext = Depends(require("validation:read")),
+def get_dataset(batch_id: Id, current: AuthContext = Depends(require("validation:read")),
                 conn: Connection = Depends(get_connection)) -> BatchSummary:
     batch = conn.execute(select(load_batch).where(load_batch.c.batch_id == batch_id)).mappings().first()
     if batch is None:

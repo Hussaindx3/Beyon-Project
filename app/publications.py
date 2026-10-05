@@ -35,6 +35,7 @@ from app.authz import require
 from app.db import get_connection
 from app.field_crypto import encrypt_row
 from app.integrity import seal_publication
+from app.params import Id, MAX_ID, MAX_OFFSET
 from app.responses import FORBIDDEN, INVALID, NOT_FOUND, UNAUTHORIZED, UNAVAILABLE, ErrorMessage
 from app.schema import RAN_COLUMNS, core_tables, publication, publication_holdback, validation_run
 from app.validation import approved_corrections, read_batch
@@ -55,7 +56,7 @@ REFUSED = {409: {"model": ErrorMessage,
 
 class PublishRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    run_id: int = Field(gt=0, description="A corrected validation run you have reviewed")
+    run_id: int = Field(gt=0, le=MAX_ID, description="A corrected validation run you have reviewed")
 
 
 class TableCounts(BaseModel):
@@ -214,7 +215,7 @@ def publish(body: PublishRequest, current: AuthContext = Depends(require("core:p
 
 
 @router.get("", response_model=list[PublicationOut])
-def list_publications(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+def list_publications(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=MAX_OFFSET),
                       current: AuthContext = Depends(require("validation:read")),
                       conn: Connection = Depends(get_connection)) -> list[PublicationOut]:
     """Publications, newest first."""
@@ -224,17 +225,17 @@ def list_publications(limit: int = Query(50, ge=1, le=100), offset: int = Query(
 
 
 @router.get("/{publication_id}", response_model=PublicationOut, responses=NOT_FOUND)
-def get_publication(publication_id: int, current: AuthContext = Depends(require("validation:read")),
+def get_publication(publication_id: Id, current: AuthContext = Depends(require("validation:read")),
                     conn: Connection = Depends(get_connection)) -> PublicationOut:
     return _out(_get(conn, publication_id))
 
 
 @router.get("/{publication_id}/held-back", response_model=HeldBackPage, responses=NOT_FOUND)
-def held_back(publication_id: int,
+def held_back(publication_id: Id,
               table: Literal[tuple(RAN_COLUMNS)] | None = None,
               reason: str | None = Query(None, pattern=r"^[A-Za-z0-9:,_-]{2,40}$",
                                          description="For example VR-02, duplicate-id, parent:sites or core"),
-              limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0),
+              limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=MAX_OFFSET),
               current: AuthContext = Depends(require("validation:read")),
               conn: Connection = Depends(get_connection)) -> HeldBackPage:
     """Records that were not published, and why (paged, at most 100 per page)."""

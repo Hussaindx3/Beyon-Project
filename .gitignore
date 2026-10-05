@@ -26,3 +26,6 @@ Thumbs.db
 
 # Temporary lock files that Word and Excel create while a document is open
 ~$*
+
+# Reports written by the security scan (ZAP)
+reports/

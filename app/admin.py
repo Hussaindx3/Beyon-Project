@@ -24,6 +24,7 @@ from sqlalchemy.engine import Connection
 from app.auth import AuthContext, sessions_cutoff
 from app.authz import NOT_ALLOWED, require, route_template
 from app.db import get_connection
+from app.params import Id
 from app.responses import CONFLICT, FORBIDDEN, INVALID, NOT_FOUND, UNAUTHORIZED
 from app.schema import ROLES, users
 from app.security import hash_password, password_problems
@@ -128,7 +129,7 @@ def add_user(body: NewUser, current: AuthContext = Depends(require("users:manage
 
 
 @router.patch("/users/{user_id}/role", response_model=UserSummary, responses=NOT_FOUND)
-def change_role(user_id: int, body: RoleChange, request: Request,
+def change_role(user_id: Id, body: RoleChange, request: Request,
                 current: AuthContext = Depends(require("users:change_role")),
                 conn: Connection = Depends(get_connection)) -> UserSummary:
     _not_self(request, current, user_id, "change_role")
@@ -148,7 +149,7 @@ def _set_flags(conn: Connection, user_id: int, **values) -> UserSummary:
 
 
 @router.post("/users/{user_id}/disable", response_model=UserSummary, responses=NOT_FOUND)
-def disable_user(user_id: int, request: Request,
+def disable_user(user_id: Id, request: Request,
                  current: AuthContext = Depends(require("users:manage")),
                  conn: Connection = Depends(get_connection)) -> UserSummary:
     _not_self(request, current, user_id, "disable_user")
@@ -159,7 +160,7 @@ def disable_user(user_id: int, request: Request,
 
 
 @router.post("/users/{user_id}/enable", response_model=UserSummary, responses=NOT_FOUND)
-def enable_user(user_id: int, current: AuthContext = Depends(require("users:manage")),
+def enable_user(user_id: Id, current: AuthContext = Depends(require("users:manage")),
                 conn: Connection = Depends(get_connection)) -> UserSummary:
     target = _get_user(conn, user_id)
     result = _set_flags(conn, user_id, is_active=True)
@@ -168,7 +169,7 @@ def enable_user(user_id: int, current: AuthContext = Depends(require("users:mana
 
 
 @router.post("/users/{user_id}/unlock", response_model=UserSummary, responses=NOT_FOUND)
-def unlock_user(user_id: int, current: AuthContext = Depends(require("users:manage")),
+def unlock_user(user_id: Id, current: AuthContext = Depends(require("users:manage")),
                 conn: Connection = Depends(get_connection)) -> UserSummary:
     target = _get_user(conn, user_id)
     result = _set_flags(conn, user_id, failed_attempts=0, locked_until=None)
@@ -177,7 +178,7 @@ def unlock_user(user_id: int, current: AuthContext = Depends(require("users:mana
 
 
 @router.post("/users/{user_id}/reset-password", response_model=TemporaryPassword, responses=NOT_FOUND)
-def reset_password(user_id: int, request: Request, response: Response,
+def reset_password(user_id: Id, request: Request, response: Response,
                    current: AuthContext = Depends(require("users:manage")),
                    conn: Connection = Depends(get_connection)) -> TemporaryPassword:
     """Give a user a new random password (shown once), unlock the account and end all their sessions.

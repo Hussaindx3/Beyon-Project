@@ -37,6 +37,7 @@ from app.db import get_connection
 from app.field_crypto import DecryptionError, decrypt_row
 from app.integrity import statuses_on_read
 from app.masking import generalise
+from app.params import MAX_ID
 from app.permissions import is_allowed
 from app.responses import FORBIDDEN, INVALID, NOT_FOUND, UNAUTHORIZED
 from app.schema import anomaly, anomaly_run, equipment, sites, validation_issue, validation_run
@@ -183,7 +184,7 @@ def export_equipment(request: Request, region: Region | None = None,
 
 
 @router.get("/validation-issues", response_class=Response, responses=NOT_FOUND)
-def export_issues(request: Request, run_id: int = Query(gt=0),
+def export_issues(request: Request, run_id: int = Query(gt=0, le=MAX_ID),
                   severity: Literal["High", "Medium", "Low"] | None = None,
                   current: AuthContext = Depends(require("data:export")),
                   conn: Connection = Depends(get_connection)) -> Response:
@@ -200,7 +201,7 @@ def export_issues(request: Request, run_id: int = Query(gt=0),
 
 
 @router.get("/anomalies", response_class=Response, responses=NOT_FOUND)
-def export_anomalies(request: Request, run_id: int = Query(gt=0),
+def export_anomalies(request: Request, run_id: int = Query(gt=0, le=MAX_ID),
                      current: AuthContext = Depends(require("data:export")),
                      conn: Connection = Depends(get_connection)) -> Response:
     """Findings of one anomaly run as CSV, highest score first, with their triage decisions."""
