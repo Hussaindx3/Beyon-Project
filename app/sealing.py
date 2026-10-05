@@ -22,6 +22,9 @@ from quality.engine import PRIMARY_KEY
 
 ALGORITHM = "HMAC-SHA256"
 FORMAT_VERSION = 1              # change if the canonical form ever changes
+# Columns added after records were already sealed: part of the sealed content only when filled in,
+# so every seal made before they existed still matches (the record's content did not change).
+ADDED_LATER = {"sites": {"access_info", "landlord_name", "landlord_phone"}}
 
 
 def _canon(value):
@@ -37,8 +40,10 @@ def _canon(value):
 def canonical(table: str, row) -> bytes:
     """The exact bytes that are sealed for one record."""
     columns = RAN_COLUMNS[table] + ["last_publication_id"]
+    later = ADDED_LATER.get(table, set())
     document = {"v": FORMAT_VERSION, "table": table, "id": str(row[PRIMARY_KEY[table]]),
-                "data": {column: _canon(row[column]) for column in columns}}
+                "data": {column: _canon(row.get(column)) for column in columns
+                         if column not in later or row.get(column) is not None}}
     return json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
 
 

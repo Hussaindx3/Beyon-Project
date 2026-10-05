@@ -19,8 +19,8 @@
 #   action     suggested next step, in plain language (NFR-03)
 #   params     settings for the check
 
-version: "1.1"
-updated: 2026-10-01
+version: "1.2"
+updated: 2026-10-05
 
 rules:
   - id: VR-01
@@ -164,3 +164,56 @@ rules:
       table: sites
       field: last_updated
       max_age_days: 730
+
+  # Added 5 Oct after the mentor's review: access and landlord details are the most common gaps.
+  # They are published with a warning (not held back): the site itself is still correct.
+  - id: VR-11
+    name: Site access information present
+    dimension: Completeness
+    severity: Medium
+    check: required_fields
+    enabled: true
+    blocks_publication: false
+    action: Ask the field team how the site is reached (keys, escort, permit) and add it through a correction request.
+    params:
+      fields:
+        sites: [access_info]
+
+  - id: VR-12
+    name: Landlord details present
+    dimension: Completeness
+    severity: Medium
+    check: required_fields
+    enabled: true
+    blocks_publication: false
+    action: Take the landlord's name and contact number from the lease file and add them through a correction request.
+    params:
+      fields:
+        sites: [landlord_name, landlord_phone]
+
+  - id: VR-13
+    name: Landlord phone number in the expected format
+    dimension: Validity
+    severity: Low
+    check: value_format
+    enabled: true
+    blocks_publication: false
+    action: Check the number in the lease file and correct it; the number itself is never shown in reports.
+    params:
+      table: sites
+      field: landlord_phone
+      label: Landlord phone number
+      regex: "^\\+973 0[0-9]{3} [0-9]{4}$"
+      example: "+973 0412 7781 (invented lab format)"
+
+  - id: VR-14
+    name: 5G cell has a 4G anchor on its sector
+    dimension: Consistency
+    severity: Medium
+    check: anchor_technology
+    enabled: true
+    blocks_publication: false
+    action: Add the missing 4G cell, or confirm with the RAN engineer that the 5G cell is standalone (to be confirmed with the mentor).
+    params:
+      technology: 5G
+      anchor: 4G

@@ -5,9 +5,10 @@ GET /exports/sites, /exports/equipment, /exports/validation-issues?run_id=…, /
 Security behaviour of every export:
 * it needs `data:export` (RAN Engineer, Data Analyst, Auditor) AND the read permission of the
   data itself, so an export never gives more than the role may already read;
-* it is ALWAYS masked, whatever the role: coordinates to 2 decimals (about 1 km) and serial
-  numbers as ****1234. A file leaves the system's control (it is e-mailed, copied, left in
-  Downloads), so it carries the least sensitive form; an engineer who needs a precise value
+* it is ALWAYS masked, whatever the role: coordinates to 2 decimals (about 1 km), serial
+  numbers as ****1234, access and landlord details as "(provided)" (the phone as its last 4
+  digits). A file leaves the system's control (it is e-mailed, copied, left in Downloads),
+  so it carries the least sensitive form; an engineer who needs a precise value
   reads it through the API, one site at a time, where every read is checked and logged;
 * text that a spreadsheet would run as a formula (starting with = + - @, also after spaces or
   in full-width form, or starting with a tab or line break) gets a leading apostrophe
@@ -62,7 +63,9 @@ Region = Literal["Capital", "Muharraq", "Northern", "Southern"]
 SiteStatus = Literal["Planned", "Active", "Decommissioned"]
 
 SITE_COLUMNS = ["site_id", "site_name", "region", "latitude", "longitude", "site_type", "status", "num_sectors",
-                "on_air_date", "last_updated", "last_publication_id", "integrity"]
+                "on_air_date", "last_updated", "access_info", "landlord_name", "landlord_phone",
+                "last_publication_id", "integrity"]
+SITE_DETAILS = ("access_info", "landlord_name", "landlord_phone")
 EQUIPMENT_COLUMNS = ["equipment_id", "site_id", "equipment_type", "vendor", "model", "serial_number",
                      "supported_technologies", "status", "last_publication_id", "integrity"]
 ISSUE_COLUMNS = ["issue_id", "run_id", "rule_id", "rule_name", "severity", "dimension", "table_name", "record_id",
@@ -154,9 +157,15 @@ def export_sites(request: Request, region: Region | None = None,
     _within_limit(conn, query)
     rows = conn.execute(query.order_by(sites.c.site_id)).mappings().all()
     integrity = statuses_on_read(conn, "sites", rows, current, request)
-    out = [dict(row, integrity=integrity[row["site_id"]],
-                **{field: _number(generalise("sites", field, row[field])) for field in ("latitude", "longitude")})
-           for row in rows]
+    out = []
+    for row in rows:
+        try:
+            readable = decrypt_row("sites", row, "core")
+            details = {field: generalise("sites", field, readable[field]) for field in SITE_DETAILS}
+        except DecryptionError:
+            details = {field: "(unreadable)" for field in SITE_DETAILS}    # integrity already says "mismatch"
+        out.append(dict(row, integrity=integrity[row["site_id"]], **details,
+                        **{field: _number(generalise("sites", field, row[field])) for field in ("latitude", "longitude")}))
     return _send(current, "sites", SITE_COLUMNS, out, {"region": region or "all", "status": site_status or "all"},
                  "sites")
 

@@ -6,7 +6,10 @@ value. Masking happens on the server before any response is built.
 """
 from app.permissions import INTERN, is_allowed
 
-SENSITIVE_FIELDS = {("sites", "latitude"), ("sites", "longitude"), ("equipment", "serial_number")}
+SENSITIVE_FIELDS = {("sites", "latitude"), ("sites", "longitude"), ("equipment", "serial_number"),
+                    ("sites", "access_info"), ("sites", "landlord_name"), ("sites", "landlord_phone")}
+# Shown only as "filled in": how to get into a site, and who owns it (personal data, PDPL)
+PRESENCE_ONLY = {("sites", "access_info"), ("sites", "landlord_name")}
 
 
 def is_sensitive(table: str, field: str) -> bool:
@@ -22,6 +25,10 @@ def generalise(table: str, field: str, value):
     what every export contains, whatever the role (a file leaves the system's control)."""
     if value is None or not is_sensitive(table, field):
         return value
+    if str(value).strip() == "":
+        return value                                     # an empty value stays visibly empty (a data gap)
+    if (table, field) in PRESENCE_ONLY:
+        return "(provided)"
     if field in ("latitude", "longitude"):
         try:
             return f"{float(value):.2f}"                 # about 1 km: enough to locate a region, not a mast
@@ -35,6 +42,6 @@ def mask(table: str, field: str, value, role: str):
     """Return the value as this role may see it."""
     if value is None or not is_sensitive(table, field) or can_see_sensitive(role):
         return value
-    if field == "serial_number" and role == INTERN:
+    if role == INTERN and field not in ("latitude", "longitude"):
         return "(hidden)"
     return generalise(table, field, value)

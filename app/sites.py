@@ -8,6 +8,10 @@ Security behaviour:
 * serial numbers are stored encrypted; the server decrypts them and then shows the
   full value only to RAN Engineers, the last 4 characters to other roles, and
   nothing to Interns. A value that cannot be decrypted is never guessed;
+* the site's access information and landlord details (personal data) are stored
+  encrypted too: full for RAN Engineers (they visit the sites), "(provided)" or the
+  last 4 digits of the phone for other roles, so a gap can still be seen, and
+  nothing for Interns;
 * filters are fixed lists, IDs follow the site ID format, pages hold at most 100;
 * every returned record is checked against its integrity seal ("integrity" field);
   a record changed outside publication shows "mismatch" and is logged.
@@ -44,8 +48,14 @@ class SiteOut(BaseModel):
     num_sectors: int
     on_air_date: date | None
     last_updated: date
+    access_info: str | None         # how to get in: full for engineers, "(provided)" for others
+    landlord_name: str | None       # personal data: full for engineers, "(provided)" for others
+    landlord_phone: str | None      # personal data: full for engineers, ****1234 for others
     last_publication_id: int | None
     integrity: Status       # verified | mismatch (changed after publication) | unsealed | unknown_key
+
+
+DETAILS = ("access_info", "landlord_name", "landlord_phone")
 
 
 class EquipmentOut(BaseModel):
@@ -72,6 +82,12 @@ def _out(row, role: str, integrity: str) -> SiteOut:
     data = dict(row, integrity=integrity)
     for field in ("latitude", "longitude"):
         data[field] = str(mask("sites", field, f"{row[field]:.6f}", role))
+    try:
+        readable = decrypt_row("sites", row, "core")
+        for field in DETAILS:
+            data[field] = mask("sites", field, readable[field], role)
+    except DecryptionError:
+        data.update({field: "(unreadable)" for field in DETAILS})   # integrity already says "mismatch"
     return SiteOut(**{key: data[key] for key in SiteOut.model_fields})
 
 

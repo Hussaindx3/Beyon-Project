@@ -38,9 +38,10 @@ def write_catalogue(tmp_path, text: str) -> Path:
 
 # --------------------------------------------------------------------------- the catalogue
 
-def test_catalogue_has_the_ten_agreed_rules(catalogue):
-    assert [rule.id for rule in catalogue.rules] == [f"VR-{n:02d}" for n in range(1, 11)]
-    assert catalogue.version == "1.1"
+def test_catalogue_has_the_agreed_rules(catalogue):
+    """VR-01 to VR-10 from the proposal; VR-11 to VR-14 added after the mentor's review (5 Oct)."""
+    assert [rule.id for rule in catalogue.rules] == [f"VR-{n:02d}" for n in range(1, 15)]
+    assert catalogue.version == "1.2"
     assert len(catalogue.sha256) == 64
     blocking = {rule.id for rule in catalogue.rules if rule.blocks_publication}
     assert blocking == {"VR-01", "VR-02", "VR-03", "VR-04", "VR-06", "VR-07", "VR-08"}
@@ -87,13 +88,19 @@ def test_every_injected_error_is_found_without_false_alarms(dirty, catalogue):
     for rule, scores in result["rules"].items():
         assert scores["recall"] == 1.0, f"{rule} missed errors: {scores}"
         assert scores["false_alarms"] == 0, f"{rule} raised false alarms: {scores}"
-    assert result["totals"]["detected"] == result["totals"]["injected"] == 361
+    assert result["totals"]["detected"] == result["totals"]["injected"] == 361 + 100      # E1-E10, then E11-E14
 
 
 def test_engine_agrees_with_the_baseline_profiler(dirty, catalogue):
-    """381 issues = the 331 baseline issues + the 50 incomplete records the profiler counts separately."""
-    tables, _ = dirty
-    assert len(validate(tables, catalogue, AS_OF)) == 331 + 50
+    """VR-01 to VR-10 give 381 issues = the 331 baseline issues + the 50 incomplete records the profiler
+    counts separately. The newer rules add exactly their injected errors and known side effects."""
+    tables, truth = dirty
+    issues = validate(tables, catalogue, AS_OF)
+    original = [i for i in issues if int(i.rule_id[3:]) <= 10]
+    assert len(original) == 331 + 50
+    side_effects = sum(len([e for e in (row.get("side_effects") or "").split(";") if e]) +
+                       ("VR-14" in (row.get("also_flagged_by") or "")) for row in truth)
+    assert len(issues) - len(original) == 41 + 41 + 10 + 8 + side_effects
 
 
 def test_database_style_missing_values_give_the_same_result(dirty, catalogue):
