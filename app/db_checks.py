@@ -9,10 +9,11 @@ Usage inside the API container:
 """
 import os
 
-from sqlalchemy import text
+from sqlalchemy import func, or_, select, text
 
 from app.config import settings
 from app.db import engine
+from app.schema import ENCRYPTED_FIELDS, ENCRYPTED_PREFIX, core_tables, correction_request, staging_tables
 
 # (description, SQL or several SQL statements run in order, should_succeed)
 CHECKS = [
@@ -54,6 +55,13 @@ CHECKS = [
     ("Store a serial number in clear text in a raw upload",
      "INSERT INTO staging.equipment (batch_id, equipment_id, serial_number) "
      "SELECT max(batch_id), 'CHECK-1', 'SN0000000000' FROM staging.load_batch", False),
+    ("Store a landlord's phone number in clear text in a raw upload",
+     "INSERT INTO staging.sites (batch_id, site_id, landlord_phone) "
+     "SELECT max(batch_id), 'CHECK-1', '+973 0000 0000' FROM staging.load_batch", False),
+    ("Store site access information in clear text in the trusted data",
+     "INSERT INTO core.sites (site_id, site_name, region, latitude, longitude, site_type, status, num_sectors, "
+     "last_updated, access_info) VALUES ('BH-CAP-9998', 'Check', 'Capital', 26.2, 50.6, 'Macro', 'Active', 1, "
+     "current_date, 'Key under the mat')", False),
     ("Store a serial number in clear text in the trusted data",
      "INSERT INTO core.equipment (equipment_id, site_id, equipment_type, vendor, model, serial_number, "
      "supported_technologies, status) SELECT 'CHECK-1', min(site_id), 'Antenna', 'x', 'x', 'SN0000000000', "
@@ -94,27 +102,32 @@ def secrets_not_in_environment() -> tuple:
     return ("No password or key is an environment variable", not exposed, detail)
 
 
-# Where serial numbers are stored, and the SQL that counts (all, in clear text) there
-SERIAL_PLACES = {
-    "raw uploads": "SELECT count(serial_number), count(*) FILTER (WHERE serial_number NOT LIKE 'enc:v1:%') "
-                   "FROM staging.equipment",
-    "corrections": "SELECT count(*), count(*) FILTER (WHERE old_value NOT LIKE 'enc:v1:%' OR "
-                   "proposed_value NOT LIKE 'enc:v1:%') FROM app.correction_request "
-                   "WHERE table_name = 'equipment' AND field = 'serial_number'",
-    "trusted data": "SELECT count(serial_number), count(*) FILTER (WHERE serial_number NOT LIKE 'enc:v1:%') "
-                    "FROM core.equipment",
-}
+def encrypted_places() -> list:
+    """For every encrypted field, a query that counts its values and those in clear text, in the raw
+    uploads, the trusted data and the correction requests."""
+    places = []
+    clear = f"{ENCRYPTED_PREFIX}%"
+    for table, fields in ENCRYPTED_FIELDS.items():
+        for field in fields:
+            for stored in (staging_tables[table], core_tables[table]):
+                column = stored.c[field]
+                places.append(select(func.count(column), func.count().filter(column.not_like(clear))))
+            places.append(select(func.count(), func.count().filter(or_(correction_request.c.old_value.not_like(clear),
+                                                                       correction_request.c.proposed_value.not_like(clear))))
+                          .where(correction_request.c.table_name == table, correction_request.c.field == field))
+    return places
 
 
-def serials_encrypted_at_rest(conn) -> tuple:
-    """SR-09: no serial number is stored in clear text anywhere (only counts are shown, never values)."""
+def sensitive_values_encrypted_at_rest(conn) -> tuple:
+    """SR-09: no serial number, access note or landlord detail is stored in clear text anywhere
+    (only counts are shown, never values)."""
     stored, clear = 0, 0
-    for sql in SERIAL_PLACES.values():
-        found = conn.execute(text(sql)).one()
+    for query in encrypted_places():
+        found = conn.execute(query).one()
         stored, clear = stored + found[0], clear + found[1]
     conn.rollback()
     detail = f"{stored} stored, {clear} in clear text"
-    return ("No serial number is stored in clear text", clear == 0, detail)
+    return ("No sensitive value (serial number, site access, landlord) is stored in clear text", clear == 0, detail)
 
 
 def run_checks() -> list:
@@ -123,7 +136,7 @@ def run_checks() -> list:
         who = conn.execute(text("SELECT current_user, rolsuper FROM pg_roles WHERE rolname = current_user")).one()
         results.append(("Connected account is not a superuser", not who.rolsuper, f"connected as {who.current_user}"))
         conn.rollback()
-        results.append(serials_encrypted_at_rest(conn))
+        results.append(sensitive_values_encrypted_at_rest(conn))
         for description, statement, should_succeed in CHECKS:
             try:
                 for part in ([statement] if isinstance(statement, str) else statement):

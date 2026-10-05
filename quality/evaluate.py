@@ -9,6 +9,9 @@ measure exactly how well each rule works:
 A record counts as correctly flagged if the answer key expects that rule for it,
 either as the main rule or as a known side effect ("also_flagged_by"; for
 example a duplicate site has no sectors of its own, so VR-05 also flags it).
+An error can also make a rule flag ANOTHER record ("side_effects", rule:record;
+for example a 4G cell broken by E3 leaves the 5G cell on its sector without its
+anchor, so VR-14 flags the 5G cell).
 """
 import csv
 from pathlib import Path
@@ -25,6 +28,9 @@ def evaluate(issues: list, ground_truth: list) -> dict:
         primary.add((row["expected_rule"], row["record_id"]))
         for rule in filter(None, (row.get("also_flagged_by") or "").split(",")):
             secondary.add((rule.strip(), row["record_id"]))
+        for effect in filter(None, (row.get("side_effects") or "").split(";")):
+            rule, _, other = effect.partition(":")
+            secondary.add((rule.strip(), other.strip()))
 
     flagged = {}                                    # (rule, record) -> other record of a pair, if any
     for issue in issues:

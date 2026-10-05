@@ -75,3 +75,32 @@ RULE_FOR_ERROR = {
 }
 
 STALE_AFTER_DAYS = 730  # a record not updated for 2 years is "stale"
+
+# --------------------------------------------------------------------------- site access and landlord (5 Oct)
+# Added after the mentor's review: missing access and landlord details are the most common gaps.
+# Everything is invented. Landlords are numbered placeholders, not names, and the phone numbers use
+# a format that no real Bahraini number has (no number there starts with 0 after +973).
+ACCESS_NOTES = [
+    "Rooftop: key with the building guard; call the property office one day ahead",
+    "Gated compound: escort by the landlord's representative",
+    "Ground mast: padlock code held by the field team leader",
+    "Indoor: through the mall management office during opening hours",
+    "Shared tower: book through the tower company portal; permit needed",
+    "Open plot: no escort; vehicle access from the service road",
+]
+LANDLORD_PHONE_FORMAT = r"^\+973 0[0-9]{3} [0-9]{4}$"       # for example +973 0412 7781 (never a real number)
+DETAIL_SEED_OFFSET = 7919          # the details use their own random stream, so older fields stay the same
+
+# Injected error rates for the details and for 5G (share of sites, or of 5G cells for E14)
+DETAIL_ERROR_RATES = {
+    "E11_missing_access": 0.04,
+    "E12_missing_landlord": 0.04,
+    "E13_bad_landlord_phone": 0.01,
+    "E14_5g_without_anchor": 0.01,
+}
+RULE_FOR_ERROR.update({
+    "E11_missing_access": "VR-11",
+    "E12_missing_landlord": "VR-12",
+    "E13_bad_landlord_phone": "VR-13",
+    "E14_5g_without_anchor": "VR-14",
+})

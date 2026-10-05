@@ -140,6 +140,13 @@ error and the validation rule that should catch it. Error rates are set in
 `data_generator/reference.py`. Use `--clean` for a dataset without errors, and `--sites 10000`
 for performance tests.
 
+Since 5 October each site also has **access information and landlord details** (the most common
+gap named by the mentor). They are invented (`Landlord 0412`, phone numbers `+973 0NNN NNNN`,
+a format no real number has), encrypted in the database like serial numbers, shown in full only
+to engineers, and checked by VR-11 to VR-13; VR-14 checks that a 5G cell has a 4G anchor.
+**Regenerate your data after pulling this change**: files made before it do not have the new
+columns, so the upload refuses them.
+
 ## Measure baseline data quality
 
 ```powershell

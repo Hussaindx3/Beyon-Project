@@ -25,7 +25,9 @@ BigId = BigInteger().with_variant(Integer, "sqlite")
 RAN_COLUMNS = {
     "controllers": ["controller_id", "controller_type", "region", "status"],
     "sites": ["site_id", "site_name", "region", "latitude", "longitude", "site_type",
-              "status", "num_sectors", "on_air_date", "last_updated"],
+              "status", "num_sectors", "on_air_date", "last_updated",
+              # added 5 Oct after the mentor's review: how to reach the site, and who owns it
+              "access_info", "landlord_name", "landlord_phone"],
     "sectors": ["sector_id", "site_id", "sector_number", "azimuth"],
     "cells": ["cell_id", "sector_id", "technology", "band", "controller_id", "status"],
     "equipment": ["equipment_id", "site_id", "equipment_type", "vendor", "model",
@@ -36,7 +38,9 @@ RAN_COLUMNS = {
 # Fields stored ENCRYPTED wherever they appear: the raw upload, correction requests and core
 # (AES-256-GCM in the API, see app/field_crypto.py). CHECK constraints below make the database
 # itself refuse a clear-text value in these columns.
-ENCRYPTED_FIELDS = {"equipment": ("serial_number",)}
+ENCRYPTED_FIELDS = {"equipment": ("serial_number",),
+                    # physical-security details and personal data (Bahrain PDPL, Law No. 30 of 2018)
+                    "sites": ("access_info", "landlord_name", "landlord_phone")}
 ENCRYPTED_PREFIX = "enc:v1:"
 
 
@@ -44,6 +48,13 @@ def encrypted_only(column: str, nullable: bool = True) -> str:
     """SQL condition: the column holds nothing, or a value in the encrypted format."""
     condition = f"{column} LIKE '{ENCRYPTED_PREFIX}%'"
     return f"{column} IS NULL OR {condition}" if nullable else condition
+
+
+def correction_rule() -> str:
+    """SQL condition: a correction of an encrypted field keeps its old and proposed value encrypted."""
+    fields = " OR ".join(f"(table_name = '{table}' AND field IN ({', '.join(repr(f) for f in fields)}))"
+                         for table, fields in ENCRYPTED_FIELDS.items())
+    return f"NOT ({fields}) OR (({encrypted_only('old_value')}) AND ({encrypted_only('proposed_value')}))"
 
 
 # --------------------------------------------------------------------------- staging
@@ -104,6 +115,12 @@ sites = Table(
     Column("num_sectors", SmallInteger, nullable=False),
     Column("on_air_date", Date),
     Column("last_updated", Date, nullable=False),
+    # Encrypted (see ENCRYPTED_FIELDS); empty until a publication that carries them
+    Column("access_info", Text),
+    Column("landlord_name", Text),
+    Column("landlord_phone", Text),
+    *[CheckConstraint(encrypted_only(field), name=f"ck_site_{field}_encrypted")
+      for field in ("access_info", "landlord_name", "landlord_phone")],
     # Regular expressions are PostgreSQL syntax; the in-memory test database skips this one check
     CheckConstraint("site_id ~ '^BH-(CAP|MUH|NOR|SOU)-[0-9]{4}$'", name="ck_site_id_format")
     .ddl_if(dialect="postgresql"),
@@ -282,9 +299,7 @@ correction_request = Table(
     # Four-eyes rule (SoD-1) enforced by the database itself, not only by the API
     CheckConstraint("decided_by IS NULL OR decided_by <> proposed_by", name="ck_correction_four_eyes"),
     # A proposed or old value of an encrypted field is stored encrypted too
-    CheckConstraint("NOT (table_name = 'equipment' AND field = 'serial_number') OR "
-                    f"(({encrypted_only('old_value')}) AND ({encrypted_only('proposed_value')}))",
-                    name="ck_correction_sensitive_encrypted"),
+    CheckConstraint(correction_rule(), name="ck_correction_sensitive_encrypted"),
     Index("ix_correction_batch_status", "batch_id", "status"),
     schema=APP,
 )

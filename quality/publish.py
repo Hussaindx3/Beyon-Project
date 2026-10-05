@@ -87,7 +87,10 @@ CORE_FIELDS = {
               "site_type": text(20, {"Macro", "Micro", "Indoor", "Small Cell"}),
               "status": text(20, {"Planned", "Active", "Decommissioned"}),
               "num_sectors": CoreField("int", low=1, high=4),
-              "on_air_date": CoreField("date", required=False), "last_updated": CoreField("date")},
+              "on_air_date": CoreField("date", required=False), "last_updated": CoreField("date"),
+              # optional: a site without them is published with a warning (VR-11 to VR-13); encrypted on the way in
+              "access_info": text(300, required=False), "landlord_name": text(100, required=False),
+              "landlord_phone": text(30, required=False)},
     "sectors": {"sector_id": text(30), "site_id": text(20), "sector_number": CoreField("int", low=1, high=4),
                 "azimuth": CoreField("int", low=0, high=359)},
     "cells": {"cell_id": text(40), "sector_id": text(30), "technology": text(2, {"2G", "3G", "4G", "5G"}),

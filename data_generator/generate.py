@@ -279,6 +279,91 @@ def inject_errors(ds: Dataset, rng: random.Random, as_of: date) -> None:
         record("E6_orphan_cell", "cell", cell["cell_id"], "sector_id", original, cell["sector_id"])
 
 
+# --------------------------------------------------------------------------- site access, landlord, 5G (5 Oct)
+
+def add_site_details(ds: Dataset, rng: random.Random) -> None:
+    """Fill the access and landlord fields of every site with invented values."""
+    for number, site in enumerate(ds.sites, start=1):
+        site["access_info"] = rng.choice(ref.ACCESS_NOTES)
+        site["landlord_name"] = f"Landlord {number:04d}"
+        site["landlord_phone"] = f"+973 0{rng.randint(0, 999):03d} {rng.randint(0, 9999):04d}"
+
+
+def inject_detail_errors(ds: Dataset, rng: random.Random) -> None:
+    """Missing or wrong details on sites that have no other injected error, and 5G cells left
+    without a 4G anchor on their sector. One error per record, recorded in the answer key."""
+    def record(error_type, table, record_id, fld, original, injected):
+        ds.ground_truth.append({"error_type": error_type, "expected_rule": ref.RULE_FOR_ERROR[error_type],
+                                "table": table, "record_id": record_id, "field": fld,
+                                "original_value": original, "injected_value": injected, "also_flagged_by": ""})
+
+    rates = ref.DETAIL_ERROR_RATES
+    touched = {row["record_id"] for row in ds.ground_truth}
+    sites = [s for s in ds.sites if s["site_id"] not in touched]
+    rng.shuffle(sites)
+    n = len(ds.sites)
+    counts = [round(rates[k] * n) for k in ("E11_missing_access", "E12_missing_landlord", "E13_bad_landlord_phone")]
+    missing_access, missing_landlord, bad_phone = (sites[:counts[0]], sites[counts[0]:sum(counts[:2])],
+                                                   sites[sum(counts[:2]):sum(counts)])
+    for site in missing_access:
+        site["access_info"] = ""
+        record("E11_missing_access", "site", site["site_id"], "access_info", "(filled)", "")
+    for site in missing_landlord:
+        fld = rng.choice(["landlord_name", "landlord_phone"])
+        site[fld] = ""
+        record("E12_missing_landlord", "site", site["site_id"], fld, "(filled)", "")
+    for site in bad_phone:
+        site["landlord_phone"] = f"0{rng.randint(10**6, 10**7 - 1)}"            # no country code, no spaces
+        record("E13_bad_landlord_phone", "site", site["site_id"], "landlord_phone", "(valid)", "(wrong format)")
+
+    # E14: on a few sectors carrying 5G, remove the 4G cells the 5G cell is anchored to (NSA)
+    flagged_cells = {row["record_id"] for row in ds.ground_truth}
+    by_sector = {}
+    for cell in ds.cells:
+        by_sector.setdefault(cell["sector_id"], []).append(cell)
+    candidates = [cells for sector, cells in sorted(by_sector.items())
+                  if sector.rsplit("-S", 1)[0] not in touched
+                  and any(c["technology"] == "5G" for c in cells)
+                  and not any(c["cell_id"] in flagged_cells for c in cells)]
+    rng.shuffle(candidates)
+    count = round(rates["E14_5g_without_anchor"] * sum(1 for c in ds.cells if c["technology"] == "5G"))
+    removed = set()
+    for cells in candidates[:count]:
+        anchor = [c for c in cells if c["technology"] == "4G"]
+        removed.update(c["cell_id"] for c in anchor)
+        for cell in cells:
+            if cell["technology"] == "5G":
+                record("E14_5g_without_anchor", "cell", cell["cell_id"], "technology",
+                       f"{len(anchor)} 4G cell(s) on the sector", "none")
+    ds.cells[:] = [c for c in ds.cells if c["cell_id"] not in removed]
+    note_anchor_side_effects(ds)
+
+
+def note_anchor_side_effects(ds: Dataset) -> None:
+    """An older error (E3 turned a 4G cell into "LTE4", E6 moved a 4G cell to another sector) can
+    leave a 5G cell on that sector without its anchor, so VR-14 rightly flags the 5G cell too. The
+    answer key records this as a side effect of that error ("side_effects": rule:record), so the
+    evaluation does not count it as a false alarm."""
+    valid_4g = {c["sector_id"] for c in ds.cells if c["technology"] == "4G"}
+    has_error = {row["record_id"] for row in ds.ground_truth}
+    orphaned = {}                                                      # sector -> 5G cells without anchor
+    for cell in ds.cells:
+        if cell["technology"] == "5G" and cell["sector_id"] not in valid_4g and cell["cell_id"] not in has_error:
+            orphaned.setdefault(cell["sector_id"], []).append(cell["cell_id"])
+    cell_sector = {c["cell_id"]: c["sector_id"] for c in ds.cells}
+    for row in ds.ground_truth:
+        row.setdefault("side_effects", "")
+        if row["error_type"] == "E6_orphan_cell" and "-5G-" in row["record_id"] \
+                and cell_sector.get(row["record_id"]) not in valid_4g:
+            # a 5G cell moved to a sector that does not exist has no anchor there either
+            row["also_flagged_by"] = ",".join(filter(None, [row["also_flagged_by"], "VR-14"]))
+        if row["error_type"] not in ("E3_invalid_value", "E6_orphan_cell") or "-4G-" not in row["record_id"]:
+            continue
+        sector = row["record_id"].split("-4G-", 1)[0]                   # the cell's original sector
+        if sector in orphaned:
+            row["side_effects"] = ";".join(f"VR-14:{cell}" for cell in orphaned.pop(sector))
+
+
 # --------------------------------------------------------------------------- output
 
 def generate(num_sites=1000, seed=42, as_of=None, with_errors=True) -> Dataset:
@@ -289,6 +374,12 @@ def generate(num_sites=1000, seed=42, as_of=None, with_errors=True) -> Dataset:
     ds = build_clean(num_sites, rng, as_of)
     if with_errors:
         inject_errors(ds, rng, as_of)
+    # The site details have their own seeded stream, so the fields above stay exactly as before
+    # (Bandit B311 reviewed 5 Oct)
+    details = random.Random(seed + ref.DETAIL_SEED_OFFSET)  # nosec B311
+    add_site_details(ds, details)
+    if with_errors:
+        inject_detail_errors(ds, details)
     return ds
 
 
@@ -301,7 +392,7 @@ def write_csv(path: Path, rows: list, fieldnames: list = None) -> None:
 
 
 GROUND_TRUTH_FIELDS = ["error_type", "expected_rule", "table", "record_id", "field",
-                       "original_value", "injected_value", "also_flagged_by"]
+                       "original_value", "injected_value", "also_flagged_by", "side_effects"]
 
 
 def save(ds: Dataset, out_dir: Path) -> None:

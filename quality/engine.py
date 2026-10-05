@@ -305,6 +305,29 @@ def check_stale_records(tables, p, as_of):
                 f"Last updated {updated.isoformat()}, more than {p['max_age_days']} days ago.", ""
 
 
+def check_value_format(tables, p, as_of):
+    """A filled value that does not match its format. The value itself is never repeated in the message,
+    because these fields can be sensitive (for example a landlord's phone number)."""
+    regex = re.compile(p["regex"])
+    for i, row in enumerate(tables.get(p["table"], [])):
+        value = row.get(p["field"])
+        if not blank(value) and not regex.fullmatch(str(value).strip()):
+            yield p["table"], record_id(p["table"], row, i), p["field"], \
+                f"{p['label']} is not in the expected format (example: {p['example']}).", ""
+
+
+def check_anchor_technology(tables, p, as_of):
+    """A cell of one technology needs a cell of its anchor technology on the same sector
+    (5G non-standalone needs 4G)."""
+    on_sector = {}
+    for cell in tables.get("cells", []):
+        on_sector.setdefault(cell.get("sector_id"), set()).add(cell.get("technology"))
+    for i, cell in enumerate(tables.get("cells", [])):
+        if cell.get("technology") == p["technology"] and p["anchor"] not in on_sector.get(cell.get("sector_id"), set()):
+            yield "cells", record_id("cells", cell, i), "technology", \
+                f"{p['technology']} cell has no {p['anchor']} cell on its sector to anchor to.", ""
+
+
 CHECKS = {
     "required_fields": check_required_fields,
     "bounding_box": check_bounding_box,
@@ -316,6 +339,8 @@ CHECKS = {
     "naming": check_naming,
     "status_conflict": check_status_conflict,
     "stale_records": check_stale_records,
+    "value_format": check_value_format,
+    "anchor_technology": check_anchor_technology,
 }
 REQUIRED_PARAMS = {
     "required_fields": {"fields"},
@@ -328,6 +353,8 @@ REQUIRED_PARAMS = {
     "naming": {"patterns"},
     "status_conflict": {"active_status", "retired_status"},
     "stale_records": {"table", "field", "max_age_days"},
+    "value_format": {"table", "field", "regex", "example", "label"},
+    "anchor_technology": {"technology", "anchor"},
 }
 
 
