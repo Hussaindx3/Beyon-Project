@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.20 draft, 5 October 2026 (automated security scans: all 16 security requirements done; F-10 and F-11 fixed) |
+| **Version** | 0.21 draft, 5 October 2026 (container hardening: T-29 and T-23 controls built; scans and F-10, F-11 of the same day) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Method** | Data-flow diagram + STRIDE per element (Shostack, 2014), risk rating by likelihood × impact |
 
@@ -212,7 +212,7 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 
 | ID | Element | Threat | Controls | Refs | Risk |
 |---|---|---|---|---|---|
-| T-23 | DF-1 login | Login flood: each Argon2id check uses 64 MiB of memory, so parallel requests can exhaust memory and CPU | Rate limit on login and password change in the app, and a second, independent limit in Nginx (10 per minute, burst 5); the client address is set by Nginx so it cannot be spoofed (done, tested live). Container memory limits (W7) | SR-03 · TC-13 | M/M **Med** |
+| T-23 | DF-1 login | Login flood: each Argon2id check uses 64 MiB of memory, so parallel requests can exhaust memory and CPU | Rate limit on login and password change in the app, and a second, independent limit in Nginx (10 per minute, burst 5); the client address is set by Nginx so it cannot be spoofed (done, tested live). Memory and process limits on every container (API 1 GB, 200 processes), so a flood slows the API but cannot starve the laptop (done, 5 Oct) | SR-03 · TC-13 | M/M **Med** |
 | T-24 | DF-1 login | Attacker locks a real user out by failing logins on purpose | Lock is temporary, 15 min; per-client rate limit slows the attacker; admin unlock and password reset (done); repeated lockouts reported as a finding (SB-03, done). See F-07 | SR-03 · TC-24 | M/L **Low** |
 | T-25 | DF-4 | Slow or stuck database hangs requests | 5 s connection timeout; 30 s statement timeout for `ran_app` (done, tested) | NFR-01 | L/M **Low** |
 | T-26 | DF-6 | Oversized upload exhausts memory or disk | Size checked from the request header before the body is read (HTTP 413, logged); per-file and row limits; all-or-nothing load (done, tested); Nginx refuses bodies over 101 MB before they reach the API (done, tested live) | SR-10 · TC-10 | M/M **Med** |
@@ -223,7 +223,7 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 |---|---|---|---|---|---|
 | T-27 | API | A lower role calls a higher-role endpoint (API5:2023) or reads another record by changing its ID (BOLA, API1:2023) | Role read from the database on every request; central deny-by-default RBAC dependency; test that fails if any route lacks a permission; automated role × endpoint matrix (done, 21 tests). Object-level checks with the data endpoints (W4) | SR-04 · TC-04 to TC-06 | M/H **High** |
 | T-28 | Admin role | Admin changes roles, including their own, or hides the evidence | Role changes logged as high-risk; admin cannot change own role or disable self (done, tested). No role can alter audit data: no endpoint exists, the audit schema is append-only and the chain shows any change (done) | SR-05 · TC-15 | L/H **Med** |
-| T-29 | API container | Break-out from the container to the host | Non-root user (uid 10001); data mounted read-only (done). Read-only file system, dropped capabilities, `no-new-privileges` (W5) | SR-16 | L/H **Med** |
+| T-29 | All containers | Break-out from a container to the host, or a foothold that survives a restart | Non-root users (uid 10001, 10002); data mounted read-only (done). Every container: read-only file system with small in-memory folders only where needed, **all Linux capabilities dropped** (the database and Nginx get back only the 5 and 4 their start-up needs), `no-new-privileges`, memory and process limits, rotated logs; checked on the running lab by `python -m tools.security_scan` (done, 5 Oct; TC-28) | SR-16 · TC-28 | L/H **Med** |
 | T-31 | Rule catalogue | A crafted catalogue file runs code when it is loaded (unsafe YAML deserialisation, CWE-502) | Loaded only with `yaml.safe_load`, which cannot create Python objects (done, `test_catalogue_cannot_run_code`) | SR-10 | L/H **Med** |
 
 ---
@@ -270,7 +270,7 @@ Modelling the running prototype, not only the design, found the following issues
 | R-S6 | Synthetic data unintentionally mirrors real sites | L | M | Low | Done: invented names and IDs, random coordinates; supervisor sample review pending | Low |
 | R-S7 | Malicious upload (oversized, malformed, formula payloads) | M | M | Med | **Done**: loader and upload checks; formula text neutralised in every export and on the dashboard (5 Oct) | Low |
 | R-S8 | Brute-force or credential-stuffing attack on login | M | M | Med | **Done**: lockout, rate limiting, generic errors; Nginx layer W5 | Low |
-| R-S9 | Container or database misconfiguration (exposed port, default password, root) | M | H | High | Partial: no DB port and no API port (only Nginx, on 127.0.0.1); database on an internal network with no internet; non-root API; Docker secrets; admin password kept out of the API (F-01 fixed). Read-only file systems and dropped capabilities W7 | Low |
+| R-S9 | Container or database misconfiguration (exposed port, default password, root) | M | H | High | Partial: no DB port and no API port (only Nginx, on 127.0.0.1); database on an internal network with no internet; non-root API; Docker secrets; admin password kept out of the API (F-01 fixed); read-only containers without capabilities, with memory and process limits (5 Oct) | Low |
 | R-S10 | Anomaly or behaviour findings treated as evidence of misconduct | M | M | Med | Mostly done 4–5 Oct: rule-based, explainable findings worded as leads; triage as confirmed or false positive with a required note, logged; false positives stop counting towards risk; user risk visible only to Admins and Auditors, triaged only by an Auditor and never about themselves; evaluation: 0 of 121 normal data changes and no normal user activity in a simulated month flagged. Thresholds to be tuned with the mentor | Low |
 | **R-S11** | API compromise gives full database control through the superuser password (F-01) | M | H | High | **Fixed 28 Sep**: separate `migrate` service | Low |
 | **R-S12** | Security events lost or edited before the audit chain exists (F-04) | M | M | Med | **Fixed 1 Oct**: hash-chained, anchored audit log | Low |
@@ -298,7 +298,7 @@ Modelling the running prototype, not only the design, found the following issues
 | SR-13 | Security headers, CORS, generic errors | Generic errors (also from Nginx: JSON 413 and 429); input never echoed; no server header or version; docs off by default; security headers and CSP in `nginx/snippets` (the dashboard has its own policy, `dashboard_headers.conf`); no CORS headers, so browsers block other sites from calling the API | `test_db_down_returns_generic_error`, `test_invalid_input_is_not_echoed_back`, `test_every_answer_carries_the_security_headers`, `test_the_dashboard_policy_allows_no_inline_or_foreign_script` | Done |
 | SR-14 | No secrets in code or Git; secret scanning | `.gitignore`, `.dockerignore`, `SecretStr`, key length and separation checks; Docker secrets under `/run/secrets` (`app/make_secrets.py`); gitleaks over the whole Git history, offline and redacted, with an allowlist of invented test values only (`.gitleaks.toml`) | `test_no_secret_is_passed_as_an_environment_variable`, `test_each_service_gets_only_its_own_secrets`, `tests/test_secrets.py`, `test_the_secret_allowlist_names_only_invented_values_that_exist`; `db_checks`; first full-history run on the laptop, 5 Oct: 58 commits, no secret | Done |
 | SR-15 | No unresolved high-severity dependency issues | Pinned versions; `pip-audit` on every requirement file and on the running containers (`tools/security_scan.py`) | First scan found F-10 (fixed); `test_every_requirement_is_pinned_to_one_version` | Done |
-| SR-16 | Non-root containers; least-privilege DB roles; no default credentials | `appuser` (uid 10001); `ran_app` grants; statement timeout; admin password only in `migrate` | `python -m app.db_checks`: 13/13; `test_hardening.py` | Done |
+| SR-16 | Non-root containers; least-privilege DB roles; no default credentials | `appuser` (uid 10001), `dashuser` (uid 10002); `ran_app` grants; statement timeout; admin password only in `migrate`; every container read-only, capabilities dropped, `no-new-privileges`, limited | `python -m app.db_checks`: 45/45; `test_hardening.py`; the hardening check of `tools/security_scan.py` | Done |
 
 **Summary:** 16 done, 0 partial, 0 planned.
 

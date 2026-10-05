@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.19 draft, 5 October 2026 (automated security scans, TC-27) |
+| **Version** | 0.20 draft, 5 October 2026 (container hardening, TC-28) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Related** | D2 threat model (`docs/threat_model.md`), data dictionary (`docs/data_dictionary.md`) |
 
@@ -487,8 +487,9 @@ findings; a fifth export within a minute raised SB-10 for that engineer; the Int
 | **TC-25** | Sign in to the dashboard as each role; read another role's page through the API with the dashboard's client; reuse the token after *Sign out*; put formula text in the data; load the page with the browser's script checks | Each role is offered only its pages and the API refuses the rest (403); the old token is refused (401); formula text shown neutralised; no script outside the policy runs, nothing is cached across users, the container holds no secret | ✅ `tests/test_dashboard.py` (15 tests); live check in a browser through Nginx |
 | **TC-26** | Export sites and equipment as an engineer; export as an Intern and an Admin; export a record changed in the database; ask for more rows than the limit; export five times in a few minutes | Coordinates to 2 decimals and serials `****1234` even for the engineer; 403 for Intern and Admin; the changed record marked `mismatch` and logged; 400 asking for a filter; each export logged without data, and SB-10 raised | ✅ `tests/test_exports.py` (16 tests), SB-10 in `tests/test_behaviour.py`; live check through Nginx and in the dashboard |
 | **TC-27** | Run `python -m tools.security_scan` on the laptop with the lab running | Bandit: no unreviewed finding in our code; pip-audit: no known vulnerability in any requirement file or in the packages inside the running containers; gitleaks: no secret anywhere in the Git history | ✅ Laptop, 5 Oct: Bandit 7,234 lines, no unreviewed finding; pip-audit 0 known vulnerabilities in the 3 requirement files and in the running `api` (34 packages) and `dashboard` (36); gitleaks 58 commits, no secret. The first scan had found F-10 and F-11 (fixed). `tests/test_security_scan.py` (11 tests) |
+| **TC-28** | Start the lab and inspect every container as Docker runs it (the hardening check of `python -m tools.security_scan`); try to write a file inside the API container | All six containers read-only, all capabilities dropped (db and proxy keep only the named ones), `no-new-privileges`, memory and process limits; only the proxy publishes ports, on 127.0.0.1; the write is refused (read-only file system) | 🟡 settings and checks in place (`test_hardening.py`, `test_security_scan.py`); first run on the laptop pending |
 
-**Summary:** 26 passing, 1 partly (TC-12 waits for the ZAP scan in W7), 0 planned. 277 automated tests pass today (three of them need Nginx or Streamlit on the machine and are skipped otherwise).
+**Summary:** 26 passing, 2 partly (TC-12 waits for the ZAP scan in W7; TC-28 for the first run on the laptop), 0 planned. 280 automated tests pass today (three of them need Nginx or Streamlit on the machine and are skipped otherwise).
 
 ### 6.3 Entry and exit criteria
 

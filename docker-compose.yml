@@ -22,10 +22,31 @@
 # Networks: "edge" connects the proxy, the API and the dashboard; "backend" connects the API, the
 # database, the migration job and the scheduled jobs, and has no internet access. The proxy cannot reach
 # the database, and the database cannot reach the internet.
+#
+# Hardening (threat model T-29, SR-16): every container gets the settings below. Its own files are
+# read-only (read_only), so code or tools planted after a break-in do not survive and nothing in the
+# image can be changed; only small in-memory folders (tmpfs) and the data volumes are writable. Linux
+# capabilities are all dropped, and only the database and the proxy get back the few their official
+# start-up scripts need. no-new-privileges stops any program from gaining rights (setuid). Memory and
+# process limits keep one container from starving the laptop, and logs are rotated.
+x-hardened: &hardened
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 200
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+
 services:
 
   db:
+    <<: *hardened
     image: postgres:17-alpine
+    # The official start-up script runs as root, prepares its folders, then switches to "postgres"
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    tmpfs: ["/var/run/postgresql:size=1m", "/tmp:size=64m"]
+    mem_limit: 1g
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
@@ -49,8 +70,11 @@ services:
   # One-off job: creates/updates tables and the limited "ran_app" account, then exits.
   # It is the ONLY service besides the database that holds the administrator password.
   migrate:
+    <<: *hardened
     build: .
     command: ["alembic", "upgrade", "head"]
+    tmpfs: ["/tmp:size=16m"]
+    mem_limit: 512m
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
@@ -68,7 +92,10 @@ services:
     restart: "no"
 
   api:
+    <<: *hardened
     build: .
+    tmpfs: ["/tmp:size=256m"]      # uploads larger than 1 MB are buffered here while they are checked
+    mem_limit: 1g                  # Argon2id needs 64 MiB per sign-in; uploads are checked in memory
     # Explicit list instead of the whole .env, and no secret values at all
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
@@ -103,8 +130,12 @@ services:
   # clean-up of expired token revocations, every hour by default. No port, not on the proxy network, and neither
   # the token signing key nor the administrator password.
   jobs:
+    <<: *hardened
     build: .
     command: ["python", "-m", "app.jobs"]
+    # The heartbeat folder, writable by appuser (uid 10001) only
+    tmpfs: ["/run/ran:size=1m,uid=10001,gid=10001,mode=0700", "/tmp:size=16m"]
+    mem_limit: 512m
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       APP_DB_USER: ${APP_DB_USER:-ran_app}
@@ -140,7 +171,10 @@ services:
   # Dashboard (Streamlit, dashboard/): role-based pages served at https://127.0.0.1:8443/dashboard/.
   # It holds no password, key or database account: it calls the API with each user's own token.
   dashboard:
+    <<: *hardened
     build: ./dashboard
+    tmpfs: ["/tmp:size=64m"]
+    mem_limit: 512m
     environment:
       DASHBOARD_API_URL: http://api:8000
     depends_on:
@@ -158,7 +192,12 @@ services:
 
   # Nginx: the only door into the lab. HTTPS with security headers; http:// only redirects.
   proxy:
+    <<: *hardened
     image: nginx:1.27-alpine
+    # Nginx starts as root to open ports 80 and 443, prepares its cache, then runs its workers as "nginx"
+    cap_add: [CHOWN, SETGID, SETUID, NET_BIND_SERVICE]
+    tmpfs: ["/var/cache/nginx:size=64m", "/var/run:size=1m", "/tmp:size=16m"]
+    mem_limit: 256m
     ports:
       # 127.0.0.1 = only your own laptop can open it, not other devices on Wi-Fi
       - "127.0.0.1:8443:443"
