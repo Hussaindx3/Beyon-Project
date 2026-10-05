@@ -422,7 +422,7 @@ def main() -> None:
     counts = {}
     for row in ds.ground_truth:
         counts[row["error_type"]] = counts.get(row["error_type"], 0) + 1
-    for error_type in ref.ERROR_RATES:
+    for error_type in {**ref.ERROR_RATES, **ref.DETAIL_ERROR_RATES}:   # E1-E10, then the site details E11-E14
         if error_type in counts:
             print(f"    {error_type:<24} {counts[error_type]:>5}")
 

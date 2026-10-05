@@ -8,7 +8,7 @@ import re
 from datetime import date
 
 from data_generator import reference as ref
-from data_generator.generate import generate
+from data_generator.generate import generate, main
 
 AS_OF = date(2026, 9, 27)
 SITE_ID = re.compile(r"^BH-(CAP|MUH|NOR|SOU)-\d{4}$")
@@ -59,6 +59,18 @@ def test_injected_errors_match_rates_and_answer_key():
     # No record carries two injected errors
     keys = [(row["table"], row["record_id"]) for row in ds.ground_truth]
     assert len(keys) == len(set(keys))
+
+
+def test_printed_summary_lists_every_error_type(tmp_path, monkeypatch, capsys):
+    """The breakdown printed after generating must add up to the total (it once left out E11-E14)."""
+    monkeypatch.setattr("sys.argv", ["generate", "--sites", "300", "--seed", "42", "--as-of", "2026-09-27",
+                                     "--out", str(tmp_path)])
+    main()
+    lines = capsys.readouterr().out.splitlines()
+    total = int(next(line for line in lines if "injected errors" in line).split()[2].replace(",", ""))
+    listed = {line.split()[0]: int(line.split()[1]) for line in lines if re.match(r"^\s+E\d+_", line)}
+    assert sum(listed.values()) == total
+    assert {"E11_missing_access", "E12_missing_landlord"} <= set(listed)
 
 
 def test_same_seed_gives_same_dataset():
