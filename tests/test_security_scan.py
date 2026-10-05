@@ -54,9 +54,10 @@ def test_known_vulnerabilities_are_listed_once_with_the_fix():
 
 
 def test_gitleaks_runs_offline_on_a_read_only_copy_of_a_pinned_image():
-    command = scan.gitleaks_command(Path("C:/Projects/Beyon-Project-"))
+    root = Path("C:/Projects/Beyon-Project-")                      # printed with backslashes on Windows
+    command = scan.gitleaks_command(root)
     assert command[:5] == ["docker", "run", "--rm", "--network", "none"]
-    assert "type=bind,source=C:/Projects/Beyon-Project-,target=/repo,readonly" in command
+    assert f"type=bind,source={root},target=/repo,readonly" in command
     assert "--redact" in command and "--config" in command
     assert re.fullmatch(r"zricethezav/gitleaks:v\d+\.\d+\.\d+", scan.GITLEAKS_IMAGE)      # never :latest
 
