@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.23 draft, 5 October 2026 (evaluation report; site access and landlord details, VR-11 to VR-14, TC-29; TC-28 passed on the laptop) |
+| **Version** | 0.24 draft, 5 October 2026 (full evaluation run on the laptop: EM-07 and EM-08 figures, M6 exit criteria met; site access and landlord details, VR-11 to VR-14, TC-29) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Related** | D2 threat model (`docs/threat_model.md`), data dictionary (`docs/data_dictionary.md`) |
 
@@ -449,7 +449,7 @@ the copy kept in `docs/evaluation.md` is the latest full run. The figures are me
 on synthetic data with fixed seeds, never typed by hand, and `tests/test_evaluation.py` fails if any of them
 changes.
 
-| Part | What is measured | Result (5 Oct) |
+| Part | What is measured | Result (full run on the laptop, 5 Oct) |
 |---|---|---|
 | Data quality before and after (EM-01 to EM-03) | Completeness, probable duplicates, issues in the raw upload and in what the publication gate lets into `core` | 99.92% → 100%; 20 → 0 duplicates; 301 → 0 blocking issues |
 | Validation rules (EM-03) | Recall and precision of all 14 rules against the answer key | 461 of 461 found, 0 false alarms |
@@ -457,9 +457,9 @@ changes.
 | Behaviour analysis | Attacks found in a simulated month; findings from normal work | 4 of 4; 0 |
 | Record seals | Changes made directly in the database found by the check | 40 of 40 changed, 10 of 10 deleted, 10 of 10 planted; 0 untouched records flagged |
 | Audit chain (EM-06) | Edited, deleted, truncated and re-keyed chains | 4 of 4 detected |
-| Performance (NFR-01) | Validating 10,000 sites (166,094 records) | 0.63 s (target 2 minutes) |
-| Tests and access control (EM-07) | Whole suite; role × endpoint matrix | in the full run |
-| Security scans (EM-08) | Bandit, pip-audit, hardening, gitleaks | in the full run |
+| Performance (NFR-01) | Validating 10,000 sites (166,094 records) | 0.26 s (target 2 minutes) |
+| Tests and access control (EM-07) | Whole suite; role × endpoint matrix; injection payloads | 289 passed, 3 skipped, 0 failed; 230 role × endpoint checks: 122 of 122 unauthorised requests refused, 0 of 108 authorised requests wrongly refused; 1,260 injection requests with no server error and no data |
+| Security scans (EM-08) | Bandit, pip-audit, hardening, gitleaks (ZAP runs separately) | All PASS: Bandit 8,030 lines, 0 unreviewed findings (20 reviewed); pip-audit 0 known vulnerabilities in the 3 requirement files and in the running `api` and `dashboard`; 6 of 6 containers hardened; gitleaks 65 commits, no secret. ZAP (TC-12): 0 medium or high alerts |
 
 ## 6. Test plan
 
@@ -475,7 +475,7 @@ changes.
 | Static and dependency scans | Code patterns, known vulnerable packages, secrets in Git | Bandit, pip-audit, gitleaks (`python -m tools.security_scan`) | Built 5 Oct |
 | Dynamic scan | Payloads in every parameter of every read endpoint, signed in; active scan of the read endpoints through Nginx | `tests/test_injection.py`; OWASP ZAP API scan (`python -m tools.security_scan --zap`) | Built 5 Oct |
 | Anomaly evaluation | Precision, recall, F1 on labelled data, and false alarms on normal changes | `quality/anomaly_eval.py` with the answer key from `data_generator/drift.py` | Built |
-| Performance | p95 latency, validation of 10,000 records | pytest-benchmark | W7 |
+| Performance | Validation of 10,000 sites (166,094 records) | `python -m tools.evaluate` | Built 5 Oct: 0.26 s |
 | User acceptance | Usefulness and clarity of findings for RAN engineers | Feedback form | W8 |
 
 ### 6.2 Security test cases
@@ -519,6 +519,7 @@ changes.
 - **Every build:** all automated tests pass before a pull request is merged.
 - **Each milestone:** `db_checks` passes 13/13 (or more as checks are added), and the threat model status is updated.
 - **M6 (Week 7):** TC-01 to TC-20 pass; no unresolved high-severity finding from Bandit, pip-audit, gitleaks or ZAP (EM-08); RBAC matrix test shows 100% of unauthorised requests blocked and 0 false denials (EM-07).
+  **Met on 5 Oct** (full evaluation run, `docs/evaluation.md`): TC-01 to TC-29 pass; every scan PASS and ZAP 0 medium or high; 122 of 122 unauthorised requests refused and 0 of 108 wrongly refused.
 
 ---
 

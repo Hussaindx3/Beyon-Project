@@ -75,7 +75,7 @@ does the API start. It is the only service that holds the database administrator
 docker compose run --rm migrate
 # Load the synthetic CSV files from ./data into the staging area
 docker compose exec api python -m app.loader --data /data
-# Check that the API has only the permissions it needs (45 checks)
+# Check that the API has only the permissions it needs (47 checks)
 docker compose exec api python -m app.db_checks
 ```
 
@@ -161,7 +161,7 @@ Prints completeness and issue counts and saves them to `data/baseline.json` and
 `data/baseline.md`. These "before" numbers are compared with the "after cleaning" numbers
 at the end of the project.
 
-## Validate the data (rules VR-01 to VR-10)
+## Validate the data (rules VR-01 to VR-14)
 
 The rules live in `quality/rule_catalogue.yaml` (versioned configuration, not code):
 severity, thresholds and allowed values can be reviewed and changed there, and a
@@ -175,7 +175,7 @@ catalogue is invalid, and records its SHA-256 fingerprint with every report.
 This writes `data/validation_report.md` (summary per rule) and `data/validation_report.json`
 (every issue with its severity, message and suggested action). Because the synthetic
 data comes with an answer key, the report also shows each rule's recall and false alarms.
-On the seed-42 dataset every one of the 361 injected errors is found, with no false alarms.
+On the seed-42 dataset every one of the 461 injected errors is found, with no false alarms.
 
 ## Upload and validate through the API
 
@@ -213,8 +213,8 @@ After reviewing a corrected run, a RAN Engineer publishes it:
 1. `POST /publications` with `{"run_id": <id of the corrected run>}`.
 2. Records with a blocking issue (rules marked `blocks_publication: true` in the catalogue:
    VR-01 to VR-04 and VR-06 to VR-08), duplicate IDs or values that `core` would refuse are
-   **held back**, together with every record that depends on them. Warnings (VR-05, VR-09,
-   VR-10) do not stop a record.
+   **held back**, together with every record that depends on them. Warnings (VR-05, VR-09 to
+   VR-14) do not stop a record.
 3. The answer shows how many records were published and held back per table, the reasons,
    and the before/after figures (completeness, duplicate sites, issues: EM-01 to EM-03).
 4. `GET /publications/{id}/held-back?reason=VR-02` lists what was held back and why;
