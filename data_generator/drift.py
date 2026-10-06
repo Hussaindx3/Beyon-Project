@@ -16,6 +16,7 @@ container), so it can be loaded with: docker compose exec api python -m app.load
 Usage (from the project folder):
     python -m data_generator.drift                                  # data -> data/next
     python -m data_generator.drift --out data/mass --mass-change    # one bulk change instead
+    python -m data_generator.drift --base data/demo --out data/demo/next --one-of-each   # demo dataset
 """
 import argparse
 import csv
@@ -92,8 +93,13 @@ def eligible_sites(data: dict, excluded: set) -> list:
             and s["site_id"].startswith("BH-")]
 
 
-def drift(data: dict, excluded: set, rng: random.Random, mass_change: bool = False) -> tuple:
-    """Return (changed copy of the tables, answer key rows)."""
+def drift(data: dict, excluded: set, rng: random.Random, mass_change: bool = False, each: int | None = None) -> tuple:
+    """Return (changed copy of the tables, answer key rows).
+
+    With `each`, every anomaly and every normal change is made exactly that many times (the demo
+    dataset). A missing site (X5) is then left out: AN-05 only applies to a full export, and in a
+    lab that also holds the main dataset a small upload is a partial one, so nothing would be found.
+    """
     data = {name: [dict(row) for row in rows] for name, rows in data.items()}
     truth = []
     sites = {s["site_id"]: s for s in data["sites"]}
@@ -105,6 +111,9 @@ def drift(data: dict, excluded: set, rng: random.Random, mass_change: bool = Fal
         truth.append({"anomaly_type": kind, "expected_detector": DETECTOR_FOR[kind], "table": table,
                       "record_id": record_id, "site_id": site_id or "", "field": fld,
                       "original_value": original, "injected_value": injected})
+
+    def count(rate, total):
+        return each if each is not None else round(rate * total)
 
     def take(k, condition=lambda site_id: True):
         chosen = [site_id for site_id in pool if condition(site_id)][:k]
@@ -123,7 +132,7 @@ def drift(data: dict, excluded: set, rng: random.Random, mass_change: bool = Fal
     n_sites = len(data["sites"])
 
     # X1 - a mast "moves" 0.5 to 3 km (still a believable position)
-    for site_id in take(round(DRIFT_RATES["X1_site_moved"] * n_sites),
+    for site_id in take(count(DRIFT_RATES["X1_site_moved"], n_sites),
                         lambda i: sites[i]["latitude"] and sites[i]["longitude"]):
         site = sites[site_id]
         original = f'{site["latitude"]},{site["longitude"]}'
@@ -132,13 +141,13 @@ def drift(data: dict, excluded: set, rng: random.Random, mass_change: bool = Fal
         note("X1_site_moved", "sites", site_id, site_id, "latitude", original, site["latitude"])
 
     # X2 - a decommissioned site comes back to life
-    for site_id in take(round(DRIFT_RATES["X2_status_reversal"] * n_sites),
+    for site_id in take(count(DRIFT_RATES["X2_status_reversal"], n_sites),
                         lambda i: sites[i]["status"] == "Decommissioned"):
         sites[site_id]["status"] = "Active"
         note("X2_status_reversal", "sites", site_id, site_id, "status", "Decommissioned", "Active")
 
     # X4 - an old version of the record is loaded again
-    for site_id in take(round(DRIFT_RATES["X4_date_regression"] * n_sites), lambda i: sites[i]["last_updated"]):
+    for site_id in take(count(DRIFT_RATES["X4_date_regression"], n_sites), lambda i: sites[i]["last_updated"]):
         site = sites[site_id]
         original = site["last_updated"]
         site["last_updated"] = (date.fromisoformat(original) - timedelta(days=rng.randint(30, 400))).isoformat()
@@ -148,7 +157,7 @@ def drift(data: dict, excluded: set, rng: random.Random, mass_change: bool = Fal
     sectors_of = {}
     for sector in data["sectors"]:
         sectors_of.setdefault(sector["site_id"], []).append(sector)
-    for site_id in take(round(DRIFT_RATES["X7_azimuth_overlap"] * n_sites),
+    for site_id in take(count(DRIFT_RATES["X7_azimuth_overlap"], n_sites),
                         lambda i: len(sectors_of.get(i, [])) >= 2):
         first, second = sorted(sectors_of[site_id], key=lambda s: int(s["sector_number"]))[:2]
         original = second["azimuth"]
@@ -156,7 +165,7 @@ def drift(data: dict, excluded: set, rng: random.Random, mass_change: bool = Fal
         note("X7_azimuth_overlap", "sectors", second["sector_id"], site_id, "azimuth", original, second["azimuth"])
 
     # X5 - sites vanish from the export, with everything attached to them
-    missing = set(take(round(DRIFT_RATES["X5_site_missing"] * n_sites)))
+    missing = set(take(0 if each is not None else round(DRIFT_RATES["X5_site_missing"] * n_sites)))
     for site_id in sorted(missing):
         note("X5_site_missing", "sites", site_id, site_id, "", "present", "missing")
     remaining_sectors = {s["sector_id"] for s in data["sectors"] if s["site_id"] not in missing}
@@ -172,7 +181,7 @@ def drift(data: dict, excluded: set, rng: random.Random, mass_change: bool = Fal
     # X3 - a unit is recorded with another unit's serial number (other site)
     units = [e for e in data["equipment"] if e["site_id"] in calm and e["serial_number"]]
     rng.shuffle(units)
-    k = round(DRIFT_RATES["X3_serial_cloned"] * len(data["equipment"]))
+    k = count(DRIFT_RATES["X3_serial_cloned"], len(data["equipment"]))
     copies, sources = units[:k], units[k:]
     used_sites = set()
     for unit in copies:
@@ -188,7 +197,7 @@ def drift(data: dict, excluded: set, rng: random.Random, mass_change: bool = Fal
     # X6 - a link's capacity jumps tenfold or more
     links = [t for t in data["transmission"] if t["site_id"] in calm - used_sites]
     rng.shuffle(links)
-    jumped = links[:round(DRIFT_RATES["X6_capacity_jump"] * len(data["transmission"]))]
+    jumped = links[:count(DRIFT_RATES["X6_capacity_jump"], len(data["transmission"]))]
     for link in jumped:
         original = link["capacity_mbps"]
         link["capacity_mbps"] = "10000" if int(original) <= 1000 else "100"
@@ -197,20 +206,20 @@ def drift(data: dict, excluded: set, rng: random.Random, mass_change: bool = Fal
 
     # ---- normal, everyday changes on other records (none of them should be flagged)
     n_sites = len(data["sites"])
-    for site_id in take(round(BENIGN_RATES["B1_coordinate_correction"] * n_sites),
+    for site_id in take(count(BENIGN_RATES["B1_coordinate_correction"], n_sites),
                         lambda i: sites[i]["latitude"] and sites[i]["longitude"]):
         site = sites[site_id]
         original = site["latitude"]
         site["latitude"] = f"{float(original) + rng.choice([-1, 1]) * rng.uniform(20, 150) / 111_000:.6f}"
         note("B1_coordinate_correction", "sites", site_id, site_id, "latitude", original, site["latitude"])
 
-    for site_id in take(round(BENIGN_RATES["B2_go_live"] * n_sites), lambda i: sites[i]["status"] == "Planned"):
+    for site_id in take(count(BENIGN_RATES["B2_go_live"], n_sites), lambda i: sites[i]["status"] == "Planned"):
         site = sites[site_id]
         site["status"], site["on_air_date"] = "Active", site["last_updated"]
         note("B2_go_live", "sites", site_id, site_id, "status", "Planned", "Active")
 
     newest = max((s["last_updated"] for s in data["sites"] if s["last_updated"]), default="")
-    for site_id in take(round(BENIGN_RATES["B3_routine_update"] * n_sites),
+    for site_id in take(count(BENIGN_RATES["B3_routine_update"], n_sites),
                         lambda i: sites[i]["last_updated"] and sites[i]["last_updated"] < newest):
         site = sites[site_id]
         original = site["last_updated"]
@@ -221,13 +230,13 @@ def drift(data: dict, excluded: set, rng: random.Random, mass_change: bool = Fal
     upgradable = [t for t in data["transmission"]
                   if t["site_id"] in clean and t not in jumped and t["capacity_mbps"] in NEXT_CAPACITY]
     rng.shuffle(upgradable)
-    for link in upgradable[:round(BENIGN_RATES["B4_capacity_upgrade"] * len(data["transmission"]))]:
+    for link in upgradable[:count(BENIGN_RATES["B4_capacity_upgrade"], len(data["transmission"]))]:
         original = link["capacity_mbps"]
         link["capacity_mbps"] = NEXT_CAPACITY[original]
         note("B4_capacity_upgrade", "transmission", link["link_id"], link["site_id"], "capacity_mbps",
              original, link["capacity_mbps"])
 
-    for site_id in take(round(BENIGN_RATES["B5_azimuth_tweak"] * n_sites),
+    for site_id in take(count(BENIGN_RATES["B5_azimuth_tweak"], n_sites),
                         lambda i: len(sectors_of.get(i, [])) >= 2):
         sector = sectors_of[site_id][0]
         original = sector["azimuth"]
@@ -242,6 +251,8 @@ def main(argv=None) -> None:
     parser.add_argument("--out", default="data/next", help="output folder (default: data/next)")
     parser.add_argument("--seed", type=int, default=7, help="random seed (default 7)")
     parser.add_argument("--mass-change", action="store_true", help="one bulk change instead of single anomalies")
+    parser.add_argument("--one-of-each", action="store_true",
+                        help="exactly one anomaly and one normal change of each kind (for the demo dataset)")
     args = parser.parse_args(argv)
 
     base, out = Path(args.base), Path(args.out)
@@ -250,7 +261,8 @@ def main(argv=None) -> None:
     # A seeded generator on purpose: the same seed must give the same synthetic export, not security
     # (Bandit B311 reviewed 5 Oct)
     rng = random.Random(args.seed)  # nosec B311
-    data, truth = drift(read_dataset(base), touched_by_errors(base), rng, args.mass_change)
+    data, truth = drift(read_dataset(base), touched_by_errors(base), rng, args.mass_change,
+                        1 if args.one_of_each else None)
     out.mkdir(parents=True, exist_ok=True)
     for name in TABLES:
         write_csv(out / f"{name}.csv", data[name], read_header(base / f"{name}.csv"))

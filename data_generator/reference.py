@@ -91,6 +91,14 @@ ACCESS_NOTES = [
 LANDLORD_PHONE_FORMAT = r"^\+973 0[0-9]{3} [0-9]{4}$"       # for example +973 0412 7781 (never a real number)
 DETAIL_SEED_OFFSET = 7919          # the details use their own random stream, so older fields stay the same
 
+# Demo dataset (--demo): a small dataset to learn the tools, with exactly one error of each type.
+# Its numbers start after 7000 (sites BH-CAP-7001, units EQ-700001, links TX-70001), so it never
+# shares an ID with the main dataset when both are loaded into the same lab.
+DEMO_FIRST_NUMBER = 7000
+DEMO_SEED_OFFSET = 104729   # its own random stream: the same seed would repeat the main dataset's
+                            # values (serial numbers too), which AN-03 rightly reports as copies
+DEMO_SITES = 80
+
 # Injected error rates for the details and for 5G (share of sites, or of 5G cells for E14)
 DETAIL_ERROR_RATES = {
     "E11_missing_access": 0.04,
