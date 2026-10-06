@@ -7,6 +7,7 @@ The answer key lets us measure exactly how many errors the system detects.
 
 Usage (from the project folder):
     python -m data_generator.generate --sites 1000 --seed 42
+    python -m data_generator.generate --demo --out data/demo     # small: one error of each type
 """
 import argparse
 import csv
@@ -36,8 +37,12 @@ def pick(rng: random.Random, weighted: dict):
 
 # --------------------------------------------------------------------------- clean data
 
-def build_clean(num_sites: int, rng: random.Random, as_of: date) -> Dataset:
-    """Build a dataset with no errors: every record follows the rules."""
+def build_clean(num_sites: int, rng: random.Random, as_of: date, first_number: int = 0) -> Dataset:
+    """Build a dataset with no errors: every record follows the rules.
+
+    first_number moves every number (sites, units, links) up, so a second dataset loaded into the
+    same lab never shares an ID with the first one (the demo dataset starts after 7000).
+    """
     ds = Dataset()
 
     # Controllers: one BSC (2G) and one RNC (3G) per region
@@ -49,8 +54,8 @@ def build_clean(num_sites: int, rng: random.Random, as_of: date) -> Dataset:
                                    "region": region, "status": "Active"})
             controller_for[(code, ctype)] = cid
 
-    counters = {code: 0 for code in ref.REGIONS}
-    eq_counter = tx_counter = 0
+    counters = {code: first_number for code in ref.REGIONS}
+    eq_counter, tx_counter = first_number * 100, first_number * 10
 
     for _ in range(num_sites):
         code = pick(rng, ref.REGION_WEIGHTS)
@@ -142,14 +147,15 @@ def build_clean(num_sites: int, rng: random.Random, as_of: date) -> Dataset:
 
 # --------------------------------------------------------------------------- error injection
 
-def inject_errors(ds: Dataset, rng: random.Random, as_of: date) -> None:
+def inject_errors(ds: Dataset, rng: random.Random, as_of: date, each: int | None = None) -> None:
     """Inject known errors and record each one in ds.ground_truth.
 
-    Each record receives at most one injected error, so the answer key is exact.
+    Each record receives at most one injected error, so the answer key is exact. With `each`,
+    every error type is injected exactly that many times instead of at its configured rate.
     """
 
     def expected(rate, total):
-        return round(rate * total)
+        return each if each is not None else round(rate * total)
 
     def record(error_type, table, record_id, fld, original, injected, also_flagged_by=""):
         ds.ground_truth.append({
@@ -289,7 +295,7 @@ def add_site_details(ds: Dataset, rng: random.Random) -> None:
         site["landlord_phone"] = f"+973 0{rng.randint(0, 999):03d} {rng.randint(0, 9999):04d}"
 
 
-def inject_detail_errors(ds: Dataset, rng: random.Random) -> None:
+def inject_detail_errors(ds: Dataset, rng: random.Random, each: int | None = None) -> None:
     """Missing or wrong details on sites that have no other injected error, and 5G cells left
     without a 4G anchor on their sector. One error per record, recorded in the answer key."""
     def record(error_type, table, record_id, fld, original, injected):
@@ -302,7 +308,8 @@ def inject_detail_errors(ds: Dataset, rng: random.Random) -> None:
     sites = [s for s in ds.sites if s["site_id"] not in touched]
     rng.shuffle(sites)
     n = len(ds.sites)
-    counts = [round(rates[k] * n) for k in ("E11_missing_access", "E12_missing_landlord", "E13_bad_landlord_phone")]
+    counts = [each if each is not None else round(rates[k] * n)
+              for k in ("E11_missing_access", "E12_missing_landlord", "E13_bad_landlord_phone")]
     missing_access, missing_landlord, bad_phone = (sites[:counts[0]], sites[counts[0]:sum(counts[:2])],
                                                    sites[sum(counts[:2]):sum(counts)])
     for site in missing_access:
@@ -326,7 +333,8 @@ def inject_detail_errors(ds: Dataset, rng: random.Random) -> None:
                   and any(c["technology"] == "5G" for c in cells)
                   and not any(c["cell_id"] in flagged_cells for c in cells)]
     rng.shuffle(candidates)
-    count = round(rates["E14_5g_without_anchor"] * sum(1 for c in ds.cells if c["technology"] == "5G"))
+    count = each if each is not None else round(rates["E14_5g_without_anchor"]
+                                                 * sum(1 for c in ds.cells if c["technology"] == "5G"))
     removed = set()
     for cells in candidates[:count]:
         anchor = [c for c in cells if c["technology"] == "4G"]
@@ -366,20 +374,23 @@ def note_anchor_side_effects(ds: Dataset) -> None:
 
 # --------------------------------------------------------------------------- output
 
-def generate(num_sites=1000, seed=42, as_of=None, with_errors=True) -> Dataset:
+def generate(num_sites=1000, seed=42, as_of=None, with_errors=True, demo=False) -> Dataset:
+    """demo=True: exactly one error of each type and IDs after 7000 (a small dataset to learn the tools)."""
+    each = 1 if demo else None
+    seed = seed + ref.DEMO_SEED_OFFSET if demo else seed
     # A seeded generator on purpose: the same seed gives the same synthetic dataset, not security
     # (Bandit B311 reviewed 5 Oct)
     rng = random.Random(seed)  # nosec B311
     as_of = as_of or date.today()
-    ds = build_clean(num_sites, rng, as_of)
+    ds = build_clean(num_sites, rng, as_of, ref.DEMO_FIRST_NUMBER if demo else 0)
     if with_errors:
-        inject_errors(ds, rng, as_of)
+        inject_errors(ds, rng, as_of, each)
     # The site details have their own seeded stream, so the fields above stay exactly as before
     # (Bandit B311 reviewed 5 Oct)
     details = random.Random(seed + ref.DETAIL_SEED_OFFSET)  # nosec B311
     add_site_details(ds, details)
     if with_errors:
-        inject_detail_errors(ds, details)
+        inject_detail_errors(ds, details, each)
     return ds
 
 
@@ -404,15 +415,19 @@ def save(ds: Dataset, out_dir: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate a synthetic RAN dataset.")
-    parser.add_argument("--sites", type=int, default=1000, help="number of sites (default 1000)")
+    parser.add_argument("--sites", type=int, default=None,
+                        help=f"number of sites (default 1000, or {ref.DEMO_SITES} with --demo)")
     parser.add_argument("--seed", type=int, default=42, help="random seed (default 42)")
     parser.add_argument("--out", default="data", help="output folder (default: data)")
     parser.add_argument("--as-of", default=None, help="reference date YYYY-MM-DD (default: today)")
     parser.add_argument("--clean", action="store_true", help="do not inject any errors")
+    parser.add_argument("--demo", action="store_true",
+                        help="a small dataset to learn the tools: one error of each type, IDs after 7000")
     args = parser.parse_args()
 
     as_of = date.fromisoformat(args.as_of) if args.as_of else None
-    ds = generate(args.sites, args.seed, as_of, with_errors=not args.clean)
+    sites = args.sites or (ref.DEMO_SITES if args.demo else 1000)
+    ds = generate(sites, args.seed, as_of, with_errors=not args.clean, demo=args.demo)
     save(ds, Path(args.out))
 
     print(f"Synthetic RAN dataset written to '{args.out}/'")

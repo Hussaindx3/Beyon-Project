@@ -107,7 +107,7 @@ role is always read from the database. Security events are written to the API lo
 
 ## Roles and permissions
 
-Five roles (Admin, RAN Engineer, Data Analyst, Auditor, Intern) and 22 permissions are
+Five roles (Admin, RAN Engineer, Data Analyst, Auditor, Intern) and 23 permissions are
 defined in `app/permissions.py`, the single source of truth for the RBAC table in
 `docs/design_spec.md`. Every endpoint is protected by one dependency, `require("<permission>")`;
 anything not listed is denied (HTTP 403) and the denial is logged. `GET /auth/me` shows
@@ -150,6 +150,25 @@ a format no real number has), encrypted in the database like serial numbers, sho
 to engineers, and checked by VR-11 to VR-13; VR-14 checks that a 5G cell has a 4G anchor.
 **Regenerate your data after pulling this change**: files made before it do not have the new
 columns, so the upload refuses them.
+
+### Demo dataset (to learn the tools)
+
+A small dataset in which every result can be checked by eye: 80 sites with **exactly one error of
+each type** (E1 to E14), and a "next month" export with **one anomaly and one normal change of each
+kind**. Its IDs start after 7000 (`BH-CAP-7001`, `EQ-700001`, `TX-70001`) and it has its own random
+stream, so it never shares an ID or a serial number with the main dataset in the same lab.
+
+```powershell
+.venv\Scripts\python -m data_generator.generate --demo --out data/demo
+.venv\Scripts\python -m data_generator.drift --base data/demo --out data/demo/next --one-of-each
+```
+
+Expected results (kept true by `tests/test_demo_dataset.py`): 15 issues for the 14 errors (the
+duplicate also declares sectors it does not have); after two approved corrections (exclude the
+duplicate, fix the sector count) the corrected run has 12 issues and publication holds back 3
+sites with everything attached to them; the next export gives 6 findings (AN-01 to AN-04, AN-06,
+AN-07: 3 High, 2 Medium, 1 Low) and none of the 5 normal changes. A missing site (AN-05) is left
+out of the demo: it only applies to a full export.
 
 ## Measure baseline data quality
 
@@ -322,7 +341,7 @@ administrator password.
 ## Security behaviour findings and user risk
 
 `POST /security/analyse` (Admin or Auditor; the jobs container also runs it every hour) reads the
-whole audit log and stores new findings (rules in `app/behaviour_rules.yaml`, SB-01 to SB-09).
+whole audit log and stores new findings (rules in `app/behaviour_rules.yaml`, SB-01 to SB-10).
 `GET /security/findings` lists them and `GET /security/risk` ranks users by risk (Admin and
 Auditor only). Only an **Auditor** may triage a finding (`POST /security/findings/{id}/triage`,
 note required), and never one about themselves.
