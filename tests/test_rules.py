@@ -41,7 +41,7 @@ def write_catalogue(tmp_path, text: str) -> Path:
 def test_catalogue_has_the_agreed_rules(catalogue):
     """VR-01 to VR-10 from the proposal; VR-11 to VR-14 added after the mentor's review (5 Oct)."""
     assert [rule.id for rule in catalogue.rules] == [f"VR-{n:02d}" for n in range(1, 15)]
-    assert catalogue.version == "1.2"
+    assert catalogue.version == "1.3"          # 1.3: VR-14 wording after M2 (7 Oct)
     assert len(catalogue.sha256) == 64
     blocking = {rule.id for rule in catalogue.rules if rule.blocks_publication}
     assert blocking == {"VR-01", "VR-02", "VR-03", "VR-04", "VR-06", "VR-07", "VR-08"}

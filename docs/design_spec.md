@@ -4,11 +4,11 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.24 draft, 5 October 2026 (full evaluation run on the laptop: EM-07 and EM-08 figures, M6 exit criteria met; site access and landlord details, VR-11 to VR-14, TC-29) |
+| **Version** | 0.25 draft, 7 October 2026 (M2 review decisions: section 8, DC-21; full evaluation run on the laptop; site access and landlord details, VR-11 to VR-14, TC-29) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Related** | D2 threat model (`docs/threat_model.md`), data dictionary (`docs/data_dictionary.md`) |
 
-This document fixes the design decisions that the remaining build weeks depend on: the database layout and roles, the API contract, **who may do what** (the RBAC matrix), and how every security requirement will be tested. Items marked *(to confirm)* need the mentor's input; the mentor's answers of 4 October are in Section 7.
+This document fixes the design decisions that the remaining build weeks depend on: the database layout and roles, the API contract, **who may do what** (the RBAC matrix), and how every security requirement will be tested. Items marked *(to confirm)* need the mentor's input; the mentor's answers of 4 October are in Section 7 and the decisions of the M2 review (7 October) in Section 8.
 
 ---
 
@@ -36,6 +36,7 @@ This document fixes the design decisions that the remaining build weeks depend o
 | DC-18 | **The dashboard is a separate Streamlit container that reads the existing API endpoints with the user's own token** (section 5i), instead of two new endpoints `GET /dashboard/quality` and `GET /dashboard/security`. `dashboard:quality` and `dashboard:security` now decide which pages are offered; what each page may read is still decided by the API, endpoint by endpoint. The container has no secret, no volume, no published port and no route to the database; Nginx serves it at `/dashboard/` with its own content policy. Test case TC-25 added. | Two summary endpoints would have repeated permissions, masking and logging that the API already enforces and tests, and would have needed their own tests. Reading the same endpoints as any other client means the dashboard can never show more than its user may see, and a compromised dashboard gains nothing it could not get with that user's token. |
 | DC-19 | **Exports are always masked, for every role**, and need a new permission `data:export` (RAN Engineer, Data Analyst, Auditor; not Admin or Intern) **plus** the read permission of the data. Four CSV exports (section 5j): published sites, published equipment, the issues of a validation run, the findings of an anomaly run. Every export is logged; behaviour detector SB-10 reports five exports by one person within 30 minutes, and SB-07 now also counts exports out of hours. Test case TC-26 added; TC-11 closed. | A file leaves the system's control: it is e-mailed, copied and kept in Downloads, where no role check, masking or logging applies any more. So a file carries the least sensitive form even for an engineer, who can still read a precise value through the API, one site at a time, where it is checked and logged. A separate permission keeps bulk extraction away from roles that only need to look (Intern) or that have no data role (Admin, SoD-2), and makes data leaving the system visible in the audit log (R-S5). |
 | DC-20 | **Site access information and landlord details are added to the site record, encrypted and masked** (mentor review, data dictionary v0.3): `access_info`, `landlord_name`, `landlord_phone` in `staging.sites` and `core.sites` (migration `0014`), encrypted like serial numbers with CHECK constraints against clear text. RAN Engineers see them in full; Admin, Analyst and Auditor see `(provided)` (phone: last 4 digits), so a gap is still visible; Interns see nothing; exports always masked. Four new rules (catalogue 1.2): VR-11 access missing, VR-12 landlord missing, VR-13 phone format, VR-14 5G cell without a 4G anchor; all published with a warning, not held back. The values are invented (numbered landlords, a phone format no real number has). Test case TC-29 added. | The mentor named missing access and landlord information as the most common gap, so the system must measure it. Access notes describe physical security and landlord details are personal data (Bahrain PDPL, Law No. 30 of 2018), so they get the same protection as serial numbers. A site is still correct without them, so the gap is reported rather than blocking publication. Seals made before the new columns stay valid because an empty later-added column is not part of the sealed content. |
+| DC-21 | **Corrections stay approved by a second RAN Engineer; the Admin does not approve data changes** (M2 review, 7 Oct; section 8). The mentor's suggestion that the Admin approves was not adopted. | Separation of duties (SoD-1, SoD-2; NIST SP 800-53 AC-5; ISO/IEC 27001:2022 control 5.3): an account Admin who could also approve could create an account, propose a change with it and approve it. Collusion between two engineers is watched by SB-06 (mutual approvals), and every proposal and decision is in the hash-chained audit log. No code change. |
 
 ---
 
@@ -528,19 +529,32 @@ changes.
 | # | Question | Answer (summary) | Effect on the design |
 |---|---|---|---|
 | 1 | Do the five roles match how the Radio back-office team works, or is a role missing? | Correct; each role description confirmed (Admin manages accounts only and cannot change RAN data; Engineer; Auditor; Intern) | No change |
-| 2 | Should Data Analysts ever see precise coordinates, or is a 1 km grid enough? | "Correct" (read as: the 1 km grid is enough) | No change; to be confirmed at M2 |
+| 2 | Should Data Analysts ever see precise coordinates, or is a 1 km grid enough? | "Correct" (read as: the 1 km grid is enough) | No change; confirmed at M2 (section 8) |
 | 3 | Are engineers responsible for particular regions? | No | No region-based limits (DC-13) |
-| 4 | Is a four-eyes approval realistic for every correction? | The four-eyes rule was confirmed; on this question the mentor added that the **Admin should approve changes** | **Open point for M2** (below) |
+| 4 | Is a four-eyes approval realistic for every correction? | The four-eyes rule was confirmed; on this question the mentor added that the **Admin should approve changes** | Kept as built: a second RAN Engineer approves (decided at M2, DC-21) |
 
-**Open point: who approves corrections.** Letting the account Admin also approve data changes would
+**Who approves corrections (decided at M2, 7 Oct).** Letting the account Admin also approve data changes would
 combine two powers in one person: someone who can create accounts could create one, propose a change
 with it and approve that change, which defeats the four-eyes rule (SoD-1) and breaks SoD-2 ("the Admin
 cannot change RAN data"). Separation of duties (NIST SP 800-53 AC-5; ISO/IEC 27001:2022 control 5.3)
 therefore keeps account management and data approval apart. The mentor most likely means a senior
-person rather than the system administrator, so the proposal for M2 is a separate approver role (for
-example *RAN Supervisor*, the team lead) that approves every correction, while the Admin keeps managing
-accounts only and nobody ever approves their own proposal. Until this is agreed, engineers approve each
-other's corrections as built.
+person rather than the system administrator, so a separate approver role (for example *RAN Supervisor*, the team lead) was proposed
+at M2. The review decided to keep the design as built: a **second RAN Engineer** approves every correction,
+the Admin manages accounts only, and nobody ever approves their own proposal (DC-21). A dedicated approver
+role remains an option for a production system.
+
+## 8. M2 review decisions (7 October 2026)
+
+| # | Question | Decision | Effect |
+|---|---|---|---|
+| 1 | Who approves corrections? (the mentor had suggested the Admin, section 7) | Keep as built: a second RAN Engineer approves; the Admin manages accounts only | DC-21; no code change |
+| 2 | Is Batelco's 5G non-standalone (each 5G cell needs a 4G anchor on its sector)? | Yes (NSA) | VR-14 stays; its suggested action no longer says "to be confirmed" (rule catalogue 1.3, wording only, checks unchanged); data dictionary v0.4 |
+| 3 | Are the thresholds right? Site moved more than 200 m (AN-01), capacity changed tenfold (AN-06), sectors closer than 20° (AN-07), more than 10% of sites changed in one upload (AN-08), record older than two years (VR-10) | Keep | No change |
+| 4 | Is the masking right? Only RAN Engineers see precise coordinates and full serial, access and landlord details; the other roles see coordinates to 2 decimals (about 1 km) and only the last 4 digits of serial and phone numbers, Interns none of the sensitive details; exports are masked for every role | Keep | Confirms section 7, question 2 |
+| 5 | Should the system use Batelco's real site-ID format? | No: keep the synthetic format `BH-<REGION>-<NNNN>` | No change; synthetic-only data as in the proposal |
+
+Still open: the list of allowed bands per technology (data dictionary, "illustrative list") was not
+discussed; it stays as built until the mentor reviews it.
 
 ---
 

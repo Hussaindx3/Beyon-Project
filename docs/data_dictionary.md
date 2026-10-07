@@ -1,4 +1,4 @@
-# Synthetic RAN Data Dictionary (draft v0.3)
+# Synthetic RAN Data Dictionary (draft v0.4)
 
 **Status:** reviewed by the industry mentor (Mohammed Shehzad) on 4 October 2026: correct as a
 starting point. The additions from that review (site access and landlord details, more 5G
@@ -54,7 +54,8 @@ A logical radio cell for one technology within a sector.
 | controller_id | text | | | FK → Controller | **Required** for 2G (BSC) and 3G (RNC); **must be empty** for 4G/5G |
 
 A 5G cell needs a 4G cell on the same sector to anchor to (5G non-standalone); VR-14 checks it.
-This assumption is to be confirmed with the mentor (a standalone 5G site would not need it).
+Confirmed at the M2 review (7 October 2026): Batelco's 5G is non-standalone (NSA), so the rule stays as it is.
+The site-ID format `BH-<REGION>-<NNNN>` stays synthetic (M2): no real Batelco identifiers are used.
 | status | text | M | | Active, Locked, Decommissioned | |
 
 ## 4. Equipment
