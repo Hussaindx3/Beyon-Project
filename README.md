@@ -18,7 +18,7 @@ Senior Project (CLP), Bahrain Polytechnic, with Batelco (Beyon).
 | `nginx/` | The HTTPS proxy: the only way into the lab |
 | `tools/` | Security scan and evaluation report (developer tools, not in any image) |
 | `tests/` | Automated tests (pytest) |
-| `docs/` | Design, threat model, data dictionary, evaluation report and work log |
+| `docs/` | Design, threat model, data dictionary, evaluation report, security test report, architecture diagram and work log |
 | `docker-compose.yml` | Starts PostgreSQL, the API, the jobs, the dashboard and Nginx together |
 | `Dockerfile` | Builds the API image (Python 3.12, non-root user) |
 | `.env.example` | Template for local settings; copy it to `.env` |
@@ -455,4 +455,6 @@ python -m venv .venv
 The full threat model (data-flow diagram, STRIDE analysis, risk register, open
 findings and requirement-to-test mapping) is in [`docs/threat_model.md`](docs/threat_model.md).
 The system design (database roles, API contract, RBAC matrix and test plan) is in
-[`docs/design_spec.md`](docs/design_spec.md).
+[`docs/design_spec.md`](docs/design_spec.md), the architecture diagram in
+[`docs/img/architecture.png`](docs/img/architecture.png), and the results of every security test, scan
+and finding in [`docs/security_test_report.md`](docs/security_test_report.md).
