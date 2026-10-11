@@ -127,6 +127,15 @@ def test_integrity_alarms_are_system_findings_reported_once_per_record():
     assert len(findings) == 3 and {f.subject for f in findings} == {SYSTEM}
 
 
+def test_a_damaged_anchor_file_is_one_finding_that_names_the_line():
+    log = Log()
+    for hour in range(3):                                    # the hourly job finds the same damaged line
+        log.add(hour * 60, "audit_chain_broken", "system:jobs", problem="anchor_file_damaged",
+                first_bad_event="None", anchor_file_line=18, events=4943 + hour)
+    findings = [f for f in analyse(to_events(log.rows), RULES) if f.detector_id == "SB-09"]
+    assert [f.message for f in findings] == ["Audit chain anchor file damaged at line 18"]
+
+
 def test_the_systems_own_account_is_never_a_suspect():
     log = Log()
     for i in range(12):

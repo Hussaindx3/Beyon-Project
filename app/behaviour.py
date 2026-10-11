@@ -295,8 +295,10 @@ def integrity_alarm(det, events, rules, report):
                     f"Integrity check {f.get('check', '?')}: {f.get('count', '?')} record(s) {f.get('kind', '?')}, "
                     f"first {f.get('first', '?')}")
         elif event.type == "audit_chain_broken":
-            key = ("chain", f.get("problem"), f.get("first_bad_event"))
-            text = f"Audit chain broken ({f.get('problem', '?')}) at event {f.get('first_bad_event', '?')}"
+            key = ("chain", f.get("problem"), f.get("first_bad_event"), f.get("anchor_file_line"))
+            text = (f"Audit chain anchor file damaged at line {f.get('anchor_file_line', '?')}"
+                    if f.get("problem") == "anchor_file_damaged" else
+                    f"Audit chain broken ({f.get('problem', '?')}) at event {f.get('first_bad_event', '?')}")
         elif event.type == "encrypted_value_rejected":
             key = ("encrypted", f.get("source"), f.get("table"), f.get("record"), f.get("batch"))
             text = f"Encrypted value rejected in {f.get('source', '?')} {f.get('table', '?')}:{f.get('record', '?')}"

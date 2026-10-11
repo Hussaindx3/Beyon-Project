@@ -5,8 +5,8 @@
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Deliverable** | #10 Security Test Report with evidence (proposal, deliverables table) |
 | **Author** | Husain Abdulla (202204456), Bahrain Polytechnic · CLP at Beyon (Batelco), RAN Radio Back-office |
-| **Version** | 1.0 draft, 8 October 2026 |
-| **Test period** | 27 September – 7 October 2026 |
+| **Version** | 1.1 draft, 11 October 2026 (F-13 and the incident record, section 7.9) |
+| **Test period** | 27 September – 11 October 2026 |
 | **Related documents** | `threat_model.md` (threats, findings, security requirements), `design_spec.md` (test plan, section 6), `evaluation.md` (measured results) |
 
 ## 1. Summary
@@ -14,12 +14,13 @@
 The prototype was tested against the security requirements SR-01 to SR-16 of the threat model with
 static analysis, dependency and secret scanning, an inspection of the running containers, a dynamic
 scan with OWASP ZAP, an injection test of every read parameter, a role-by-endpoint access-control
-test, database privilege checks and 29 abuse-case test cases.
+test, database privilege checks, 29 abuse-case test cases and a hands-on walkthrough of the whole
+workflow by role.
 
 | Result | Figure |
 |---|---|
-| Findings raised during testing | **12** (1 High, 6 Medium, 5 Low): F-01 to F-12 |
-| Findings fixed and retested | **12 of 12** (F-07 accepted with a short lock as residual) |
+| Findings raised during testing | **13** (1 High, 7 Medium, 5 Low): F-01 to F-13 |
+| Findings fixed and retested | **13 of 13** (F-07 accepted with a short lock as residual; for F-13, alerting a person is a recommendation, section 9) |
 | Security test cases passed | **29 of 29** (TC-01 to TC-29) |
 | Security requirements met | **16 of 16** (SR-01 to SR-16) |
 | Unauthorised requests refused | **122 of 122**; authorised requests wrongly refused: **0 of 108** |
@@ -64,6 +65,7 @@ No high or medium finding is open. The exit criteria of milestone M6 (design spe
 | Access-control test | `tests/test_rbac.py` | Every role against every protected endpoint, compared with the RBAC matrix | SR-04, SR-05 |
 | Database privileges | `python -m app.db_checks` | What the application's database account can and cannot do | SR-05, SR-09, SR-16 |
 | Abuse cases | pytest, live checks | TC-01 to TC-29 (section 6) | all |
+| Hands-on walkthrough | Swagger UI on the live lab | The whole workflow on the demo dataset, signed in as each role in turn: upload, validation, corrections, approval, publication, masking, integrity and audit checks | all |
 
 The first four checks run with one command, `python -m tools.security_scan` (ZAP with `--zap`); the
 figures in this report come from `python -m tools.evaluate` (`docs/evaluation.md`).
@@ -86,6 +88,7 @@ Each finding was fixed, covered by an automated test where possible, and reteste
 | F-10 | Medium | `cryptography` 46.0.7 had four published advisories | pip-audit | Upgraded to 50.0.2; containers audited too | `python -m tools.security_scan` |
 | F-11 | Low | Heartbeat file in the shared `/tmp` folder (CWE-377) | Bandit B108 | Moved to a private folder (mode 700) | `test_jobs.py` |
 | F-12 | Low | A number larger than 64 bits in an ID or offset caused a server error (500) | Injection test | Upper bound on every ID and offset (422) | `tests/test_injection.py` |
+| F-13 | Medium | An unclean stop of the laptop left a line of the audit-chain anchor file as zero bytes; for six days no new anchor was stored and nobody was alerted | Hands-on walkthrough (`POST /audit/verify-chain`) | Damaged line removed after keeping a copy; anchors forced to disk; the problem is now named `anchor_file_damaged` with its line | `tests/test_audit.py`, `tests/test_behaviour.py`; live check (section 7.9) |
 
 Full descriptions: threat model, section 7.
 
@@ -188,6 +191,18 @@ tables, creating roles and reading password hashes are refused; storing a self-a
 clear-text serial number, access note or landlord phone is refused by database constraints; adding audit
 events and recording triage decisions are allowed.
 
+### 7.9 Incident record: damaged anchor file (F-13)
+
+| Step | What happened |
+|---|---|
+| Detection | 11 Oct, walkthrough step B14: `POST /audit/verify-chain` as the Auditor answered `valid: false`, `truncated`, first bad event `-1` |
+| Analysis | `-1` is what the check reports for an unreadable line of the anchor file. Line 18 of `/anchors/chain_anchors.jsonl` held 198 zero bytes; the file was last changed on 5 Oct at 12:39 UTC. `docker compose logs jobs` showed `audit_chain_broken` every hour. The 5,291 events and the 18 anchors in the database were intact, so no event had been changed, removed or cut off |
+| Cause | The anchor was written but not forced to disk; the laptop or Docker stopped before the data reached it (the laptop was rebooted on 5 Oct, see DC-17), and the file system kept the reserved space as zeros. Not an attack: an attacker would write a believable line, not zeros |
+| Impact | The check anchors only an intact chain, so for six days no anchor was stored and cutting off the newest events would not have been detected. The hourly ERROR and the SB-09 finding were recorded, but no person was alerted |
+| Evidence | A copy of the damaged file was kept outside the lab, with its SHA-256, before any change |
+| Recovery | Only the damaged line was removed (17 of 18 lines kept). The next check: `valid: true`, 5,301 events, 37 anchors, new anchor at event 5,399 |
+| Lessons and fixes | Every anchor is now forced to disk (`fsync`). An unreadable line is reported as `anchor_file_damaged` with its line number in the API, the log, the SB-09 finding and the dashboard (before, bytes that are not text even caused a server error). Detection alone is not enough: an ERROR must reach a person (recommendation 6) |
+
 ## 8. Limitations of the testing
 
 * **One tester, own lab:** no independent penetration test was carried out.
@@ -210,6 +225,8 @@ any production use, the following are recommended:
 4. Commission an independent penetration test, including the write endpoints and the dashboard.
 5. Run `python -m tools.security_scan` (with `--zap`) on every change, and rebuild the images regularly
    to pick up security updates of the base images.
+6. Send ERROR events (a broken audit chain, integrity alerts) to the company's monitoring (SIEM) so that a
+   person is alerted and responds. In the lab an hourly ERROR went unnoticed for six days (F-13).
 
 ## 10. How to reproduce
 

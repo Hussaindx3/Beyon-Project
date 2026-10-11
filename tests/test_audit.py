@@ -125,6 +125,40 @@ def test_the_anchor_file_still_catches_it_if_the_anchor_table_is_emptied(client,
     assert check(client, history)["problem"] == "truncated"  # the copy on the other volume remains
 
 
+def test_a_damaged_line_in_the_anchor_file_is_named_and_can_be_removed(client, db, history, caplog):
+    """F-13: a power cut left an anchor line as zero bytes; every check then failed as "truncated at -1"."""
+    caplog.set_level("INFO", logger="ran_security")
+    check(client, history)                                   # line 1: a good anchor
+    path = Path(settings.audit_anchor_file)
+    with path.open("ab") as handle:                          # line 2: what the power cut left behind
+        handle.write(b"\x00" * 198 + b"\n")
+    result = check(client, history)
+    assert (result["valid"], result["problem"], result["anchor_file_line"]) == (False, "anchor_file_damaged", 2)
+    assert result["first_bad_event_id"] is None and result["anchored_event_id"] is None
+    assert any("audit_chain_broken problem=anchor_file_damaged first_bad_event=None anchor_file_line=2"
+               in r.getMessage() for r in caplog.records)
+    # The repair: keep a copy as evidence, remove only the damaged line; the next check anchors again
+    lines = path.read_text(encoding="utf-8").splitlines()
+    path.write_text("".join(line + "\n" for line in lines if line.strip("\x00 ")), encoding="utf-8")
+    repaired = check(client, history)
+    assert repaired["valid"] and repaired["anchored_event_id"] is not None
+
+
+def test_bytes_that_are_not_text_are_a_damaged_line_not_a_server_error(client, history):
+    path = Path(settings.audit_anchor_file)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\xff\xfe garbage\n")
+    result = check(client, history)
+    assert (result["problem"], result["anchor_file_line"]) == ("anchor_file_damaged", 1)
+
+
+def test_each_anchor_is_forced_to_disk(client, history, monkeypatch):
+    synced = []
+    monkeypatch.setattr(audit.os, "fsync", lambda fd: synced.append(fd))
+    assert check(client, history)["valid"]
+    assert len(synced) == 1
+
+
 def test_a_failing_audit_database_does_not_block_the_request(client, people, monkeypatch, caplog):
     monkeypatch.setattr(audit, "target_engine", create_engine("sqlite://"))   # no audit tables there
     caplog.set_level("INFO")

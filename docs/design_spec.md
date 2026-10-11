@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.25 draft, 7 October 2026 (M2 review decisions: section 8, DC-21; full evaluation run on the laptop; site access and landlord details, VR-11 to VR-14, TC-29) |
+| **Version** | 0.26 draft, 11 October 2026 (a damaged line of the audit-chain anchor file is now reported as such, F-13; M2 review decisions: section 8, DC-21; full evaluation run on the laptop; site access and landlord details, VR-11 to VR-14, TC-29) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Related** | D2 threat model (`docs/threat_model.md`), data dictionary (`docs/data_dictionary.md`) |
 
@@ -249,6 +249,7 @@ Every line of the security log (`ran_security`: logins, lockouts, refused reques
 | Events are deleted and every later hash is recomputed | `hash_mismatch`: the attacker does not hold the key |
 | The newest events are cut off (the rest of the chain stays consistent) | `truncated`: an anchor refers to an event that no longer exists |
 | The anchor table in the database is cleared as well | Still `truncated`: the anchors are also in a file on a separate volume (`/anchors`) that the database container cannot reach |
+| A line of the anchor file cannot be read (for example zero bytes left by a power cut) | `anchor_file_damaged` with the line number (`anchor_file_line`); the events themselves are still checked first. Each anchor is forced to disk (`fsync`) when written (F-13) |
 
 `POST /audit/verify-chain` (Admin, Auditor) walks the whole chain and every anchor; if everything is intact it anchors the current head. The tables are append-only (privileges and a trigger). If the audit database cannot be reached, the request still completes, the event stays in the container log, and an `audit_write_failed` error is logged.
 
