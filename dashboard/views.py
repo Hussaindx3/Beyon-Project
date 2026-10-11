@@ -228,6 +228,9 @@ def security_page() -> None:
             if result["valid"]:
                 st.success(f"Chain intact: {result['events_checked']:,} events, anchored at event "
                            f"{result['anchored_event_id']}.")
+            elif result["problem"] == "anchor_file_damaged":
+                st.error(f"The anchor file has an unreadable line (line {result['anchor_file_line']}). The events "
+                         f"themselves are intact; keep a copy of the file as evidence, then remove that line.")
             else:
                 st.error(f"Chain broken ({result['problem']}) at event {result['first_bad_event_id']}.")
         except ApiError as error:

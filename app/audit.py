@@ -11,6 +11,8 @@ Only the API holds the key, so someone with database access cannot rebuild a
 broken chain. Cutting events off the END of the chain leaves it consistent, so
 the chain head is "anchored": copied to audit.chain_anchor and to a file on a
 separate volume. A later check that cannot find an anchored event reports it.
+A line of the anchor file that cannot be read is reported as anchor_file_damaged
+with its line number; each anchor is forced to disk (fsync) when written (F-13).
 
 Security behaviour:
 * append-only: the API may only add and read events; a trigger refuses changes
@@ -24,6 +26,7 @@ import hashlib
 import hmac
 import json
 import logging
+import os
 import re
 import threading
 from datetime import datetime, timezone
@@ -132,8 +135,12 @@ def verify_chain(conn: Connection) -> dict:
 
     anchors = [dict(a) for a in conn.execute(select(chain_anchor.c.last_event_id, chain_anchor.c.last_hash)).mappings()]
     anchors += read_anchor_file()
+    bad_line = None
     for anchor in anchors:
         if problem:
+            break
+        if anchor.get("damaged_line"):                     # a damaged file is a finding too (F-13)
+            problem, bad_line = "anchor_file_damaged", anchor["damaged_line"]
             break
         found = hashes.get(anchor["last_event_id"])
         if found is None:
@@ -142,21 +149,22 @@ def verify_chain(conn: Connection) -> dict:
             problem, bad_id = "anchor_mismatch", anchor["last_event_id"]
     last_id = max(hashes) if hashes else None
     return {"events_checked": count, "anchors_checked": len(anchors), "valid": problem is None,
-            "problem": problem, "first_bad_event_id": bad_id, "last_event_id": last_id,
-            "last_hash": hashes.get(last_id) if last_id else None}
+            "problem": problem, "first_bad_event_id": bad_id, "anchor_file_line": bad_line,
+            "last_event_id": last_id, "last_hash": hashes.get(last_id) if last_id else None}
 
 
 def read_anchor_file() -> list:
+    """The anchors in the file; a line that cannot be read is returned as {"damaged_line": its number}."""
     path = Path(settings.audit_anchor_file)
     if not path.exists():
         return []
     anchors = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), start=1):
         try:
             item = json.loads(line)
             anchors.append({"last_event_id": int(item["last_event_id"]), "last_hash": str(item["last_hash"])})
         except (ValueError, KeyError, TypeError):
-            anchors.append({"last_event_id": -1, "last_hash": "unreadable"})   # a damaged file is a finding too
+            anchors.append({"damaged_line": number})      # e.g. a line of zero bytes left by a power cut
     return anchors
 
 
@@ -166,6 +174,9 @@ def write_anchor_file(anchor: dict) -> None:
     with path.open("a", encoding="utf-8") as handle:                # append only
         handle.write(json.dumps(anchor, default=str, separators=(",", ":")) + "\n")
         handle.flush()
+        # On the disk before we go on. Without this the line waited in memory, and a power cut on
+        # 5 October 2026 left it as 198 zero bytes; every later check failed on it (F-13).
+        os.fsync(handle.fileno())
 
 
 # --------------------------------------------------------------------------- API
@@ -190,8 +201,10 @@ class ChainCheckOut(BaseModel):
     valid: bool
     events_checked: int
     anchors_checked: int
-    problem: Literal["link_broken", "hash_mismatch", "truncated", "anchor_mismatch", "unknown_key"] | None
+    problem: Literal["link_broken", "hash_mismatch", "truncated", "anchor_mismatch", "unknown_key",
+                     "anchor_file_damaged"] | None
     first_bad_event_id: int | None
+    anchor_file_line: int | None           # the unreadable line of the anchor file (anchor_file_damaged only)
     anchored_event_id: int | None          # the new anchor (only when the chain is valid)
 
 
@@ -247,8 +260,9 @@ def verify_and_anchor(conn: Connection, actor: str) -> tuple[dict, int | None]:
                           result["events_checked"], result["anchors_checked"], anchored, actor)
     else:
         conn.rollback()
-        security_log.error("audit_chain_broken problem=%s first_bad_event=%s events=%s username=%s",
-                           result["problem"], result["first_bad_event_id"], result["events_checked"], actor)
+        security_log.error("audit_chain_broken problem=%s first_bad_event=%s anchor_file_line=%s events=%s "
+                           "username=%s", result["problem"], result["first_bad_event_id"],
+                           result["anchor_file_line"], result["events_checked"], actor)
     return result, anchored
 
 
@@ -258,4 +272,5 @@ def check_chain(current: AuthContext = Depends(require("audit:verify_chain")),
     """Check every event and every anchor. If the chain is intact, anchor its current head."""
     result, anchored = verify_and_anchor(conn, current.username)
     return ChainCheckOut(**{k: result[k] for k in ("valid", "events_checked", "anchors_checked", "problem",
-                                                   "first_bad_event_id")}, anchored_event_id=anchored)
+                                                   "first_bad_event_id", "anchor_file_line")},
+                         anchored_event_id=anchored)
