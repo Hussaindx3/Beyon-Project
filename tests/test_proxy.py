@@ -78,6 +78,14 @@ def test_login_is_limited_and_uploads_are_capped_by_the_proxy_too():
     assert "return 429 '{\"detail\":\"Too many requests\"}'" in NGINX          # same generic answer as the API
 
 
+def test_a_restarting_api_gets_a_short_json_answer_and_the_proxy_follows_a_rebuild():
+    assert "error_page 502 503 504 = @unavailable;" in NGINX                     # no Nginx HTML error page
+    assert "return 503 '{\"detail\":\"Service unavailable, try again shortly\"}'" in NGINX
+    # Nginx resolves the containers' addresses at start; a rebuilt api or dashboard must restart it (11 Oct)
+    needs = services()["proxy"]["depends_on"]
+    assert needs["api"].get("restart") is True and needs["dashboard"].get("restart") is True
+
+
 @pytest.mark.skipif(shutil.which("nginx") is None, reason="nginx is not installed on this machine")
 def test_nginx_accepts_the_configuration(tmp_path):
     """Run the real `nginx -t` against the configuration (paths moved into a temporary folder)."""
