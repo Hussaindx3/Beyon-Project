@@ -208,11 +208,16 @@ services:
     secrets:
       - tls_cert
       - tls_key
+    # restart: true = when the api or dashboard container is recreated (docker compose up --build), Nginx
+    # restarts too. Nginx looks up their addresses only when it starts; without this it kept sending
+    # requests to the old container and answered 502 until restarted by hand (11 Oct).
     depends_on:
       api:
         condition: service_started
+        restart: true
       dashboard:
         condition: service_started
+        restart: true
     restart: unless-stopped
     networks:
       - edge
