@@ -202,6 +202,7 @@ events and recording triage decisions are allowed.
 | Evidence | A copy of the damaged file was kept outside the lab, with its SHA-256, before any change |
 | Recovery | Only the damaged line was removed (17 of 18 lines kept). The next check: `valid: true`, 5,301 events, 37 anchors, new anchor at event 5,399 |
 | Lessons and fixes | Every anchor is now forced to disk (`fsync`). An unreadable line is reported as `anchor_file_damaged` with its line number in the API, the log, the SB-09 finding and the dashboard (before, bytes that are not text even caused a server error). Detection alone is not enough: an ERROR must reach a person (recommendation 6) |
+| Retest | 12 Oct: after the laptop was shut down and started again, the scheduled job verified the chain and anchored it (`valid=True`); the Auditor's check from the dashboard: "Chain intact: 5,381 events". The SB-09 finding raised by the job on 5 Oct had stayed open for seven days; the Auditor confirmed it on 12 Oct with a note pointing to this record |
 
 ## 8. Limitations of the testing
 
