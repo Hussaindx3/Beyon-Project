@@ -228,7 +228,9 @@ def inject_errors(ds: Dataset, rng: random.Random, as_of: date, each: int | None
 
     # E7 - duplicate site: an extra record for an existing site under another ID and name
     dup_counters = {}
-    for i in take(site_pool, ds.sites, expected(rates["E7_duplicate_site"], n_sites)):
+    # (only sites with coordinates: an imported sheet may already have a site without them)
+    for i in take(site_pool, ds.sites, expected(rates["E7_duplicate_site"], n_sites),
+                  lambda s: isinstance(s["latitude"], float) and isinstance(s["longitude"], float)):
         original = ds.sites[i]
         code = original["site_id"].split("-")[1]
         dup_counters[code] = dup_counters.get(code, 0) + 1

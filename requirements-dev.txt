@@ -7,3 +7,6 @@ requests==2.33.1
 # Security scanning (python -m tools.security_scan): code analysis and known-vulnerability audit
 bandit==1.9.4
 pip-audit==2.10.1
+# Reading another team's .xlsx site sheet (python -m tools.import_site_list); defusedxml guards the XML parser
+openpyxl==3.1.5
+defusedxml==0.7.1

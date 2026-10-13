@@ -170,6 +170,32 @@ sites with everything attached to them; the next export gives 6 findings (AN-01 
 AN-07: 3 High, 2 Medium, 1 Low) and none of the 5 normal changes. A missing site (AN-05) is left
 out of the demo: it only applies to a full export.
 
+### Import another team's site sheet (data unification)
+
+Each department keeps its own copy of the site list in its own layout. `tools.import_site_list` maps
+one such sheet (one row per site: 3G/4G/5G site IDs, name, province, coordinates, coverage, cabinet,
+power, sharing, media, structure, ownership) onto the six tables of the data dictionary and writes:
+
+* `1_as_delivered/`: the sheet as it is, converted (what the rules say about it unchanged)
+* `2_with_test_errors/`: the same with one known error of each type and its answer key
+* `3_next_month/`: next month's export from the Northern region with one anomaly and one normal
+  change of each kind
+* `id_map.csv` (the sheet's own IDs) and `import_report.txt` (every mapping and count, and questions
+  for the data owner about fields the rules do not cover yet)
+
+```powershell
+.venv\Scripts\pip install -r requirements-dev.txt      # openpyxl and defusedxml, to read .xlsx safely
+.venv\Scripts\python -m tools.import_site_list "C:\path\to\site_sheet.xlsx" --out data/dummy --as-of 2026-10-14
+```
+
+Sites become `BH-<REGION>-5001` and up (sheet ID + 5000), so they never share an ID with the main or
+the demo dataset. Status, dates, sectors, cells, equipment and links are not in such a sheet and are
+invented with a fixed seed; landlords are numbered placeholders (PDPL). The workbook is untrusted
+input: only `.xlsx` or `.csv`, at most 20 MB, parsed only with defusedxml, values only (formulas are
+never evaluated), control characters removed, and unknown provinces, coverage or media left empty so
+the rules report them instead of the import guessing. Keep the sheet and the output out of Git
+(`data/` and `*.xlsx` are ignored).
+
 ## Measure baseline data quality
 
 ```powershell
