@@ -196,6 +196,24 @@ never evaluated), control characters removed, and unknown provinces, coverage or
 the rules report them instead of the import guessing. Keep the sheet and the output out of Git
 (`data/` and `*.xlsx` are ignored).
 
+### Check a department's sheet as it is
+
+`tools.check_site_sheet` checks such a sheet without converting it: nothing is invented, so every
+problem it reports is the sheet's own, with the row number Excel shows. The rules
+(`quality/sheet_rules.yaml`, SH-01 to SH-15) name the sheet's own columns: mandatory fields, unique
+IDs, ID format, 3G/4G/5G IDs of one site, coordinates inside Bahrain, a site recorded twice, a site
+far from its town, values from the agreed lists, tower height, and fields that contradict each
+other. `Review` marks two fields that disagree where the data owner must say which one is right. A
+rule whose columns are missing is skipped; three generic checks run on any sheet: formula text
+(CSV/formula injection), hidden spaces or characters, and repeated rows.
+
+```powershell
+.venv\Scripts\python -m tools.check_site_sheet "C:\path\to\site_sheet.xlsx"
+```
+
+The summary is printed and an Excel report (Summary and Issues) is written to `data/sheet_check/`.
+Formulas in the sheet are read as text and never evaluated; the report never contains a live formula.
+
 ## Measure baseline data quality
 
 ```powershell
