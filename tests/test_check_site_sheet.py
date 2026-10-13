@@ -135,6 +135,7 @@ def test_the_work_is_bounded_whatever_the_sheet_holds(monkeypatch):
 
 def test_a_workbook_cannot_claim_a_larger_size_or_hold_too_many_cells(tmp_path, monkeypatch):
     import io
+    import re
     import zipfile
     data = save(tmp_path / "sites.xlsx", clean_rows(3)).read_bytes()
     forged = io.BytesIO()
@@ -142,8 +143,9 @@ def test_a_workbook_cannot_claim_a_larger_size_or_hold_too_many_cells(tmp_path, 
         for item in src.infolist():
             part = src.read(item.filename)
             if item.filename == "xl/worksheets/sheet1.xml":
-                part = part.replace(b'<dimension ref="A1:U5"/>', b'<dimension ref="A1:XFD1048576"/>')
-                assert b"XFD1048576" in part
+                # openpyxl writes <dimension ref="A1:U5"/> or <dimension ref="A1:U5" /> (with or without lxml)
+                part, changed = re.subn(rb'<dimension ref="[^"]*"\s*/>', b'<dimension ref="A1:XFD1048576"/>', part)
+                assert changed == 1
             out.writestr(item, part)
     rows = sheets.read_bytes(forged.getvalue(), ".xlsx")
     assert len(rows) == 5 and max(len(r) for r in rows) == 21           # not padded to 16,384 columns
