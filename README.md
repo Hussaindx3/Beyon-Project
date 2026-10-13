@@ -184,7 +184,7 @@ power, sharing, media, structure, ownership) onto the six tables of the data dic
   for the data owner about fields the rules do not cover yet)
 
 ```powershell
-.venv\Scripts\pip install -r requirements-dev.txt      # openpyxl and defusedxml, to read .xlsx safely
+.venv\Scripts\pip install -r requirements.txt         # openpyxl and defusedxml, to read .xlsx safely
 .venv\Scripts\python -m tools.import_site_list "C:\path\to\site_sheet.xlsx" --out data/dummy --as-of 2026-10-14
 ```
 
@@ -472,11 +472,17 @@ docker compose up -d
 .venv\Scripts\python -m tools.evaluate
 ```
 
-Measures every evaluation metric in one run (a few minutes): data quality before and after, the
-rules against the answer key, anomaly and behaviour detection, tampering with seals and the audit
-chain, performance, the test suite with the role × endpoint matrix, and the security scan. The
+Measures every evaluation metric of the proposal in one run (a few minutes) and starts the report
+with each one against its target (EM-01 to EM-11): data quality before and after, the rules against
+the answer key, anomaly and behaviour detection (precision, recall, F1), tampering with seals and the
+audit chain, the whole workflow through the API (every sensitive action must be in the audit log;
+response times, p95), performance, usability, the test suite with the role × endpoint matrix, and
+the security scan. It ends with the measured answer to each research question (RQ1 to RQ5). The
 report is written to `reports/evaluation.md`; `--quick` leaves out the tests and the scan.
 `docs/evaluation.md` keeps the latest full run.
+
+Usability (EM-11) is measured with RAN engineers: the session is planned in `docs/uat_plan.md` and
+their ratings go into `docs/uat_results.csv` (participants as P1, P2, never by name).
 
 ## Run the tests
 

@@ -8,6 +8,8 @@ secrets/
 data/
 *.csv
 *.xlsx
+# The one exception: usability ratings (EM-11), participants as P1, P2 only, never names or data
+!docs/uat_results.csv
 
 # --- Python ---
 __pycache__/
