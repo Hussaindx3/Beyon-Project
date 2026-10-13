@@ -1,0 +1,155 @@
+# Operations runbook
+
+| | |
+|---|---|
+| **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
+| **Part of** | D12 Handover package (`docs/handover/README.md`) |
+| **Version** | 1.0 draft, 13 October 2026 |
+| **For** | Whoever runs the lab: start it, keep it healthy, back it up and react when a check fails |
+
+The README explains every feature step by step; this runbook is the short operational view. Commands
+are for Windows (Command Prompt) in the project folder unless marked otherwise. The lab holds
+**synthetic data only**; running it on real data needs the steps in `real_data_guide.md` first.
+
+## 1. What runs where
+
+| Service | Role | Reached at | Holds |
+|---|---|---|---|
+| `proxy` (Nginx) | HTTPS gateway, rate limit, security headers | `https://127.0.0.1:8443` (`:8080` only redirects) | TLS certificate and key |
+| `api` (FastAPI) | Every rule, role, seal and log | Only through the proxy | Application account, token, seal, audit and data keys |
+| `dashboard` (Streamlit) | Pages per role, reads only through the API | `https://127.0.0.1:8443/dashboard/` | Nothing secret |
+| `jobs` | Hourly integrity check, behaviour analysis, chain anchor, clean-up | No port | Application account, seal, audit and data keys |
+| `db` (PostgreSQL 17) | `staging`, `core`, `app`, `audit` | No port: Docker network only | Administrator password |
+| `migrate` | Creates and updates tables, then exits (`Exited (0)` is normal) | — | Administrator and application passwords |
+
+Volumes: `db_data` (the database) and `anchors` (copies of the audit-chain head, outside the database).
+Secrets: files in the `secrets` folder (ignored by Git), mounted at `/run/secrets`, each container only its own.
+
+## 2. First installation
+
+Follow the README, section "Run the lab": create `.env` from `.env.example`, `python -m app.make_secrets`,
+`python -m app.make_cert`, `docker compose up --build -d`, then `python -m app.make_secrets --remove-from-env`.
+Then:
+
+```
+docker compose exec api python -m app.users create --username admin1 --role Admin --generate
+docker compose exec api python -m app.db_checks
+```
+
+The first Admin's temporary password is shown once and must be changed at first sign-in (24 hours).
+`db_checks` must end with every check passed. **Copy the `secrets` folder to an offline medium now**
+(section 7).
+
+## 3. Start, stop, restart
+
+| Task | Command | Note |
+|---|---|---|
+| Start (or after a reboot) | Start Docker Desktop, wait a minute | Every service restarts by itself (`unless-stopped`) |
+| Start by hand | `docker compose up -d` | |
+| Status | `docker compose ps` | All `Up` or `healthy`; `migrate` `Exited (0)` |
+| Stop | `docker compose stop` | Keeps every container and volume |
+| Restart one service | `docker compose restart api` | The proxy follows the API and dashboard by itself |
+
+**Never run `docker compose down -v`**: `-v` deletes the database and the anchors volume. Plain
+`docker compose down` removes containers only and is safe.
+
+## 4. Health checks
+
+| Check | How | Healthy |
+|---|---|---|
+| API and database | `https://127.0.0.1:8443/health` and `/health/db` | `{"status":"ok"}`, `{"database":"ok"}` |
+| Scheduled jobs | `docker compose logs --tail 20 jobs` | `job_finished` lines every hour, no `job_failed` |
+| Database privileges | `docker compose exec api python -m app.db_checks` | Every check passed |
+| Trusted data | Auditor: `POST /integrity/verify` | `mismatched`, `unsealed`, `missing` all 0 |
+| Audit chain | Auditor: `POST /audit/verify-chain` or Security page | `valid: true` |
+| Warnings | Auditor: `GET /security/events` | Read and explain every new warning |
+| Code and dependencies | `.venv\Scripts\python -m tools.security_scan` | `Overall: PASS` |
+
+## 5. Routine
+
+| When | Who | What |
+|---|---|---|
+| Every day of use | Auditor | Security page: open findings, recent warnings, latest integrity check |
+| Every week | Auditor | Triage open security findings (confirmed or false positive, with a note); verify the chain |
+| Every month | Engineer | Upload the new export, run validation and anomaly detection, triage findings, publish |
+| Every month | Admin | Review accounts: disable leavers and unused accounts, check roles (section 6) |
+| Every month | Admin | Backup (section 7) and `tools.security_scan` |
+| After every code update | Admin | Section 8, then the full test suite |
+
+## 6. Accounts
+
+* Create: `POST /admin/users` (Admin) or the `app.users create` command; passwords are temporary until changed.
+* Locked after 5 wrong passwords for 15 minutes; an Admin may unlock (`POST /admin/users/{id}/unlock`).
+* Forgotten password: `POST /admin/users/{id}/reset-password` (temporary password shown once; ends every session).
+* Leaver or unused account: **disable, never delete** (`POST /admin/users/{id}/disable`). The audit log keeps
+  pointing at the account name, so it must keep existing.
+* Separation of duties: an Admin cannot change their own role or disable themselves, and does not approve data.
+
+## 7. Backup and restore
+
+What must be backed up, and where:
+
+| Item | Why | How | Where |
+|---|---|---|---|
+| `secrets` folder | Without `data_encryption_key` encrypted values can never be read; without the chain key the log cannot be verified | Copy the folder | Offline (USB), never cloud sync, never Git |
+| Database | All data, users, seals and the audit chain | `pg_dump` below | Encrypted, offline |
+| `anchors` volume | Proves the chain was not cut off | Copy the file below | Next to the database backup |
+
+Database backup (Command Prompt, not PowerShell: PowerShell changes binary output):
+
+```
+mkdir backups
+docker compose exec -T db sh -c "pg_dump -U $POSTGRES_USER -d $POSTGRES_DB -Fc" > backups\randb_YYYY-MM-DD.dump
+docker compose cp api:/anchors/chain_anchors.jsonl backups\chain_anchors_YYYY-MM-DD.jsonl
+certutil -hashfile backups\randb_YYYY-MM-DD.dump SHA256
+```
+
+Keep the SHA-256 with the backup. The dump holds password hashes and encrypted values: treat it as
+confidential. `backups\` must stay out of Git (check `git status`).
+
+Restore (into a lab whose `secrets` folder holds the **same keys** as when the backup was made):
+
+```
+docker compose stop api jobs dashboard
+docker compose exec -T db sh -c "pg_restore -U $POSTGRES_USER -d $POSTGRES_DB --clean --if-exists" < backups\randb_YYYY-MM-DD.dump
+docker compose start api jobs dashboard
+```
+
+Then run the health checks of section 4. After restoring an older backup, the anchor file is newer
+than the restored chain, so `verify-chain` reports the newest events as missing: that is correct (they
+were lost with the restore). Record it as an incident, keep the current anchor file as evidence, and
+continue with the anchor file saved with the backup. **Practise a restore once in a spare lab before
+relying on it.**
+
+## 8. Updating the code
+
+```
+git checkout main
+git pull
+.venv\Scripts\pip install -r requirements-dev.txt
+docker compose up --build -d
+docker compose logs migrate
+docker compose ps
+.venv\Scripts\python -m pytest -q
+```
+
+`migrate` must end `Exited (0)`. A change under `nginx/` needs `docker compose up -d --force-recreate proxy`.
+Never use `python -m app.make_secrets --force` on an existing lab: it would replace keys that stored data
+depends on (a key is added with `--add-key NAME` only when the README says so).
+
+## 9. When something goes wrong
+
+| Symptom | Likely cause | What to do |
+|---|---|---|
+| `verify-chain` says `anchor_file_damaged` with a line number | The laptop stopped while an anchor was written (F-13) | Keep a copy of the anchor file and its SHA-256 as evidence; remove only that line; verify again. Procedure: `security_test_report.md` 7.9 |
+| `verify-chain` says `hash_mismatch`, `link_broken` or `truncated` | Events changed, removed or cut off | Treat as an incident: do not repair; copy the anchor file and a database backup as evidence; tell the supervisor; find the first bad event with `GET /audit/events` |
+| `GET /integrity/alerts` shows `mismatch`, `unsealed` or `missing` | Trusted data changed outside the API | Incident: find who had database access at that time (audit log, host logs); restore the record through a correction or from backup; never re-seal a changed record by hand |
+| Security finding SB-01, SB-02 or SB-03 | Password guessing, spraying or repeated lockouts | Check the source; reset the account if it may be compromised; Auditor triages with a note |
+| SB-05 or SB-06 | Someone tried to approve their own change, or two people approve each other | Talk to both; Auditor triages; review the corrections involved |
+| SB-10 | Many exports in a short time | Ask the user why; exports are masked, but bulk extraction must have a reason |
+| Every page answers 502 or 503 | API or dashboard restarting after a rebuild | Wait 30 seconds; `docker compose ps`; if it stays, `docker compose restart proxy` |
+| Sign-in answers 429 | Rate limit (10 per minute) | Wait one minute |
+| Upload or sheet check answers 413, 415 or 422 | File too large, wrong type, macros, or too much work | The message says which; never weaken the limit to make a file pass |
+| A container keeps restarting | Missing or wrong secret, full disk | `docker compose logs <service>`; check free disk space; never paste a secret into a ticket |
+
+Every incident goes into the work log with what happened, the evidence kept and what changed.
