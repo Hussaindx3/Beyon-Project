@@ -1,0 +1,199 @@
+# Rules for checking a department's own site sheet as it is (python -m tools.check_site_sheet).
+#
+# The validation rules (rule_catalogue.yaml) check the project's six tables. These rules check a
+# sheet in another team's layout, one row per site, without converting it first: the problems they
+# report are the sheet's own. A rule names columns by the start of their heading (case does not
+# matter); a rule whose columns are not in the sheet is skipped and listed as skipped. The generic
+# checks at the end (SG-) run on any sheet.
+#
+# severity: High / Medium / Low, or Review = two fields disagree, but what they mean must be
+# confirmed with the data owner before it is called an error.
+# Changing this file changes its SHA-256 fingerprint, which every report shows.
+
+version: "1.0"
+updated: 2026-10-13
+
+columns:
+  id_3g: "site id (3g)"
+  id_4g: "site id (4g)"
+  id_5g: "site id (5g)"
+  name: "site name"
+  address: "address"
+  province: "province"
+  lat: "lat"
+  lon: "long"
+  coverage: "coverage"
+  cabinet: "cabinet type"
+  power: "power"
+  shared: "is it a shared"
+  batelco_owned: "if yes, is site owned"
+  operator: "if no, which operator"
+  media: "media"
+  tag: "tag no"
+  structure: "structure type"
+  height: "tower structure"
+  ownership: "owned/rented"
+  property: "property type"
+
+rules:
+  - id: SH-01
+    name: Mandatory fields present
+    dimension: Completeness
+    severity: High
+    check: required
+    params:
+      fields: [id_3g, id_4g, id_5g, name, address, province, lat, lon, coverage, cabinet, power, shared,
+               batelco_owned, media, structure, height, ownership, property]
+    action: Fill the empty field from the site file or a site visit.
+
+  - id: SH-02
+    name: Site IDs are unique
+    dimension: Uniqueness
+    severity: High
+    check: unique
+    params: {fields: [id_3g, id_4g, id_5g, name]}
+    action: Two rows carry the same ID or name; keep one row, or give the other its own ID.
+
+  - id: SH-03
+    name: Site ID follows the naming convention
+    dimension: Validity
+    severity: Low
+    check: pattern
+    params: {field: id_3g, regex: "^[A-Z]{3}[0-9]{4}$", example: XZO0001}
+    action: Correct the ID to the agreed format.
+
+  - id: SH-04
+    name: 3G, 4G and 5G IDs belong to the same site
+    dimension: Consistency
+    severity: Medium
+    check: id_family
+    params: {base: id_3g, derived: {id_4g: "4", id_5g: "5"}}      # XZO0001 -> XZO40001, XZO50001
+    action: The 4G or 5G ID points to another site; correct it from the RAN inventory.
+
+  - id: SH-05
+    name: Coordinates inside Bahrain
+    dimension: Validity
+    severity: High
+    check: in_box
+    params: {lat: lat, lon: lon, min_lat: 25.55, max_lat: 26.35, min_lon: 50.35, max_lon: 50.85}
+    action: Re-measure the position or correct a typing error (latitude and longitude swapped?).
+
+  - id: SH-06
+    name: No site recorded twice (similar name or address, close together)
+    dimension: Uniqueness
+    severity: High
+    check: nearby
+    params: {lat: lat, lon: lon, max_distance_m: 100, same_any: [name, address]}   # as VR-07
+    action: Probably the same site recorded twice; confirm on site and keep one row.
+
+  - id: SH-07
+    name: Site is near the other sites of its town
+    dimension: Accuracy
+    severity: Medium
+    check: town_outlier
+    params: {lat: lat, lon: lon, town_from: address, town_part: -2, max_distance_km: 3, min_sites: 3}
+    action: The position or the address is probably wrong; check both.
+
+  - id: SH-08
+    name: Values are from the agreed lists
+    dimension: Validity
+    severity: Medium
+    check: allowed
+    params:
+      lists:
+        province: [Capital Province, Muharraq Province, North Province, South Province]
+        coverage: [OUTDOOR, INDOOR, Small Cell (Outdoor), Small Cell (Indoor)]
+        cabinet: [Macro, Micro, Standalone Sites, Street Level, IBS]
+        power: [Inclusive EWA, FOC, STC EWA, Zain EWA, EWA Bill, BTC EWA, Landlord, BTC DG, OLO DG, OLO EWA]
+        shared: ["Yes", "No"]
+        batelco_owned: ["Yes", "No"]
+        operator: [STC, ZAIN, ""]
+        media: [Fiber Cables, Microwave link, Bnet, GPON]
+        structure: [Roof Top Mast, Monopole, Lattice Tower, Guyed Mast, Temporary, Camouflaged, IBS, Wall Mounting,
+                    In-Building, Rooftop Pole]
+        ownership: [Owned, Rented, OLO, FOC]
+        property: [Enclosure, Shelter, Other, TBS, Standalone, RLU, Building, IBS, Room, Streetlevel]
+    action: Use a value from the list, or ask for the list to be extended.
+
+  - id: SH-09
+    name: Tower height is a number in range, or N/A only indoors
+    dimension: Validity
+    severity: Medium
+    check: height
+    params: {field: height, structure: structure, min_m: 1, max_m: 100, none_value: N/A,
+             none_allowed_for: [IBS, In-Building, Wall Mounting]}
+    action: Enter the height in metres; N/A only for indoor and wall-mounted equipment.
+
+  - id: SH-10
+    name: Coverage agrees with the structure
+    dimension: Consistency
+    severity: Medium
+    check: conditional
+    params:
+      when: {field: coverage, in: [INDOOR]}
+      then: {field: structure, in: [IBS, In-Building, Wall Mounting]}
+    action: "An indoor site on an outdoor structure (or the reverse): correct one of the two."
+
+  - id: SH-11
+    name: Owner operator given exactly when Batelco does not own the site
+    dimension: Consistency
+    severity: Medium
+    check: filled_when
+    params: {field: operator, when: {field: batelco_owned, in: ["No"]}}
+    action: Name the owner operator when Batelco does not own the site, and only then.
+
+  - id: SH-12
+    name: Ownership agrees with "owned by Batelco"
+    dimension: Consistency
+    severity: Review
+    check: pairs
+    params:
+      fields: [ownership, batelco_owned]
+      not_together: [[OLO, "Yes"], [Owned, "No"]]
+    action: OLO means another operator's site, Owned means Batelco's; confirm with the owner which field is right.
+
+  - id: SH-13
+    name: An operator owns a site that is not shared
+    dimension: Consistency
+    severity: Review
+    check: conditional
+    params:
+      when: {field: shared, in: ["No"]}
+      then: {field: operator, in: [""]}
+    action: Confirm whether the site is shared, or whether the owner is really another operator.
+
+  - id: SH-14
+    name: Power supplied by one operator on a site owned by the other
+    dimension: Consistency
+    severity: Review
+    check: pairs
+    params:
+      fields: [power, operator]
+      not_together: [[STC EWA, ZAIN], [Zain EWA, STC]]
+    action: Confirm who supplies the power and who owns the site.
+
+  - id: SH-15
+    name: Two sites less than 10 m apart
+    dimension: Accuracy
+    severity: Review
+    check: nearby
+    params: {lat: lat, lon: lon, max_distance_m: 10}
+    action: "Co-located sites (for example indoor and rooftop in one building) are normal; otherwise one position is wrong."
+
+# Run on any sheet, whatever its columns
+generic:
+  - id: SG-01
+    name: Text that a spreadsheet would run as a formula
+    dimension: Security
+    severity: High
+    action: A cell starts with = + - @ (CSV/formula injection); remove the leading character or check who entered it.
+  - id: SG-02
+    name: Hidden spaces or control characters
+    dimension: Validity
+    severity: Low
+    action: Remove the spaces at the start or end of the value, or the invisible characters.
+  - id: SG-03
+    name: Rows that repeat another row exactly
+    dimension: Uniqueness
+    severity: Medium
+    action: Delete the repeated row.

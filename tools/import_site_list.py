@@ -74,8 +74,9 @@ def clean(value, limit: int = 200) -> str:
     return CONTROL.sub(" ", str(value)).strip()[:limit]
 
 
-def read_rows(path: Path) -> list:
-    """The sheet's rows as lists of cell values, header rows included."""
+def read_rows(path: Path, keep_formulas: bool = False) -> list:
+    """The sheet's rows as lists of cell values, header rows included. A formula is never evaluated:
+    by default its last saved value is read, with keep_formulas its text (to report it)."""
     if path.stat().st_size > MAX_BYTES:
         raise SystemExit(f"{path.name} is larger than {MAX_BYTES // 2**20} MB")
     suffix = path.suffix.lower()
@@ -90,7 +91,7 @@ def read_rows(path: Path) -> list:
             raise SystemExit("Reading .xlsx needs openpyxl: .venv\\Scripts\\pip install -r requirements-dev.txt")
         if not DEFUSEDXML:              # fail closed: never parse an outside workbook without the XML guard
             raise SystemExit("defusedxml is not installed: .venv\\Scripts\\pip install -r requirements-dev.txt")
-        book = openpyxl.load_workbook(path, read_only=True, data_only=True)
+        book = openpyxl.load_workbook(path, read_only=True, data_only=not keep_formulas)
         try:
             sheet = book.worksheets[0]
             rows = [list(row) for _, row in zip(range(MAX_ROWS + 3), sheet.iter_rows(values_only=True))]
@@ -103,15 +104,23 @@ def read_rows(path: Path) -> list:
     return rows
 
 
-def parse(rows: list) -> list:
-    """One dictionary per site, with the keys of COLUMNS. A heading may continue on a second row."""
+def split_header(rows: list) -> tuple:
+    """(headings, data rows, number of heading rows). A heading may continue on a second row whose
+    first cell is empty (" site?" under "Is it a shared")."""
     if not rows:
         raise SystemExit("The sheet is empty")
-    headings = [clean(h).lower() for h in rows[0]]
-    body = rows[1:]
-    if body and not clean(body[0][0] if body[0] else ""):          # a second heading row, e.g. " site?"
-        headings = [f"{h} {clean(c).lower()}".strip() for h, c in zip(headings, list(body[0]) + [""] * len(headings))]
-        body = body[1:]
+    headings = [clean(h) for h in rows[0]]
+    body, header_rows = rows[1:], 1
+    if body and not clean(body[0][0] if body[0] else ""):
+        headings = [f"{h} {clean(c)}".strip() for h, c in zip(headings, list(body[0]) + [""] * len(headings))]
+        body, header_rows = body[1:], 2
+    return headings, body, header_rows
+
+
+def parse(rows: list) -> list:
+    """One dictionary per site, with the keys of COLUMNS."""
+    headings, body, _ = split_header(rows)
+    headings = [h.lower() for h in headings]
     index = {}
     for key, start in COLUMNS.items():
         found = [i for i, h in enumerate(headings) if h.startswith(start)]
