@@ -5,7 +5,7 @@
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Deliverable** | #10 Security Test Report with evidence (proposal, deliverables table) |
 | **Author** | Husain Abdulla (202204456), Bahrain Polytechnic · CLP at Beyon (Batelco), RAN Radio Back-office |
-| **Version** | 1.2 draft, 13 October 2026 (F-14: stress test of the sheet check, before release) · 1.1, 11 October 2026 (F-13 and the incident record, section 7.9) |
+| **Version** | 1.3 draft, 13 October 2026 (figures of the full evaluation run on the laptop, 13 Oct) · 1.2, 13 October 2026 (F-14: stress test of the sheet check, before release) · 1.1, 11 October 2026 (F-13 and the incident record, section 7.9) |
 | **Test period** | 27 September – 13 October 2026 |
 | **Related documents** | `threat_model.md` (threats, findings, security requirements), `design_spec.md` (test plan, section 6), `evaluation.md` (measured results) |
 
@@ -23,12 +23,12 @@ workflow by role.
 | Findings fixed and retested | **14 of 14** (F-07 accepted with a short lock as residual; for F-13, alerting a person is a recommendation, section 9) |
 | Security test cases passed | **29 of 29** (TC-01 to TC-29) |
 | Security requirements met | **16 of 16** (SR-01 to SR-16) |
-| Unauthorised requests refused | **122 of 122**; authorised requests wrongly refused: **0 of 108** |
+| Unauthorised requests refused | **125 of 125**; authorised requests wrongly refused: **0 of 110** |
 | Injection requests | **1,260**: no server error, no echoed payload, no data returned, database unchanged |
 | OWASP ZAP (21 read endpoints, signed in) | **0 high, 0 medium**; 1 low (reviewed, by design); 2 informational |
 | Bandit, pip-audit, gitleaks, container hardening | **All PASS** |
 | Database privilege checks (`db_checks`) | **47 of 47** |
-| Automated tests | **326**: 321 passed and 5 skipped on the laptop (they need Nginx or Streamlit installed there) |
+| Automated tests | **328**: 323 passed and 5 skipped on the laptop (they need Nginx or Streamlit installed there) |
 
 No high or medium finding is open. The exit criteria of milestone M6 (design spec, 6.3) were met on
 5 October 2026.
@@ -133,20 +133,20 @@ All 29 test cases pass. Detailed expected results and test names: design spec, s
 
 ### 7.1 Static analysis: Bandit
 
-8,030 lines of the project's own code: **0 medium or high, 0 low**. 20 findings were reviewed and
+9,310 lines of the project's own code: **0 medium or high, 0 low**. 25 findings were reviewed and
 marked on their line with the reason (for example the seeded random generator of the synthetic data, file
 names that look like passwords). A test fails if a new finding appears without a reviewed reason.
 
 ### 7.2 Dependencies: pip-audit
 
 The first scan found **F-10** (`cryptography` 46.0.7). After the upgrade: **0 known vulnerabilities** in
-`requirements.txt` (34 packages), `dashboard/requirements.txt` (36) and `requirements-dev.txt` (68),
-and in the packages installed in the running `api` (34) and `dashboard` (36) containers. The containers
+`requirements.txt` (37 packages), `dashboard/requirements.txt` (36) and `requirements-dev.txt` (70),
+and in the packages installed in the running `api` (37) and `dashboard` (36) containers. The containers
 are audited too because they can hold sub-dependency versions the files do not pin.
 
 ### 7.3 Secrets: gitleaks
 
-The whole Git history (65 commits) was scanned offline and redacted: **no secret found**. The allowlist
+The whole Git history (80 commits) was scanned offline and redacted: **no secret found**. The allowlist
 names only invented test values, and a test fails if an allowlist entry no longer matches anything.
 
 ### 7.4 Container hardening
@@ -181,8 +181,8 @@ chain unchanged. The same run against PostgreSQL gave the same result. It found 
 ### 7.7 Access control
 
 The test calls every protected endpoint as each of the five roles and compares the answer with the RBAC
-matrix in the design document: **230 checks**, **122 of 122** unauthorised requests refused (403) and
-**0 of 108** authorised requests wrongly refused. New endpoints are included automatically.
+matrix in the design document: **235 checks**, **125 of 125** unauthorised requests refused (403) and
+**0 of 110** authorised requests wrongly refused. New endpoints are included automatically.
 
 ### 7.8 Database privileges
 
