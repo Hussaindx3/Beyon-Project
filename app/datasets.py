@@ -27,6 +27,7 @@ router = APIRouter(prefix="/datasets", tags=["Datasets"], responses={**UNAUTHORI
 security_log = logging.getLogger("ran_security")
 
 UPLOAD_PATH = "/datasets/upload"
+SHEET_CHECK_PATH = "/sheets/check"
 TOO_LARGE = {413: {"model": ErrorMessage, "description": "Upload larger than the allowed size"}}
 
 
@@ -48,18 +49,24 @@ class UploadSizeLimit:
     def __init__(self, app):
         self.app = app
 
+    @staticmethod
+    def limit_mb(path: str) -> int | None:
+        """The largest request (in MB) a path accepts: the six RAN files, or one sheet to check
+        (20 MB of file plus the multipart framing)."""
+        return {UPLOAD_PATH: settings.upload_max_mb, SHEET_CHECK_PATH: 21}.get(path)
+
     async def __call__(self, scope, receive, send):
-        if scope["type"] == "http" and scope["path"] == UPLOAD_PATH and scope["method"] == "POST":
+        limit_mb = self.limit_mb(scope["path"]) if scope["type"] == "http" else None
+        if limit_mb is not None and scope["method"] == "POST":
             headers = dict(scope["headers"])
             length = headers.get(b"content-length")
-            limit = settings.upload_max_mb * 1024 * 1024
+            limit = limit_mb * 1024 * 1024
             if length is None or not length.isdigit():
                 response = JSONResponse({"detail": "Content-Length is required"}, status_code=411)
                 return await response(scope, receive, send)
             if int(length) > limit:
                 security_log.warning("upload_rejected reason=too_large bytes=%s", int(length))
-                response = JSONResponse({"detail": f"Upload larger than {settings.upload_max_mb} MB"},
-                                        status_code=413)
+                response = JSONResponse({"detail": f"Upload larger than {limit_mb} MB"}, status_code=413)
                 return await response(scope, receive, send)
         await self.app(scope, receive, send)
 

@@ -12,6 +12,8 @@ from quality.anomaly_eval import benign_false_alarms
 from quality.anomaly_eval import evaluate as evaluate_anomalies
 from quality.engine import load_catalogue, validate
 from quality.evaluate import evaluate as evaluate_rules
+from quality import sheets
+from quality.sheets import SheetError
 from tools import import_site_list as importer
 
 AS_OF = date(2026, 10, 14)
@@ -120,10 +122,10 @@ def test_unknown_or_unsafe_values_are_left_for_the_rules_not_guessed(tmp_path):
 def test_only_xlsx_or_csv_and_never_too_large(tmp_path, monkeypatch):
     for name in ("sites.xlsm", "sites.xls", "sites.json"):
         (tmp_path / name).write_bytes(b"x")
-        with pytest.raises(SystemExit, match="Only .xlsx or .csv"):
+        with pytest.raises(SheetError, match=r"Only Excel \(.xlsx\) or CSV"):
             importer.read_rows(tmp_path / name)
-    monkeypatch.setattr(importer, "MAX_BYTES", 10)
-    with pytest.raises(SystemExit, match="larger than"):
+    monkeypatch.setattr(sheets, "MAX_BYTES", 10)
+    with pytest.raises(SheetError, match="larger than"):
         importer.read_rows(xlsx(tmp_path / "sites.xlsx", sheet(5)))
 
 
@@ -131,7 +133,7 @@ def test_a_workbook_is_never_read_without_the_xml_guard(tmp_path, monkeypatch):
     import openpyxl.xml
     path = xlsx(tmp_path / "sites.xlsx", sheet(5))
     monkeypatch.setattr(openpyxl.xml, "DEFUSEDXML", False)
-    with pytest.raises(SystemExit, match="defusedxml"):
+    with pytest.raises(SheetError, match="defusedxml"):
         importer.read_rows(path)
 
 

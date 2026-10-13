@@ -5,6 +5,8 @@ import openpyxl
 import pytest
 
 from tests.test_import_site_list import CONTINUED, HEADINGS
+from quality import sheets
+from quality.sheets import SheetError
 from tools import check_site_sheet as checker
 
 TOWNS = [("Juffair", "Capital Province", 26.205, 50.595), ("Hidd", "Muharraq Province", 26.215, 50.649),
@@ -104,11 +106,50 @@ def test_a_rule_file_with_an_unknown_check_is_refused(tmp_path):
     bad = tmp_path / "rules.yaml"
     bad.write_text("version: '1'\ncolumns: {lat: lat}\nrules:\n  - {id: X-1, name: x, severity: High, "
                    "action: x, check: run_this}\n")
-    with pytest.raises(SystemExit, match="unknown check"):
+    with pytest.raises(SheetError, match="unknown check"):
         checker.load_rules(bad)
 
 
 def test_the_shipped_rules_load_and_every_check_exists():
     rules = checker.load_rules()
     assert rules["version"] == "1.0" and len(rules["sha256"]) == 64
-    assert {r["check"] for r in rules["rules"]} <= set(checker.CHECKS)
+    assert {r["check"] for r in rules["rules"]} <= set(sheets.CHECKS)
+
+
+def test_the_work_is_bounded_whatever_the_sheet_holds(monkeypatch):
+    rows = clean_rows(60)
+    for row in rows[2:]:
+        row[7], row[8] = 26.2, 50.6                                      # every site at one spot
+    result = sheets.check_rows(rows, "x")
+    close = [i for i in result["issues"] if i.rule_id == "SH-15"]
+    assert len(close) == 59 and len({i.row for i in close}) == 59        # each row reported once, not once per pair
+    monkeypatch.setattr(sheets, "MAX_PAIRS", 500)                        # 60 rows at one spot = 1,770 pairs
+    with pytest.raises(SheetError, match="Too many sites close together") as refused:
+        sheets.check_rows(rows, "x")
+    assert refused.value.status == 422
+    monkeypatch.setattr(sheets, "MAX_PAIRS", 1_000_000)
+    monkeypatch.setattr(sheets, "MAX_PROBLEMS", 50)
+    with pytest.raises(SheetError, match="More than 50 problems"):
+        sheets.check_rows(rows, "x")
+
+
+def test_a_workbook_cannot_claim_a_larger_size_or_hold_too_many_cells(tmp_path, monkeypatch):
+    import io
+    import zipfile
+    data = save(tmp_path / "sites.xlsx", clean_rows(3)).read_bytes()
+    forged = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as src, zipfile.ZipFile(forged, "w", zipfile.ZIP_DEFLATED) as out:
+        for item in src.infolist():
+            part = src.read(item.filename)
+            if item.filename == "xl/worksheets/sheet1.xml":
+                part = part.replace(b'<dimension ref="A1:U5"/>', b'<dimension ref="A1:XFD1048576"/>')
+                assert b"XFD1048576" in part
+            out.writestr(item, part)
+    rows = sheets.read_bytes(forged.getvalue(), ".xlsx")
+    assert len(rows) == 5 and max(len(r) for r in rows) == 21           # not padded to 16,384 columns
+    monkeypatch.setattr(sheets, "MAX_CELLS", 50)
+    with pytest.raises(SheetError, match="More than 50 cells") as refused:
+        sheets.read_bytes(data, ".xlsx")
+    assert refused.value.status == 413
+    with pytest.raises(SheetError, match="More than 50 cells"):
+        sheets.read_bytes(b"a,b,c,d,e,f,g,h,i,j\n" * 6, ".csv")

@@ -7,7 +7,7 @@ address = "0.0.0.0"
 port = 8501
 enableCORS = true               # only this site may call the dashboard
 enableXsrfProtection = true     # forms and uploads need a matching XSRF cookie
-maxUploadSize = 1               # the dashboard never takes uploads
+maxUploadSize = 20              # MB, only "Check a sheet": the file goes straight to the API, which checks it
 enableStaticServing = false
 showEmailPrompt = false
 

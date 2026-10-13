@@ -5,8 +5,8 @@
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Deliverable** | #10 Security Test Report with evidence (proposal, deliverables table) |
 | **Author** | Husain Abdulla (202204456), Bahrain Polytechnic · CLP at Beyon (Batelco), RAN Radio Back-office |
-| **Version** | 1.1 draft, 11 October 2026 (F-13 and the incident record, section 7.9) |
-| **Test period** | 27 September – 11 October 2026 |
+| **Version** | 1.2 draft, 13 October 2026 (F-14: stress test of the sheet check, before release) · 1.1, 11 October 2026 (F-13 and the incident record, section 7.9) |
+| **Test period** | 27 September – 13 October 2026 |
 | **Related documents** | `threat_model.md` (threats, findings, security requirements), `design_spec.md` (test plan, section 6), `evaluation.md` (measured results) |
 
 ## 1. Summary
@@ -19,8 +19,8 @@ workflow by role.
 
 | Result | Figure |
 |---|---|
-| Findings raised during testing | **13** (1 High, 7 Medium, 5 Low): F-01 to F-13 |
-| Findings fixed and retested | **13 of 13** (F-07 accepted with a short lock as residual; for F-13, alerting a person is a recommendation, section 9) |
+| Findings raised during testing | **14** (1 High, 8 Medium, 5 Low): F-01 to F-14 |
+| Findings fixed and retested | **14 of 14** (F-07 accepted with a short lock as residual; for F-13, alerting a person is a recommendation, section 9) |
 | Security test cases passed | **29 of 29** (TC-01 to TC-29) |
 | Security requirements met | **16 of 16** (SR-01 to SR-16) |
 | Unauthorised requests refused | **122 of 122**; authorised requests wrongly refused: **0 of 108** |
@@ -28,7 +28,7 @@ workflow by role.
 | OWASP ZAP (21 read endpoints, signed in) | **0 high, 0 medium**; 1 low (reviewed, by design); 2 informational |
 | Bandit, pip-audit, gitleaks, container hardening | **All PASS** |
 | Database privilege checks (`db_checks`) | **47 of 47** |
-| Automated tests | **292**: 289 passed and 3 skipped on the laptop (they need Nginx or Streamlit installed there) |
+| Automated tests | **326**: 321 passed and 5 skipped on the laptop (they need Nginx or Streamlit installed there) |
 
 No high or medium finding is open. The exit criteria of milestone M6 (design spec, 6.3) were met on
 5 October 2026.
@@ -89,6 +89,7 @@ Each finding was fixed, covered by an automated test where possible, and reteste
 | F-11 | Low | Heartbeat file in the shared `/tmp` folder (CWE-377) | Bandit B108 | Moved to a private folder (mode 700) | `test_jobs.py` |
 | F-12 | Low | A number larger than 64 bits in an ID or offset caused a server error (500) | Injection test | Upper bound on every ID and offset (422) | `tests/test_injection.py` |
 | F-13 | Medium | An unclean stop of the laptop left a line of the audit-chain anchor file as zero bytes; for six days no new anchor was stored and nobody was alerted | Hands-on walkthrough (`POST /audit/verify-chain`) | Damaged line removed after keeping a copy; anchors forced to disk; the problem is now named `anchor_file_damaged` with its line | `tests/test_audit.py`, `tests/test_behaviour.py`; live check (section 7.9) |
+| F-14 | Medium | A crafted sheet (2,000 rows at one spot) kept the sheet check busy for 184 s and used 510 MB; a workbook could claim 16,384 columns | Stress test before `POST /sheets/check` was released | Each row reported once; distances, problems, rows and cells bounded (422 or 413); the size claim ignored. Now refused in about 8 s with 3 MB | `test_check_site_sheet.py`, `test_sheets_api.py` |
 
 Full descriptions: threat model, section 7.
 

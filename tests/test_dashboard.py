@@ -31,8 +31,8 @@ def signed_in(db, username: str) -> Api:
 # --------------------------------------------------------------------------- what each role is offered
 
 @pytest.mark.parametrize("role, pages", [
-    ("Admin", ["quality", "security"]), ("RAN Engineer", ["quality", "anomalies"]),
-    ("Data Analyst", ["quality", "anomalies"]), ("Auditor", ["quality", "anomalies", "security"]),
+    ("Admin", ["quality", "security"]), ("RAN Engineer", ["quality", "anomalies", "sheets"]),
+    ("Data Analyst", ["quality", "anomalies", "sheets"]), ("Auditor", ["quality", "anomalies", "security"]),
     ("Intern", ["quality"]),
 ])
 def test_pages_follow_the_permission_matrix(role, pages):
@@ -75,6 +75,25 @@ def test_files_come_from_the_api_export_as_the_user(client, db, people):
         signed_in(db, "intern1").download("/exports/sites")                  # no data:export for interns
 
 
+def test_a_sheet_goes_to_the_api_as_it_is_and_the_api_decides(client, db, people, tmp_path):
+    from tests.test_check_site_sheet import clean_rows, save
+    rows = clean_rows(12)
+    rows[3][7] = None                                                        # Excel row 4: no latitude
+    data = save(tmp_path / "any name.xlsx", rows).read_bytes()
+    result = signed_in(db, "eng1").post_file("/sheets/check", "Northern sites (v3).xlsx", data)
+    assert (result["rows"], result["by_severity"]["High"]) == (12, 1)
+    assert [(p["rule_id"], p["row"]) for p in result["issues"]] == [("SH-01", 4)]
+    view = logic.sheet_view(result)
+    assert view["per_rule"] == [{"label": "SH-01 Mandatory fields present", "rule_id": "SH-01", "severity": "High",
+                                 "problems": 1}]
+    assert view["severities"] == ["High"] and view["not_shown"] == 0 and view["skipped"] == []
+    with pytest.raises(ApiError) as refused:
+        signed_in(db, "analyst1").post_file("/sheets/check", "report.pdf", b"%PDF-1.7")
+    assert refused.value.status == 415                                       # the API checks the type, not the page
+    with pytest.raises(NotAllowed):
+        signed_in(db, "intern1").post_file("/sheets/check", "sites.xlsx", data)
+
+
 def test_sign_in_errors_are_generic_and_a_revoked_session_ends(client, db, people):
     api = Api(base_url="", http=TestClient(app), timeout=None)
     with pytest.raises(ApiError) as refused:
@@ -109,7 +128,7 @@ def test_the_dashboard_container_holds_nothing_secret_and_is_reached_only_throug
 def test_streamlit_runs_with_the_safe_settings():
     config = tomllib.loads((DASHBOARD / ".streamlit" / "config.toml").read_text(encoding="utf-8"))
     assert config["server"]["baseUrlPath"] == "dashboard"
-    assert config["server"]["enableXsrfProtection"] is True and config["server"]["maxUploadSize"] == 1
+    assert config["server"]["enableXsrfProtection"] is True and config["server"]["maxUploadSize"] == 20   # one sheet
     assert config["browser"]["gatherUsageStats"] is False                    # nothing leaves the lab
     assert config["client"]["showErrorDetails"] == "none"                    # no stack traces for users
     assert config["client"]["disableDataExport"] is True                     # exports come from the API
@@ -181,3 +200,60 @@ def test_an_engineer_prepares_an_export_from_the_api():
     assert "Prepare published sites" in labels and "Prepare equipment" in labels
     page.button(key="export-sites").click().run()
     assert not page.exception and fake.downloads == ["/exports/sites"]           # the file came from the API
+
+
+SHEET_RESULT = {
+    "rows": 993, "columns": 21, "recognised": 20, "rules_version": "1.0", "rules_sha256": "ab" * 32,
+    "by_severity": {"High": 1, "Medium": 0, "Low": 0, "Review": 2}, "issues_total": 1003,
+    "rules": [{"rule_id": "SG-01", "name": "Text that a spreadsheet would run as a formula", "dimension": "Security",
+               "severity": "High", "issues": 1, "action": "Remove the leading character."},
+              {"rule_id": "SH-15", "name": "Two sites less than 10 m apart", "dimension": "Accuracy",
+               "severity": "Review", "issues": 2, "action": "Confirm the position."}],
+    "skipped": [{"rule_id": "SH-04", "name": "3G, 4G and 5G IDs belong to the same site",
+                 "missing_columns": ["site id (4g)", "site id (5g)"]}],
+    "issues": [{"row": 6, "site": "XAB0004", "rule_id": "SG-01", "severity": "High", "column": "Site Name",
+                "value": '=HYPERLINK("http://x","Saar")', "problem": "Site Name would run as a formula"},
+               {"row": 188, "site": "XAB0186", "rule_id": "SH-15", "severity": "Review", "column": "Lat",
+                "value": "26.2", "problem": "Lat 4 m from row 157"},
+               {"row": 482, "site": "XAB0480", "rule_id": "SH-15", "severity": "Review", "column": "Lat",
+                "value": "26.1", "problem": "Lat 6 m from row 247"}],
+}
+
+
+def sheet_result_page():
+    import streamlit as st
+
+    from dashboard import views
+    views.sheet_result(st.session_state["result"])
+
+
+def test_a_sheet_result_is_shown_in_tables_with_formula_text_neutralised():
+    testing = pytest.importorskip("streamlit.testing.v1")
+    page = testing.AppTest.from_function(sheet_result_page, default_timeout=30)
+    page.session_state["result"] = SHEET_RESULT
+    page.run()
+    assert not page.exception
+    assert [(m.label, m.value) for m in page.metric] == [("Problems", "1,003"), ("High", "1"), ("Medium", "0"),
+                                                         ("Low", "0"), ("Review", "2")]
+    problems = page.dataframe[-1].value
+    assert list(problems["row"]) == [6, 188, 482]
+    assert problems["value"][0] == "'" + SHEET_RESULT["issues"][0]["value"]          # shown as text, never run
+    assert any("1,000 more are counted above" in c.value for c in page.caption)
+    page.multiselect[0].set_value(["Review"]).run()
+    assert list(page.dataframe[-1].value["rule_id"]) == ["SH-15", "SH-15"]
+
+
+def sheet_page():
+    from dashboard import views
+    views.sheet_page()
+
+
+def test_the_sheet_page_offers_an_upload_and_keeps_nothing_without_a_file():
+    testing = pytest.importorskip("streamlit.testing.v1")
+    page = testing.AppTest.from_function(sheet_page, default_timeout=30)
+    page.session_state["api"] = FakeApi("RAN Engineer")
+    page.session_state["sheet_check"] = ("an-earlier-file", SHEET_RESULT)
+    page.run()
+    assert not page.exception and [t.value for t in page.title] == ["Check a sheet"]
+    assert "sheet_check" not in page.session_state                           # no file chosen: no old result kept
+    assert not page.metric and not page.button                                # nothing to check yet
