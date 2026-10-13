@@ -86,7 +86,8 @@ def main() -> None:
         st.markdown(f"**{api.me.get('username', '')}**")
         st.caption(api.me.get("role", ""))
         st.button("Sign out", on_click=sign_out)
-    functions = {"quality": views.quality_page, "anomalies": views.anomalies_page, "security": views.security_page}
+    functions = {"quality": views.quality_page, "anomalies": views.anomalies_page, "security": views.security_page,
+                 "sheets": views.sheet_page}
     pages = [st.Page(functions[key], title=logic.PAGES[key][0], url_path=key)
              for key in logic.pages_for(api.me.get("permissions"))]
     if not pages:

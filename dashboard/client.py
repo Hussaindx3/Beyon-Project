@@ -15,6 +15,7 @@ import requests
 
 DEFAULT_API_URL = os.environ.get("DASHBOARD_API_URL", "http://api:8000")
 TIMEOUT_SECONDS = 15
+UPLOAD_TIMEOUT_SECONDS = 90             # checking a large sheet takes longer than reading a page of data
 
 
 class ApiError(Exception):
@@ -53,9 +54,11 @@ class Api:
         return headers
 
     def request(self, method: str, path: str, params: dict | None = None, body: dict | None = None,
-                raw: bool = False):
+                raw: bool = False, files: dict | None = None, timeout: float | None = None):
         try:
-            extra = {"timeout": self.timeout} if self.timeout else {}
+            extra = {"timeout": timeout or self.timeout} if self.timeout else {}
+            if files:
+                extra["files"] = files
             response = self.http.request(method, self.base_url + path, params=params, json=body,
                                          headers=self._headers(), **extra)
         except requests.RequestException:
@@ -80,6 +83,12 @@ class Api:
 
     def post(self, path: str, body: dict | None = None):
         return self.request("POST", path, body=body)
+
+    def post_file(self, path: str, filename: str, data: bytes):
+        """Send one file to the API exactly as the user chose it. The dashboard never opens or keeps it:
+        the API checks its type, size and content (POST /sheets/check)."""
+        return self.request("POST", path, files={"file": (filename, data, "application/octet-stream")},
+                            timeout=UPLOAD_TIMEOUT_SECONDS)
 
     def download(self, path: str, **params) -> bytes:
         """A CSV export, exactly as the API made it (masked, formula text neutralised, logged by the API)."""

@@ -24,3 +24,7 @@ pyyaml==6.0.3
 python-multipart==0.0.32
 # Encryption at rest of sensitive fields (AES-256-GCM, HKDF) and the lab TLS certificate
 cryptography==50.0.2
+# Reading a department's .xlsx sheet (quality/sheets.py: POST /sheets/check and the tools);
+# defusedxml guards the XML parser
+openpyxl==3.1.5
+defusedxml==0.7.1

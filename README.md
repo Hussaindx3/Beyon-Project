@@ -214,6 +214,19 @@ rule whose columns are missing is skipped; three generic checks run on any sheet
 The summary is printed and an Excel report (Summary and Issues) is written to `data/sheet_check/`.
 Formulas in the sheet are read as text and never evaluated; the report never contains a live formula.
 
+The same check runs without the command line, for any `.xlsx` or `.csv` file with any name
+(at most 20 MB), signed in as an Engineer or Analyst:
+
+* **Swagger:** `POST /sheets/check` in https://127.0.0.1:8443/docs → *Try it out* → choose the
+  file → *Execute*. The answer gives the counts by severity, every rule with its count, the rules
+  skipped because their columns are missing, and the first 1,000 problems with their Excel row.
+* **Dashboard:** page *Check a sheet* → choose the file → *Check the sheet*: the same answer as
+  metrics, a chart of problems per rule and tables with a severity filter.
+
+The file is checked in memory and never stored or loaded; the log records who checked a sheet and
+the counts only. A file that is not really .xlsx or .csv, a workbook with macros (415), a file over
+20 MB or a "zip bomb" (413), and a sheet made to keep the server busy (422) are refused.
+
 ## Measure baseline data quality
 
 ```powershell
@@ -402,6 +415,7 @@ Desktop and wait about a minute.
 | Data quality | All | Published sites by region and status; for Engineers, Analysts and Auditors also the latest publication (before/after cleaning) and validation runs |
 | Anomalies and site risk | Engineer, Analyst, Auditor | Findings of an anomaly run by detector, the sites with the highest risk, the findings table; Engineers can triage |
 | Security | Admin, Auditor | User risk, behaviour findings, integrity checks, recent warnings; only the Auditor can triage; chain verification |
+| Check a sheet | Engineer, Analyst | Upload any .xlsx or .csv site sheet (20 MB): problems by severity and rule, with their Excel row; nothing is stored |
 
 The dashboard is only a client of the API: it signs in through `POST /auth/login` and reads every
 page with **your own token**, so it shows exactly what the API allows your role, masked the same way.

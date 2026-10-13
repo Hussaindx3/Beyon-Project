@@ -21,16 +21,15 @@ fixed seed, like the rest of the synthetic data. Landlords are numbered placehol
 format no real number has (PDPL). import_report.txt lists every mapping and every count.
 
 Security behaviour (the workbook comes from outside the project, so it is untrusted input):
-* only .xlsx (a format that cannot hold macros) or .csv, at most 20 MB and 100,000 rows;
-* the workbook is read only if openpyxl uses defusedxml (no XML entity expansion, no external
-  entities), read-only, values only: a formula is never evaluated;
+* read with the guards of quality/sheets.py: .xlsx (no macros) or .csv whose content matches its
+  name, at most 20 MB, 50,000 rows, 1,000,000 cells and 200 MB unpacked, parsed only with defusedxml, values only
+  (a formula is never evaluated);
 * control characters are removed from every value and long values are cut; an unknown province,
   coverage or medium is left empty, so the rules report it instead of the import guessing;
 * the original site IDs are written only to id_map.csv next to the output; nothing leaves this
   computer, and the output still goes through every check of the upload.
 """
 import argparse
-import csv
 import random
 import re
 from collections import Counter
@@ -40,9 +39,8 @@ from pathlib import Path
 from data_generator import reference as ref
 from data_generator.drift import TABLES, TRUTH_FIELDS, drift, read_dataset, read_header, touched_by_errors
 from data_generator.generate import Dataset, inject_detail_errors, inject_errors, pick, save, write_csv
+from quality.sheets import SheetError, clean, read_rows, split_header
 
-MAX_BYTES = 20 * 1024 * 1024
-MAX_ROWS = 100_000
 FIRST_NUMBER = 5000            # sites BH-NOR-5001..., units EQ-500001..., links TX-50001...: no ID shared
 SEED_OFFSET = 271_828          # with the main dataset (from 0001) or the demo dataset (from 7001)
 NEXT_MONTH_REGION = "NOR"      # a regional export: AN-05 (site missing) rightly treats it as partial
@@ -60,62 +58,9 @@ PROVINCES = {"capital": "CAP", "muharraq": "MUH", "north": "NOR", "northern": "N
              "south": "SOU", "southern": "SOU"}
 MEDIA = {"fiber cables": "Fibre", "fibre cables": "Fibre", "fiber": "Fibre", "fibre": "Fibre",
          "bnet": "Fibre", "gpon": "Fibre", "microwave link": "Microwave", "microwave": "Microwave"}
-CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
 # --------------------------------------------------------------------------- reading the sheet
-
-def clean(value, limit: int = 200) -> str:
-    """A value as safe text: no control characters, trimmed, at most `limit` characters."""
-    if value is None:
-        return ""
-    if isinstance(value, float) and value.is_integer():
-        value = int(value)
-    return CONTROL.sub(" ", str(value)).strip()[:limit]
-
-
-def read_rows(path: Path, keep_formulas: bool = False) -> list:
-    """The sheet's rows as lists of cell values, header rows included. A formula is never evaluated:
-    by default its last saved value is read, with keep_formulas its text (to report it)."""
-    if path.stat().st_size > MAX_BYTES:
-        raise SystemExit(f"{path.name} is larger than {MAX_BYTES // 2**20} MB")
-    suffix = path.suffix.lower()
-    if suffix == ".csv":
-        with path.open(newline="", encoding="utf-8-sig") as f:
-            rows = [row for _, row in zip(range(MAX_ROWS + 3), csv.reader(f))]
-    elif suffix == ".xlsx":
-        try:
-            import openpyxl
-            from openpyxl.xml import DEFUSEDXML
-        except ImportError:
-            raise SystemExit("Reading .xlsx needs openpyxl: .venv\\Scripts\\pip install -r requirements-dev.txt")
-        if not DEFUSEDXML:              # fail closed: never parse an outside workbook without the XML guard
-            raise SystemExit("defusedxml is not installed: .venv\\Scripts\\pip install -r requirements-dev.txt")
-        book = openpyxl.load_workbook(path, read_only=True, data_only=not keep_formulas)
-        try:
-            sheet = book.worksheets[0]
-            rows = [list(row) for _, row in zip(range(MAX_ROWS + 3), sheet.iter_rows(values_only=True))]
-        finally:
-            book.close()
-    else:
-        raise SystemExit("Only .xlsx or .csv files are accepted")
-    if len(rows) > MAX_ROWS + 2:
-        raise SystemExit(f"More than {MAX_ROWS:,} rows: split the file")
-    return rows
-
-
-def split_header(rows: list) -> tuple:
-    """(headings, data rows, number of heading rows). A heading may continue on a second row whose
-    first cell is empty (" site?" under "Is it a shared")."""
-    if not rows:
-        raise SystemExit("The sheet is empty")
-    headings = [clean(h) for h in rows[0]]
-    body, header_rows = rows[1:], 1
-    if body and not clean(body[0][0] if body[0] else ""):
-        headings = [f"{h} {clean(c)}".strip() for h, c in zip(headings, list(body[0]) + [""] * len(headings))]
-        body, header_rows = body[1:], 2
-    return headings, body, header_rows
-
 
 def parse(rows: list) -> list:
     """One dictionary per site, with the keys of COLUMNS."""
@@ -125,7 +70,7 @@ def parse(rows: list) -> list:
     for key, start in COLUMNS.items():
         found = [i for i, h in enumerate(headings) if h.startswith(start)]
         if not found:
-            raise SystemExit(f"Column not found: a heading starting with '{start}'")
+            raise SheetError(f"Column not found: a heading starting with '{start}'")
         index[key] = found[0]
     sites = []
     for row in body:

@@ -237,6 +237,58 @@ def security_page() -> None:
             handle(error)
 
 
+def sheet_page() -> None:
+    st.title("Check a sheet")
+    st.caption("Any site sheet, as it is: one Excel (.xlsx) or CSV file, any name and layout, at most 20 MB. "
+               "The file goes only to the API, which checks it against the sheet rules and keeps nothing "
+               "(no copy, and no value from it in the log). Macros, oversized files and other file types are refused.")
+    upload = st.file_uploader("Sheet to check", type=["xlsx", "csv"])
+    if upload is None:
+        st.session_state.pop("sheet_check", None)          # the result goes when the file is removed
+        return
+    if st.button("Check the sheet", type="primary"):
+        try:
+            result = api().post_file("/sheets/check", upload.name, upload.getvalue())
+        except ApiError as error:
+            return handle(error)
+        st.session_state["sheet_check"] = (upload.file_id, result)
+    saved = st.session_state.get("sheet_check")
+    if saved and saved[0] == upload.file_id:                # never the result of another file
+        sheet_result(saved[1])
+
+
+def sheet_result(result: dict) -> None:
+    view = logic.sheet_view(result)
+    st.text(f"{result['rows']:,} rows, {result['columns']} columns ({result['recognised']} recognised by the rules)")
+    cols = st.columns(5)
+    cols[0].metric("Problems", f"{result['issues_total']:,}")
+    for column, severity in zip(cols[1:], logic.SEVERITIES):
+        column.metric(severity, f"{result['by_severity'].get(severity, 0):,}")
+    st.caption("Review = two fields disagree; confirm what they mean with the data owner before calling it an error. "
+               f"Rules: `sheet_rules.yaml` version {result['rules_version']} (SHA-256 {result['rules_sha256'][:12]}).")
+    if not result["issues_total"]:
+        st.success(f"No problem found by the {len(result['rules'])} rules that ran.")
+    if view["per_rule"]:
+        st.subheader("Problems by rule")
+        st.altair_chart(bar_chart(view["per_rule"], "label", "problems", "Problems",
+                                  ["rule_id", "severity", "problems"]), width="stretch")
+    st.subheader("Rules")
+    table(result["rules"], ["rule_id", "name", "dimension", "severity", "issues", "action"])
+    if view["skipped"]:
+        st.subheader("Rules skipped (their columns are not in this sheet)")
+        table(view["skipped"], ["rule_id", "name", "missing_columns"])
+    if not result["issues"]:
+        return
+    st.subheader("Problems (row = the row number Excel shows)")
+    chosen = st.multiselect("Severity", view["severities"], default=view["severities"])
+    table([i for i in result["issues"] if i["severity"] in chosen],
+          ["row", "site", "rule_id", "severity", "column", "value", "problem"])
+    if view["not_shown"]:
+        st.caption(f"The first {len(result['issues']):,} problems are listed (most severe first); "
+                   f"{view['not_shown']:,} more are counted above. For the full list as an Excel report, run "
+                   "`python -m tools.check_site_sheet` on the file.")
+
+
 def export_button(label: str, path: str, name: str, **params) -> None:
     """Ask the API for a CSV, then offer it once. The file is not kept: any other click removes it."""
     key = "export-" + name

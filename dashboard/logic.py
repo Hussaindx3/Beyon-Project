@@ -20,7 +20,9 @@ PAGES = {
     "quality": ("Data quality", "dashboard:quality"),
     "anomalies": ("Anomalies and site risk", "anomalies:read"),
     "security": ("Security", "dashboard:security"),
+    "sheets": ("Check a sheet", "datasets:upload"),
 }
+SEVERITIES = ("High", "Medium", "Low", "Review")            # of the sheet rules (quality/sheet_rules.yaml)
 
 
 def pages_for(permissions) -> list:
@@ -112,3 +114,12 @@ def security_view(api) -> dict:
     if api.can("integrity:read_alerts"):
         data["checks"] = api.get("/integrity/checks", limit=10)
     return data
+
+
+def sheet_view(result: dict) -> dict:
+    """What the "Check a sheet" page shows, from the answer of POST /sheets/check."""
+    return {"per_rule": [{"label": f"{r['rule_id']} {r['name']}", "rule_id": r["rule_id"], "severity": r["severity"],
+                          "problems": r["issues"]} for r in result["rules"] if r["issues"]],
+            "skipped": [{**s, "missing_columns": ", ".join(s["missing_columns"])} for s in result["skipped"]],
+            "severities": [s for s in SEVERITIES if result["by_severity"].get(s)],
+            "not_shown": result["issues_total"] - len(result["issues"])}

@@ -1,0 +1,103 @@
+"""Checking one department sheet through the API: POST /sheets/check (TB-2, SR-10, SR-11)."""
+import io
+import zipfile
+
+from sqlalchemy import func, select
+
+from app.schema import audit_event, load_batch
+from quality import sheets
+from tests.test_auth import bearer, client, db  # noqa: F401  (shared fixtures)
+from tests.test_check_site_sheet import clean_rows, save
+from tests.test_rbac import people, token_for  # noqa: F401
+
+
+def post(client, user, name, data, kind="application/octet-stream"):
+    headers = bearer(token_for(client, user)) if user else {}
+    return client.post("/sheets/check", files={"file": (name, data, kind)}, headers=headers)
+
+
+def workbook(tmp_path, rows, formula_cells=()):
+    return save(tmp_path / "sheet.xlsx", rows, formula_cells).read_bytes()
+
+
+def test_an_engineer_checks_a_sheet_with_any_name_and_nothing_is_stored(client, db, people, tmp_path):
+    with db.connect() as conn:
+        batches = conn.execute(select(func.count()).select_from(load_batch)).scalar_one()
+    response = post(client, "eng1", "Northern sites (final v2).xlsx", workbook(tmp_path, clean_rows()))
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["rows"], body["columns"], body["recognised"], body["issues_total"]) == (30, 21, 20, 0)
+    assert body["by_severity"] == {"High": 0, "Medium": 0, "Low": 0, "Review": 0}
+    assert len(body["rules"]) == 18 and body["skipped"] == [] and body["rules_version"] == "1.0"
+    with db.connect() as conn:
+        assert conn.execute(select(func.count()).select_from(load_batch)).scalar_one() == batches   # not loaded
+        logged = [m for (m,) in conn.execute(select(audit_event.c.message)) if m.startswith("sheet_checked")]
+    assert logged == ["sheet_checked rows=30 issues=0 high=0 username=eng1"]   # counts only, no file name
+
+
+def test_problems_come_back_with_their_excel_rows_and_formulas_are_not_run(client, people, tmp_path):
+    rows = clean_rows()
+    rows[2][7] = None                                                         # Excel row 3: no latitude
+    data = workbook(tmp_path, rows, formula_cells=[("E6", '=HYPERLINK("http://x","Saar")')])
+    body = post(client, "analyst1", "sites.xlsx", data).json()
+    found = {(p["rule_id"], p["row"]) for p in body["issues"]}
+    assert found == {("SH-01", 3), ("SG-01", 6)} and body["by_severity"]["High"] == 2
+    formula = next(p for p in body["issues"] if p["rule_id"] == "SG-01")
+    assert formula["value"].startswith("=HYPERLINK") and formula["severity"] == "High"
+
+
+def test_a_csv_in_another_layout_runs_the_rules_it_can(client, people):
+    data = "Site name,Lat,Long\nRiffa A,26.13,50.55\nRiffa B,29.00,50.55\n".encode()
+    body = post(client, "eng1", "list.csv", data, "text/csv").json()
+    assert {(p["rule_id"], p["row"]) for p in body["issues"]} == {("SH-05", 3)}
+    assert "SH-04" in {s["rule_id"] for s in body["skipped"]}
+
+
+def test_only_excel_or_csv_whose_content_matches_its_name(client, people, tmp_path):
+    good = workbook(tmp_path, clean_rows(5))
+    assert post(client, "eng1", "report.pdf", b"%PDF-1.7 ...").status_code == 415
+    assert post(client, "eng1", "tool.exe", b"MZ\x90\x00").status_code == 415
+    assert post(client, "eng1", "sites.xlsx", b"not a workbook at all").status_code == 415
+    assert post(client, "eng1", "sites.csv", good).status_code == 415                  # a workbook named .csv
+    macro = io.BytesIO()
+    with zipfile.ZipFile(macro, "w") as package:
+        package.writestr("[Content_Types].xml", "<Types/>")
+        package.writestr("xl/workbook.xml", "<workbook/>")
+        package.writestr("xl/vbaProject.bin", b"\x00" * 64)
+    response = post(client, "eng1", "sites.xlsx", macro.getvalue())
+    assert response.status_code == 415 and "macros" in response.json()["detail"]
+
+
+def test_a_zip_bomb_or_an_oversized_file_is_refused_before_parsing(client, people, tmp_path, monkeypatch):
+    monkeypatch.setattr(sheets, "MAX_UNZIPPED", 2000)                        # the real limit is 200 MB
+    bomb = io.BytesIO()
+    with zipfile.ZipFile(bomb, "w", zipfile.ZIP_DEFLATED) as package:
+        package.writestr("xl/workbook.xml", "<workbook/>")
+        package.writestr("xl/worksheets/sheet1.xml", "0" * 50_000)          # tiny packed, large unpacked
+    response = post(client, "eng1", "sites.xlsx", bomb.getvalue())
+    assert response.status_code == 413 and "unpacks" in response.json()["detail"]
+    monkeypatch.setattr(sheets, "MAX_BYTES", 100)
+    assert post(client, "eng1", "sites.xlsx", workbook(tmp_path, clean_rows(5))).status_code == 413
+
+
+def test_a_sheet_made_to_keep_the_server_busy_is_stopped(client, people, tmp_path, monkeypatch):
+    rows = clean_rows(40)
+    for row in rows[2:]:
+        row[7], row[8] = 26.2, 50.6                                          # every site at one spot
+    monkeypatch.setattr(sheets, "MAX_PAIRS", 300)                            # the real limit is 1,000,000
+    response = post(client, "eng1", "sites.xlsx", workbook(tmp_path, rows))
+    assert response.status_code == 422 and "Too many sites close together" in response.json()["detail"]
+
+
+def test_only_engineers_and_analysts_may_check_sheets(client, people, tmp_path):
+    data = workbook(tmp_path, clean_rows(5))
+    assert post(client, None, "sites.xlsx", data).status_code == 401
+    for user in ("admin1", "auditor1", "intern1"):
+        assert post(client, user, "sites.xlsx", data).status_code == 403
+    assert post(client, "analyst1", "sites.xlsx", data).status_code == 200
+
+
+def test_the_request_size_is_checked_before_the_body_is_read(client, people):
+    response = client.post("/sheets/check", content=b"x", headers={**bearer(token_for(client, "eng1")),
+                                                                 "content-length": str(22 * 1024 * 1024)})
+    assert response.status_code == 413 and response.json()["detail"] == "Upload larger than 21 MB"

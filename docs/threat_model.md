@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.25 draft, 11 October 2026 (F-13: damaged anchor file found in the hands-on walkthrough and fixed; figures of the full evaluation run; ZAP done; pseudonymisation key not built. Test results: `security_test_report.md`) |
+| **Version** | 0.26 draft, 13 October 2026 (any sheet can be checked through the API and the dashboard, DF-13 and T-43; F-14: a crafted sheet could keep the checker busy, found by a stress test before release and fixed) · 0.25, 11 October 2026 (F-13: damaged anchor file found in the hands-on walkthrough and fixed; figures of the full evaluation run; ZAP done; pseudonymisation key not built. Test results: `security_test_report.md`) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Method** | Data-flow diagram + STRIDE per element (Shostack, 2014), risk rating by likelihood × impact |
 
@@ -89,6 +89,7 @@ flowchart LR
     JOBS --> ANCH
     ADMIN -->|"DF-5 CLI (TB-4)"| API
     FILES -->|"DF-6 CSV (TB-2)"| API
+    FILES -->|"DF-13 sheet to check (TB-2)"| API
     SECRETS -->|"DF-7 (TB-4)"| API
     SECRETS --> JOBS
     API -->|"DF-8 security events"| LOGS
@@ -112,6 +113,7 @@ flowchart LR
 | DF-10 | Dashboard → API | The signed-in user's token and the client address recorded by Nginx; answers for that user only (masked by the API) | TB-1 (relayed) |
 | DF-11 | Workstation → GitHub | Source code and documentation only | TB-5 |
 | DF-12 | API → browser → user's computer | CSV exports (masked, neutralised); once saved, outside every control of the system | TB-1, TB-5 |
+| DF-13 | Browser or dashboard → API `POST /sheets/check` | One department sheet (.xlsx or .csv, any name and layout), checked in memory and never stored; the answer lists its problems | TB-1, TB-2 |
 
 ### 3.2 Trust boundaries
 
@@ -217,6 +219,7 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 | T-24 | DF-1 login | Attacker locks a real user out by failing logins on purpose | Lock is temporary, 15 min; per-client rate limit slows the attacker; admin unlock and password reset (done); repeated lockouts reported as a finding (SB-03, done). See F-07 | SR-03 · TC-24 | M/L **Low** |
 | T-25 | DF-4 | Slow or stuck database hangs requests | 5 s connection timeout; 30 s statement timeout for `ran_app` (done, tested) | NFR-01 | L/M **Low** |
 | T-26 | DF-6 | Oversized upload exhausts memory or disk | Size checked from the request header before the body is read (HTTP 413, logged); per-file and row limits; all-or-nothing load (done, tested); Nginx refuses bodies over 101 MB before they reach the API (done, tested live) | SR-10 · TC-10 | M/M **Med** |
+| T-43 | DF-13 | A crafted sheet keeps the checker busy or fills its memory: a zip bomb, a workbook that claims 16,384 columns, thousands of rows at one spot (every pair of rows compared and reported), or millions of formula cells | Before parsing: 20 MB (from the request header, then the body), 200 MB unpacked, .xlsx or .csv whose content matches its name, no macro part. While reading: the workbook's own size claim ignored, at most 50,000 rows and 1,000,000 cells. While checking: each row reported once per distance rule, at most 1,000,000 distances per rule and 200,000 problems, then 422. Worst case measured: refused in about 8 s using 3 MB (before the fix: 184 s and 510 MB for 2,000 rows). See F-14 (done, tests) | SR-10 · TC-10 | M/M **Med** |
 
 ### 6.6 Elevation of privilege
 
@@ -231,7 +234,7 @@ Risk is rated **before** controls using the matrix in Section 8. Status words: *
 
 ## 7. Findings from reviewing the current build (28 September 2026)
 
-Modelling the running prototype, not only the design, found the following issues. Each has an owner step and is re-checked when fixed. F-09 was found later, during manual testing of the correction workflow on 29 September; F-10 and F-11 by the first automated security scan and F-12 by the injection test, both on 5 October; F-13 during the hands-on walkthrough of the workflow on 11 October.
+Modelling the running prototype, not only the design, found the following issues. Each has an owner step and is re-checked when fixed. F-09 was found later, during manual testing of the correction workflow on 29 September; F-10 and F-11 by the first automated security scan and F-12 by the injection test, both on 5 October; F-13 during the hands-on walkthrough of the workflow on 11 October; F-14 by a stress test of the sheet check on 13 October, before it was offered through the API.
 
 | ID | Severity | Finding | Evidence | Fix | Target |
 |---|---|---|---|---|---|
@@ -248,6 +251,7 @@ Modelling the running prototype, not only the design, found the following issues
 | F-11 | Low | The jobs heartbeat file was in the shared `/tmp` folder (predictable name in a folder everyone can write, CWE-377). | Bandit B108 on `app/config.py`. | Moved to `/run/ran/jobs_heartbeat`, a folder created for `appuser` only (mode 700); the health check reads the new path. | **Fixed 5 Oct** (`test_jobs.py`) |
 | F-12 | Low | A record number or page offset larger than PostgreSQL's 64-bit integers (for example 40 nines) reached the database, which refused it with an error the API did not catch: the answer was a generic 500 instead of 422. No data was exposed, but a crafted request could fill the log with errors. | The injection test (`tests/test_injection.py`); confirmed on PostgreSQL (`bigint out of range`). | Every ID and offset now has an upper bound (`app/params.py`): such values are refused as invalid input before any SQL runs. | **Fixed 5 Oct** |
 | F-13 | Medium | A line of the audit-chain anchor file (`/anchors/chain_anchors.jsonl`) was 198 zero bytes. The anchor had been written but not forced to disk, and the laptop or Docker stopped (5 Oct) before the data reached it. From then on every chain check failed, so **no new anchor was stored for six days** (the check anchors only an intact chain) and cutting off the newest events would not have been noticed. The hourly ERROR and the SB-09 finding were recorded, but no person was alerted, and the report "`truncated` at event -1" did not say what was wrong. The 5,291 events and the 18 anchors in the database were intact. | `POST /audit/verify-chain` during the walkthrough (step B14), 11 Oct; the line found by reading the file; file last changed 5 Oct 12:39 UTC; `docker compose logs jobs` shows `audit_chain_broken` every hour. | Incident handling: a copy of the file kept as evidence, only the damaged line removed, chain valid again (5,301 events, 37 anchors, new anchor). Code: every anchor is forced to disk (`fsync`); an unreadable line is reported as `anchor_file_damaged` with its line number (API, log, SB-09 finding, dashboard), also when the bytes are not text (before: a server error). Alerting a person is a recommendation for production (send ERROR events to the company's monitoring). | **Fixed 11 Oct** (3 tests in `test_audit.py`, 1 in `test_behaviour.py`; live check; retested after a laptop restart on 12 Oct) |
+| F-14 | Medium | The sheet check compared every row with every nearby row and kept every pair it found. A sheet of 2,000 rows all at one position took **184 s and 510 MB** to check; 5,000 such rows would take much longer, and a few uploads at once could exceed the API's 1 GB memory limit and stop it for everyone. A workbook can also claim to be 16,384 columns wide, and the reader then padded every row to that width. Harmless as a command on the laptop, a denial of service once anyone with `datasets:upload` can send any file to `POST /sheets/check`. | Stress test with crafted sheets on 13 Oct, before the endpoint was released (`clean_rows` with every site at one spot; a forged `<dimension ref="A1:XFD1048576"/>`). | Each row is reported once per distance rule (with the closest row); rows are compared only with rows of the same name or address in the cells around them; at most 1,000,000 distances per rule and 200,000 problems per sheet, then 422 with a clear message; the workbook's size claim is ignored; at most 50,000 rows and 1,000,000 cells (413). The same 2,000-row sheet is now refused in about 8 s with 3 MB; the department's 993-row sheet is checked in 0.5 s with the same result as before (459 Review). | **Fixed 13 Oct** (2 tests in `test_check_site_sheet.py`, 1 in `test_sheets_api.py`) |
 
 ---
 
