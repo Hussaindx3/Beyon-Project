@@ -1,0 +1,65 @@
+erDiagram
+    core_controllers {
+        varchar controller_id PK
+        varchar controller_type
+        varchar region
+        varchar status
+        bigint last_publication_id
+    }
+    core_sites {
+        varchar site_id PK
+        varchar site_name
+        varchar region
+        numeric latitude
+        numeric longitude
+        varchar site_type
+        varchar status
+        smallint num_sectors
+        date on_air_date
+        date last_updated
+        text access_info "encrypted"
+        text landlord_name "encrypted"
+        text landlord_phone "encrypted"
+        bigint last_publication_id
+    }
+    core_sectors {
+        varchar sector_id PK
+        varchar site_id FK
+        smallint sector_number
+        smallint azimuth
+        bigint last_publication_id
+    }
+    core_cells {
+        varchar cell_id PK
+        varchar sector_id FK
+        varchar technology
+        varchar band
+        varchar controller_id FK
+        varchar status
+        bigint last_publication_id
+    }
+    core_equipment {
+        varchar equipment_id PK
+        varchar site_id FK
+        varchar equipment_type
+        varchar vendor
+        varchar model
+        text serial_number "encrypted"
+        varchar supported_technologies
+        varchar status
+        bigint last_publication_id
+    }
+    core_transmission {
+        varchar link_id PK
+        varchar site_id FK
+        varchar far_end_id
+        varchar medium
+        int capacity_mbps
+        varchar status
+        bigint last_publication_id
+    }
+    core_controllers ||--o{ core_cells : "controller_id"
+    core_sectors ||--o{ core_cells : "sector_id"
+    core_sites ||--o{ core_equipment : "site_id"
+    core_sites ||--o{ core_sectors : "site_id"
+    core_sites ||--o{ core_transmission : "site_id"
