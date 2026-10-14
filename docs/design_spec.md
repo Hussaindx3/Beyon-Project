@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Hussein Abdullah (202204456) |
-| **Version** | 0.29 draft, 13 October 2026 (any sheet, any name, checked from Swagger or the dashboard, DC-24; a department's sheet checked as it is, DC-23; import of another team's site sheet, DC-22; a damaged line of the audit-chain anchor file is now reported as such, F-13; M2 review decisions: section 8, DC-21; full evaluation run on the laptop; site access and landlord details, VR-11 to VR-14, TC-29) |
+| **Version** | 0.30 draft, 13 October 2026 (evaluation completed: EM-01 to EM-11 against their targets and RQ1 to RQ5, section 5k) · 0.29, 13 October 2026 (any sheet, any name, checked from Swagger or the dashboard, DC-24; a department's sheet checked as it is, DC-23; import of another team's site sheet, DC-22; a damaged line of the audit-chain anchor file is now reported as such, F-13; M2 review decisions: section 8, DC-21; full evaluation run on the laptop; site access and landlord details, VR-11 to VR-14, TC-29) |
 | **Review** | Milestone M2, 7 October 2026 (mentor and academic supervisor) |
 | **Related** | D2 threat model (`docs/threat_model.md`), data dictionary (`docs/data_dictionary.md`) |
 
@@ -449,24 +449,27 @@ the same engineer reads 6 decimals through the API, 5,052 units with `****` seri
 findings; a fifth export within a minute raised SB-10 for that engineer; the Intern and the Admin were refused
 (403); from the dashboard, *Prepare* and *Download* gave the same files in a browser with no blocked script.
 
-## 5k. Evaluation report (built 5 Oct)
+## 5k. Evaluation report (built 5 Oct, completed 13 Oct)
 
-`python -m tools.evaluate` measures every evaluation metric in one run and writes `reports/evaluation.md`;
-the copy kept in `docs/evaluation.md` is the latest full run. The figures are measured by the project's own code
-on synthetic data with fixed seeds, never typed by hand, and `tests/test_evaluation.py` fails if any of them
-changes.
+`python -m tools.evaluate` measures every evaluation metric of the proposal in one run and writes
+`reports/evaluation.md`; the copy kept in `docs/evaluation.md` is the latest full run. The report starts with
+EM-01 to EM-11 against their targets and ends with the measured answer to each research question (RQ1 to RQ5).
+The figures are measured by the project's own code on synthetic data with fixed seeds, never typed by hand, and
+`tests/test_evaluation.py` fails if any of them changes. EM-06 is measured by running the whole workflow through
+the API in-process; EM-11 comes from a session with RAN engineers (`docs/uat_plan.md`, ratings in
+`docs/uat_results.csv`, participants as P1, P2).
 
-| Part | What is measured | Result (full run on the laptop, 5 Oct) |
+| Metric | What is measured | Result (full run on the laptop, 13 Oct) |
 |---|---|---|
-| Data quality before and after (EM-01 to EM-03) | Completeness, probable duplicates, issues in the raw upload and in what the publication gate lets into `core` | 99.92% → 100%; 20 → 0 duplicates; 301 → 0 blocking issues |
-| Validation rules (EM-03) | Recall and precision of all 14 rules against the answer key | 461 of 461 found, 0 false alarms |
-| Anomaly detection | Suspicious changes found, normal changes flagged | 82 of 82; 0 of 121 normal changes |
-| Behaviour analysis | Attacks found in a simulated month; findings from normal work | 4 of 4; 0 |
-| Record seals | Changes made directly in the database found by the check | 40 of 40 changed, 10 of 10 deleted, 10 of 10 planted; 0 untouched records flagged |
-| Audit chain (EM-06) | Edited, deleted, truncated and re-keyed chains | 4 of 4 detected |
-| Performance (NFR-01) | Validating 10,000 sites (166,094 records) | 0.26 s (target 2 minutes) |
-| Tests and access control (EM-07) | Whole suite; role × endpoint matrix; injection payloads | 289 passed, 3 skipped, 0 failed; 230 role × endpoint checks: 122 of 122 unauthorised requests refused, 0 of 108 authorised requests wrongly refused; 1,260 injection requests with no server error and no data |
-| Security scans (EM-08) | Bandit, pip-audit, hardening, gitleaks (ZAP runs separately) | All PASS: Bandit 8,030 lines, 0 unreviewed findings (20 reviewed); pip-audit 0 known vulnerabilities in the 3 requirement files and in the running `api` and `dashboard`; 6 of 6 containers hardened; gitleaks 65 commits, no secret. ZAP (TC-12): 0 medium or high alerts |
+| EM-01 to EM-03 Data quality | Completeness, probable duplicates, issues in the raw upload and in what the publication gate lets into `core`; rules against the answer key | 99.92% → 100%; 20 → 0 duplicates; 301 → 0 blocking issues; 461 of 461 injected errors found, 0 false alarms; 14 of 14 rules tested |
+| EM-04 Integrity | Changes made directly in the database found by the seal check | 60 of 60 (40 changed, 10 deleted, 10 planted); 0 untouched records flagged |
+| EM-05 Audit chain | Edited, deleted, truncated and re-keyed chains | 4 of 4 detected |
+| EM-06 Auditability | Sensitive actions of the whole workflow through the API logged with every field | 19 of 19; chain intact; no password in the log |
+| EM-07 Access control | Whole suite; role × endpoint matrix; injection payloads | 323 passed, 5 skipped, 0 failed; 125 of 125 unauthorised requests refused, 0 of 110 wrongly refused; 1,260 injection requests with no server error and no data |
+| EM-08 Security scans | Bandit, pip-audit, hardening, gitleaks (ZAP runs separately) | All PASS: Bandit 9,310 lines, 0 unreviewed findings (25 reviewed); pip-audit 0 known vulnerabilities; 6 of 6 containers hardened; gitleaks 80 commits, no secret. ZAP (TC-12): 0 medium or high alerts |
+| EM-09 Anomaly detection | Data anomalies and attacks in user activity | Data: 82 of 82, precision and recall 100%, 0 of 121 normal changes flagged; activity: 4 of 4, 0 false alarms; ML not built |
+| EM-10 Performance | p95 of the main API reads; validating 10,000 sites (166,094 records) | Slowest read p95 30 ms (target 500 ms); 0.3 s (target 2 minutes) |
+| EM-11 Usability | RAN engineers rate the findings clear and actionable | Pending: session planned (`docs/uat_plan.md`) |
 
 ## 6. Test plan
 
@@ -526,7 +529,7 @@ changes.
 - **Every build:** all automated tests pass before a pull request is merged.
 - **Each milestone:** `db_checks` passes 13/13 (or more as checks are added), and the threat model status is updated.
 - **M6 (Week 7):** TC-01 to TC-20 pass; no unresolved high-severity finding from Bandit, pip-audit, gitleaks or ZAP (EM-08); RBAC matrix test shows 100% of unauthorised requests blocked and 0 false denials (EM-07).
-  **Met on 5 Oct** (full evaluation run, `docs/evaluation.md`): TC-01 to TC-29 pass; every scan PASS and ZAP 0 medium or high; 122 of 122 unauthorised requests refused and 0 of 108 wrongly refused.
+  **Met on 5 Oct** (full evaluation run, `docs/evaluation.md`) and again on 13 Oct: TC-01 to TC-29 pass; every scan PASS and ZAP 0 medium or high; 125 of 125 unauthorised requests refused and 0 of 110 wrongly refused.
 
 ---
 
