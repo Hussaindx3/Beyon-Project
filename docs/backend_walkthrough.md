@@ -16,10 +16,12 @@ sheet). It is in the trusted tables only after the first-month folder of the imp
 validated with `apply_corrections: true` and published (README, "Import another team's site sheet").
 Any published site works: section 1 lists some.
 
-Open the database console (administrator account, inside the container; nothing is published outside):
+Open the database console (administrator account, inside the container; nothing is published outside).
+The names are `POSTGRES_USER` and `POSTGRES_DB` of `.env` (the defaults of `.env.example` below); the
+same line works in PowerShell and in the Command Prompt:
 
 ```
-docker compose exec db sh -c "psql -U $POSTGRES_USER -d $POSTGRES_DB"
+docker compose exec db psql -U ran_admin -d randb
 ```
 
 Then, inside `psql`:
