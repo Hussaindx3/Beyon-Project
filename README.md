@@ -18,7 +18,7 @@ Senior Project (CLP), Bahrain Polytechnic, with Batelco (Beyon).
 | `nginx/` | The HTTPS proxy: the only way into the lab |
 | `tools/` | Security scan and evaluation report (developer tools, not in any image) |
 | `tests/` | Automated tests (pytest) |
-| `docs/` | Design, threat model, data dictionary, evaluation report, security test report, architecture diagram and work log |
+| `docs/` | Design, threat model, data dictionary, evaluation report, security test report, diagrams, back-end walkthrough and work log |
 | `docker-compose.yml` | Starts PostgreSQL, the API, the jobs, the dashboard and Nginx together |
 | `Dockerfile` | Builds the API image (Python 3.12, non-root user) |
 | `.env.example` | Template for local settings; copy it to `.env` |
@@ -529,3 +529,22 @@ The system design (database roles, API contract, RBAC matrix and test plan) is i
 [`docs/design_spec.md`](docs/design_spec.md), the architecture diagram in
 [`docs/img/architecture.png`](docs/img/architecture.png), and the results of every security test, scan
 and finding in [`docs/security_test_report.md`](docs/security_test_report.md).
+
+## Diagrams and the back end
+
+* [`docs/img/system_flow.png`](docs/img/system_flow.png): the whole system on one page: a sheet check,
+  the monthly upload into the trusted data, next month's export, the checks that run by themselves and
+  who sees what, with the security control of every step.
+* [`docs/img/database_workflow.png`](docs/img/database_workflow.png) and
+  [`docs/img/database_core.png`](docs/img/database_core.png): the database tables. Both are drawn from
+  `app/schema.py`, so they cannot drift from the real tables (a test fails if they do).
+* [`docs/backend_walkthrough.md`](docs/backend_walkthrough.md): read-only queries that follow one site
+  from the raw upload to the trusted tables, its seal and its audit events, ending with a change the
+  database refuses. For showing the back end live.
+
+After a change to the tables, redraw the database diagrams and render them with the Mermaid command
+line (`mmdc`):
+
+```powershell
+.venv\Scripts\python -m tools.schema_diagram     # rewrites docs/img/database_core.mmd and database_workflow.mmd
+```

@@ -1,0 +1,125 @@
+erDiagram
+    staging_load_batch {
+        bigint batch_id PK
+        text source
+        text loaded_by
+        int row_count
+    }
+    staging_sites {
+        bigint row_id PK
+        bigint batch_id FK
+        text site_id
+        text site_name
+    }
+    app_validation_run {
+        bigint run_id PK
+        bigint batch_id FK
+        varchar catalogue_sha256
+        int issue_count
+        varchar kind
+    }
+    app_validation_issue {
+        bigint issue_id PK
+        bigint run_id FK
+        varchar rule_id
+        varchar severity
+        text record_id
+    }
+    app_correction_request {
+        bigint request_id PK
+        bigint batch_id FK
+        bigint issue_id FK
+        varchar proposed_by
+        varchar status
+        varchar decided_by
+    }
+    app_publication {
+        bigint publication_id PK
+        bigint run_id FK
+        varchar published_by
+        int records_published
+        int records_held_back
+    }
+    app_publication_holdback {
+        bigint holdback_id PK
+        bigint publication_id FK
+        text record_id
+        text reasons
+    }
+    app_anomaly_run {
+        bigint run_id PK
+        bigint batch_id FK
+        int anomaly_count
+        int sites_high
+    }
+    app_anomaly {
+        bigint anomaly_id PK
+        bigint run_id FK
+        varchar detector_id
+        smallint score
+        varchar status
+    }
+    app_users {
+        int user_id PK
+        varchar username
+        text password_hash "Argon2id"
+        varchar role
+    }
+    app_revoked_tokens {
+        varchar jti PK
+        int user_id FK
+        timestamp expires_at
+    }
+    app_security_finding {
+        bigint finding_id PK
+        varchar detector_id
+        varchar subject
+        bigint first_event_id
+        bigint last_event_id
+        varchar status
+    }
+    audit_integrity_seal {
+        bigint seal_id PK
+        varchar table_name
+        text record_id
+        bigint publication_id
+        varchar digest "HMAC-SHA256"
+    }
+    audit_integrity_check {
+        bigint check_id PK
+        timestamp checked_at
+        int mismatched
+        int missing
+    }
+    audit_integrity_alert {
+        bigint alert_id PK
+        bigint check_id FK
+        text record_id
+        varchar kind
+    }
+    audit_audit_event {
+        bigint event_id PK
+        varchar event_type
+        varchar username
+        varchar prev_hash "HMAC-SHA256"
+        varchar event_hash "HMAC-SHA256"
+    }
+    audit_chain_anchor {
+        bigint anchor_id PK
+        bigint last_event_id
+        varchar last_hash
+    }
+    app_anomaly_run ||--o{ app_anomaly : "run_id"
+    app_publication ||--o{ app_publication_holdback : "publication_id"
+    app_users ||--o{ app_revoked_tokens : "user_id"
+    app_validation_issue ||--o{ app_correction_request : "issue_id"
+    app_validation_run ||--o{ app_publication : "run_id"
+    app_validation_run ||--o{ app_validation_issue : "run_id"
+    audit_integrity_check ||--o{ audit_integrity_alert : "check_id"
+    staging_load_batch ||--o{ app_anomaly_run : "batch_id"
+    staging_load_batch ||--o{ app_correction_request : "batch_id"
+    staging_load_batch ||--o{ app_validation_run : "batch_id"
+    staging_load_batch ||--o{ staging_sites : "batch_id"
+    app_publication ||..o{ audit_integrity_seal : "sealed as"
+    audit_audit_event ||..o{ app_security_finding : "evidence of"
+    audit_audit_event ||..o{ audit_chain_anchor : "head anchored in"
