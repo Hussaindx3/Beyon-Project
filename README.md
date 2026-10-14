@@ -516,6 +516,13 @@ python -m venv .venv
 - Every container is read-only, runs without Linux capabilities (the database and Nginx keep only
   the few their start-up needs), cannot gain new privileges, and has memory and process limits.
 
+## Handover (D12)
+
+[`docs/handover/`](docs/handover/README.md) holds what the next owner needs: the operations runbook
+(start, health checks, backups, what to do when a check fails), the data-governance recommendations
+drawn from the findings, and the guide for running the prototype on real data inside Batelco (approvals
+and the gaps to close first). The prototype itself only ever holds synthetic data.
+
 The full threat model (data-flow diagram, STRIDE analysis, risk register, open
 findings and requirement-to-test mapping) is in [`docs/threat_model.md`](docs/threat_model.md).
 The system design (database roles, API contract, RBAC matrix and test plan) is in
