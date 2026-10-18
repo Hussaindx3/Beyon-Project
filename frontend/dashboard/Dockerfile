@@ -12,7 +12,7 @@ RUN useradd --create-home --uid 10002 dashuser
 COPY requirements.txt /srv/dashboard/requirements.txt
 RUN pip install --no-cache-dir -r /srv/dashboard/requirements.txt
 
-COPY __init__.py app.py client.py logic.py views.py /srv/dashboard/
+COPY __init__.py app.py client.py logic.py views.py site.svg logo.svg /srv/dashboard/
 COPY .streamlit /srv/.streamlit
 
 USER dashuser

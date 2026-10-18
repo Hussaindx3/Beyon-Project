@@ -239,6 +239,16 @@ The same check runs without the command line, for any `.xlsx` or `.csv` file wit
 * **Dashboard:** page *Check a sheet* → choose the file → *Check the sheet*: the same answer as
   metrics, a chart of problems per rule and tables with a severity filter.
 
+Every check also analyses the sheet as it is (`backend/quality/analysis.py`), in the answer's
+`analysis` part and on the dashboard's tabs:
+
+| Tab | What it shows |
+|---|---|
+| Quality score | One score out of 100: completeness 35%, validity (rows with no High or Medium problem) 35%, uniqueness 15%, plausibility (numbers in their usual range) 15%. Good is 90 or more, Fair 75 or more; a sheet with a High problem is Fair at best |
+| Columns | For every column: what it holds (numbers, dates, text), how full, how many different values, lowest, median, highest |
+| Distributions | For one column: number ranges, a count per month for dates, or the most frequent values |
+| Repeats and outliers | Rows that repeat an earlier row, values repeated in an ID column, and numbers far from the rest (Tukey's far-out fences, 3 × IQR) |
+
 The file is checked in memory and never stored or loaded; the log records who checked a sheet and
 the counts only. A file that is not really .xlsx or .csv, a workbook with macros (415), a file over
 20 MB or a "zip bomb" (413), and a sheet made to keep the server busy (422) are refused.
@@ -431,7 +441,7 @@ Desktop and wait about a minute.
 | Data quality | All | Published sites by region and status; for Engineers, Analysts and Auditors also the latest publication (before/after cleaning) and validation runs |
 | Anomalies and site risk | Engineer, Analyst, Auditor | Findings of an anomaly run by detector, the sites with the highest risk, the findings table; Engineers can triage |
 | Security | Admin, Auditor | User risk, behaviour findings, integrity checks, recent warnings; only the Auditor can triage; chain verification |
-| Check a sheet | Engineer, Analyst | Upload any .xlsx or .csv site sheet (20 MB): problems by severity and rule, with their Excel row; nothing is stored |
+| Check a sheet | Engineer, Analyst | Upload any .xlsx or .csv site sheet (20 MB): problems by severity and rule, with their Excel row, a quality score, every column profiled, distributions, repeats and far-out values; nothing is stored |
 
 The dashboard is only a client of the API: it signs in through `POST /auth/login` and reads every
 page with **your own token**, so it shows exactly what the API allows your role, masked the same way.

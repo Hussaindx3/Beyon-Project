@@ -1,13 +1,14 @@
 """Dashboard pages (Streamlit). Data comes from dashboard.logic, which calls the API as the user.
 
 Display rules:
-* everything is shown with st.metric, st.dataframe or Altair charts, never as raw HTML, so
-  text from the data (site names, notes, messages) cannot inject markup or scripts;
+* everything is shown with st.metric, st.dataframe, st.progress or Altair charts, never as raw HTML, so
+  text from the data (site names, notes, messages, column names of an uploaded sheet) cannot inject
+  markup or scripts; the look comes from the theme in .streamlit/config.toml only;
 * text that a spreadsheet would treat as a formula is neutralised before it is shown, and
   table downloads are switched off (client.disableDataExport): files come only from the API's
   exports, which are masked for every role, neutralised and logged;
-* charts: one series in one colour; risk levels in the fixed status colours, always with the
-  level written next to the bar (colour never carries meaning alone).
+* charts: one series in one colour; levels and severities in the fixed status colours, always with
+  the level written next to the bar or in the table (colour never carries meaning alone).
 """
 from datetime import date
 
@@ -18,9 +19,12 @@ import streamlit as st
 from dashboard import logic
 from dashboard.client import ApiError, NotAllowed, SessionExpired
 
-SERIES = "#2a78d6"                                                  # categorical slot 1 (blue)
-INK_SECONDARY = "#52514e"
-LEVEL_COLOURS = {"High": "#d03b3b", "Medium": "#fab219", "Low": "#0ca30c"}   # status: critical, warning, good
+SERIES = "#0b7a8c"                                                  # categorical slot 1 (teal)
+INK = "#12293b"
+INK_SECONDARY = "#4a5a68"
+TRACK = "#e3e8eb"
+LEVEL_COLOURS = {"High": "#c2362b", "Medium": "#c98a04", "Low": "#2f8a4c", "Review": "#6b5fb5"}
+GRADE_COLOURS = {"Good": "#2f8a4c", "Fair": "#c98a04", "Poor": "#c2362b"}
 EXPORT_NOTE = ("Files are made by the API: always masked (coordinates to about 1 km, serial numbers as ****1234), "
                "formula text neutralised, and every export is logged.")
 
@@ -41,10 +45,32 @@ def handle(error: ApiError) -> None:
         st.error(error.detail)
 
 
+def header(title: str, about: str) -> None:
+    st.title(title)
+    st.caption(about)
+
+
+def metrics(items: list) -> None:
+    """A row of figures, each in its own bordered tile: (label, value) or (label, value, delta, colour)."""
+    for column, item in zip(st.columns(len(items)), items):
+        label, value, *rest = item
+        delta, colour = (rest + [None, "normal"])[:2]
+        column.metric(label, value, delta, delta_color=colour, border=True)
+
+
+def panel(title: str, note: str | None = None):
+    """A bordered block with a heading: the frame for every chart."""
+    box = st.container(border=True)
+    box.subheader(title)
+    if note:
+        box.caption(note)
+    return box
+
+
 # --------------------------------------------------------------------------- charts
 
 def _height(count: int) -> int:
-    return 36 * count + 40                          # room for every label plus the axis
+    return 34 * count + 40                          # room for every label plus the axis
 
 
 def _order(frame: pd.DataFrame, label: str, value: str) -> list:
@@ -52,13 +78,17 @@ def _order(frame: pd.DataFrame, label: str, value: str) -> list:
     return list(frame.sort_values([value, label], ascending=[False, True])[label])
 
 
-def bar_chart(data: list, label: str, value: str, axis_title: str, tooltip: list) -> alt.Chart:
+def bar_chart(data: list, label: str, value: str, axis_title: str, tooltip: list, colour_by: str | None = None) -> alt.Chart:
     frame = pd.DataFrame(data)
     base = alt.Chart(frame).encode(
-        y=alt.Y(f"{label}:N", sort=_order(frame, label, value), title=None, axis=alt.Axis(labelLimit=260)),
+        y=alt.Y(f"{label}:N", sort=_order(frame, label, value), title=None, axis=alt.Axis(labelLimit=280)),
         x=alt.X(f"{value}:Q", title=axis_title, axis=alt.Axis(tickMinStep=1, tickCount=6, grid=True)),
         tooltip=tooltip)
-    bars = base.mark_bar(color=SERIES, cornerRadiusEnd=4, height={"band": 0.6})
+    bars = base.mark_bar(color=SERIES, cornerRadiusEnd=4, height={"band": 0.62})
+    if colour_by:
+        present = [k for k in LEVEL_COLOURS if k in set(frame[colour_by])]
+        bars = bars.encode(color=alt.Color(f"{colour_by}:N", title=colour_by.capitalize(),
+                                           scale=alt.Scale(domain=present, range=[LEVEL_COLOURS[k] for k in present])))
     labels = base.mark_text(align="left", dx=4, color=INK_SECONDARY).encode(text=f"{value}:Q")
     return (bars + labels).properties(height=_height(len(frame)))
 
@@ -71,16 +101,41 @@ def risk_chart(data: list, label: str) -> alt.Chart:
         x=alt.X("risk:Q", title="Risk (0-100)", scale=alt.Scale(domain=[0, 100]),
                 axis=alt.Axis(values=[0, 20, 40, 60, 80, 100])),
         tooltip=[label, "risk", "level", "findings"])
-    bars = base.mark_bar(cornerRadiusEnd=4, height={"band": 0.6}).encode(
-        color=alt.Color("level:N", title="Level", scale=alt.Scale(domain=list(LEVEL_COLOURS),
-                                                                    range=list(LEVEL_COLOURS.values()))))
+    bars = base.mark_bar(cornerRadiusEnd=4, height={"band": 0.62}).encode(
+        color=alt.Color("level:N", title="Level", scale=alt.Scale(domain=["High", "Medium", "Low"],
+                                                                    range=[LEVEL_COLOURS[k] for k in ("High", "Medium", "Low")])))
     labels = base.mark_text(align="left", dx=4, color=INK_SECONDARY).encode(text="text:N")
     return (bars + labels).properties(height=_height(len(frame)))
 
 
-def table(items: list, columns: list) -> None:
+def score_chart(score: float, grade: str) -> alt.Chart:
+    """The quality score as a ring: the coloured part is the score out of 100, the grade under the number."""
+    ring = pd.DataFrame({"part": ["score", "rest"], "value": [score, max(0.0, 100 - score)], "order": [0, 1]})
+    arc = alt.Chart(ring).mark_arc(innerRadius=68, outerRadius=88, cornerRadius=4).encode(
+        theta=alt.Theta("value:Q", stack=True), order=alt.Order("order:Q"),
+        color=alt.Color("part:N", legend=None, scale=alt.Scale(domain=["score", "rest"],
+                                                               range=[GRADE_COLOURS.get(grade, SERIES), TRACK])),
+        tooltip=alt.value(None))
+    number = alt.Chart(pd.DataFrame({"t": [f"{score:.0f}"]})).mark_text(
+        fontSize=44, fontWeight=700, color=INK, dy=-8).encode(text="t:N")
+    word = alt.Chart(pd.DataFrame({"t": [grade]})).mark_text(
+        fontSize=15, fontWeight=600, color=GRADE_COLOURS.get(grade, INK_SECONDARY), dy=26).encode(text="t:N")
+    return (arc + number + word).properties(width=200, height=200)
+
+
+def spread_chart(rows: list, label: str, title: str, sort=None) -> alt.Chart:
+    frame = pd.DataFrame(rows)
+    return alt.Chart(frame).mark_bar(color=SERIES, cornerRadiusTopLeft=3, cornerRadiusTopRight=3).encode(
+        x=alt.X(f"{label}:N", title=title, sort=sort, axis=alt.Axis(labelAngle=-35, labelLimit=120)),
+        y=alt.Y("count:Q", title="Rows", axis=alt.Axis(tickMinStep=1)),
+        tooltip=[label, "count"]).properties(height=260)
+
+
+def table(items: list, columns: list, **options) -> None:
     if items:
-        st.dataframe(logic.rows(items, columns), hide_index=True, width="stretch")
+        headings = {c: c.replace("_", " ").capitalize().replace(" id", " ID") for c in columns}   # run_id -> Run ID
+        st.dataframe(logic.rows(items, columns), hide_index=True, width="stretch",
+                     column_config={**headings, **options.pop("column_config", {})}, **options)
         if any(column in logic.TIME_COLUMNS for column in columns):
             st.caption("Times are Bahrain time.")
     else:
@@ -90,19 +145,20 @@ def table(items: list, columns: list) -> None:
 # --------------------------------------------------------------------------- pages
 
 def quality_page() -> None:
-    st.title("Data quality")
+    header("Data quality", "The trusted RAN data as it is published: how many sites, where, and how much cleaning "
+                           "the latest upload needed.")
     try:
         data = logic.quality_overview(api())
     except ApiError as error:
         return handle(error)
-    cols = st.columns(4)
-    cols[0].metric("Published sites", f"{data['sites_total']:,}")
-    for column, status in zip(cols[1:], logic.SITE_STATUSES):
-        column.metric(status, f"{data['sites_by_status'][status]:,}")
-    if data["sites_total"]:
-        st.subheader("Published sites by region")
-        st.altair_chart(bar_chart([{"region": r, "sites": n} for r, n in data["sites_by_region"].items()],
-                                  "region", "sites", "Sites", ["region", "sites"]), width="stretch")
+    metrics([("Published sites", f"{data['sites_total']:,}")]
+            + [(status, f"{data['sites_by_status'][status]:,}") for status in logic.SITE_STATUSES])
+    with panel("Published sites by region"):
+        if data["sites_total"]:
+            st.altair_chart(bar_chart([{"region": r, "sites": n} for r, n in data["sites_by_region"].items()],
+                                      "region", "sites", "Sites", ["region", "sites"]), width="stretch")
+        else:
+            st.info("No site is published yet. Sites appear here after an upload is checked, corrected and published.")
     if "runs" not in data:
         st.caption("Validation runs and publications are shown to engineers, analysts and auditors.")
         return
@@ -110,37 +166,34 @@ def quality_page() -> None:
     if publication:
         st.subheader(f"Latest publication (#{publication['publication_id']}): before and after cleaning")
         m = publication["metrics"]
-        cols = st.columns(4)
-        cols[0].metric("Completeness", f"{m['completeness_after_pct']:.2f}%",
-                       f"{m['completeness_after_pct'] - m['completeness_before_pct']:+.2f} pts")
-        cols[1].metric("Duplicate sites", m["duplicate_sites_after"],
-                       m["duplicate_sites_after"] - m["duplicate_sites_before"], delta_color="inverse")
-        cols[2].metric("Issues left after corrections", m["issues_after_corrections"],
-                       m["issues_after_corrections"] - m["issues_before"], delta_color="inverse")
-        cols[3].metric("Records published", f"{publication['records_published']:,}")
-        cols[3].caption(f"{publication['records_held_back']:,} held back (a blocking issue, or linked to a record "
-                        "that had one)")
+        metrics([("Completeness", f"{m['completeness_after_pct']:.2f}%",
+                  f"{m['completeness_after_pct'] - m['completeness_before_pct']:+.2f} pts"),
+                 ("Duplicate sites", m["duplicate_sites_after"],
+                  m["duplicate_sites_after"] - m["duplicate_sites_before"], "inverse"),
+                 ("Issues left after corrections", m["issues_after_corrections"],
+                  m["issues_after_corrections"] - m["issues_before"], "inverse"),
+                 ("Records published", f"{publication['records_published']:,}")])
+        st.caption(f"{publication['records_held_back']:,} records held back: a blocking issue, or linked to a "
+                   "record that had one.")
     st.subheader("Latest validation runs")
     table(data["runs"], ["run_id", "batch_id", "kind", "issue_count", "corrections_applied", "started_by", "as_of"])
     if api().can("data:export"):
-        st.subheader("Exports (CSV)")
-        st.caption(EXPORT_NOTE)
-        cols = st.columns(3)
-        with cols[0]:
-            export_button("published sites", "/exports/sites", "sites")
-        with cols[1]:
-            export_button("equipment", "/exports/equipment", "equipment")
-        if data["runs"]:
-            run_id = data["runs"][0]["run_id"]
-            with cols[2]:
-                export_button(f"issues of run {run_id}", "/exports/validation-issues", f"validation_issues_run{run_id}",
-                              run_id=run_id)
+        with panel("Exports (CSV)", EXPORT_NOTE):
+            cols = st.columns(3)
+            with cols[0]:
+                export_button("published sites", "/exports/sites", "sites")
+            with cols[1]:
+                export_button("equipment", "/exports/equipment", "equipment")
+            if data["runs"]:
+                run_id = data["runs"][0]["run_id"]
+                with cols[2]:
+                    export_button(f"issues of run {run_id}", "/exports/validation-issues",
+                                  f"validation_issues_run{run_id}", run_id=run_id)
 
 
 def anomalies_page() -> None:
-    st.title("Anomalies and site risk")
-    st.caption("Valid-looking but suspicious changes between an upload and the trusted data. A finding is a lead "
-               "to check, not proof of a mistake or of misconduct.")
+    header("Anomalies and site risk", "Valid-looking but suspicious changes between an upload and the trusted data. "
+                                      "A finding is a lead to check, not proof of a mistake or of misconduct.")
     try:
         runs = api().get("/anomalies/runs", limit=50)
     except ApiError as error:
@@ -148,7 +201,7 @@ def anomalies_page() -> None:
     if not runs:
         st.info("No anomaly run yet. Start one with POST /anomalies/runs.")
         return
-    labels = {r["run_id"]: f"Run {r['run_id']} · upload {r['batch_id']} · {r['anomaly_count']} findings · "
+    labels = {r["run_id"]: f"Run {r['run_id']}, upload {r['batch_id']}: {r['anomaly_count']} findings, "
                            f"{logic.local_time(r['started_at'])}" for r in runs}
     run_id = st.selectbox("Run", list(labels), format_func=labels.get)
     try:
@@ -156,130 +209,145 @@ def anomalies_page() -> None:
     except ApiError as error:
         return handle(error)
     run = data["run"]
-    cols = st.columns(5)
-    cols[0].metric("Findings", run["anomaly_count"])
-    cols[1].metric("Sites at high risk", run["sites_high"])
-    cols[2].metric("Medium", run["sites_medium"])
-    cols[3].metric("Low", run["sites_low"])
-    cols[4].metric("Whole-upload alerts", run["batch_flags"])
+    metrics([("Findings", run["anomaly_count"]), ("Sites at high risk", run["sites_high"]),
+             ("Medium", run["sites_medium"]), ("Low", run["sites_low"]), ("Whole-upload alerts", run["batch_flags"])])
+    left, right = st.columns(2)
     if data["by_detector"]:
-        st.subheader("Findings by detector")
-        st.altair_chart(bar_chart([{**d, "label": f"{d['detector']} {d['name']}"} for d in data["by_detector"]],
-                                  "label", "findings", "Findings", ["detector", "name", "findings"]), width="stretch")
+        with left, panel("Findings by detector"):
+            st.altair_chart(bar_chart([{**d, "label": f"{d['detector']} {d['name']}"} for d in data["by_detector"]],
+                                      "label", "findings", "Findings", ["detector", "name", "findings"]),
+                            width="stretch")
     if data["risks"]:
-        st.subheader("Sites with the highest risk")
-        top = data["risks"][:15]
-        st.altair_chart(risk_chart(top, "site_id"), width="stretch")
+        with right, panel("Sites with the highest risk", "Risk from 0 to 100, from every finding on the site."):
+            st.altair_chart(risk_chart(data["risks"][:12], "site_id"), width="stretch")
+    risk_tab, findings_tab = st.tabs([f"Site risk ({len(data['risks'])})", f"Findings ({len(data['findings'])})"])
+    with risk_tab:
         table(data["risks"], ["site_id", "risk", "level", "findings", "detectors"])
-    st.subheader("Findings")
-    detectors = sorted({f["detector_id"] for f in data["findings"]})
-    chosen = st.multiselect("Detectors", detectors, default=detectors)
-    shown = [f for f in data["findings"] if f["detector_id"] in chosen]
-    table(shown, ["anomaly_id", "detector_id", "detector_name", "score", "site_id", "table_name", "record_id",
-                  "message", "status", "triaged_by"])
+    with findings_tab:
+        detectors = sorted({f["detector_id"] for f in data["findings"]})
+        chosen = st.multiselect("Detectors", detectors, default=detectors)
+        shown = [f for f in data["findings"] if f["detector_id"] in chosen]
+        table(shown, ["anomaly_id", "detector_id", "detector_name", "score", "site_id", "table_name", "record_id",
+                      "message", "status", "triaged_by"])
     if api().can("data:export"):
-        st.caption(EXPORT_NOTE)
-        export_button(f"findings of run {run_id}", "/exports/anomalies", f"anomalies_run{run_id}", run_id=run_id)
+        with panel("Export (CSV)", EXPORT_NOTE):
+            export_button(f"findings of run {run_id}", "/exports/anomalies", f"anomalies_run{run_id}", run_id=run_id)
     if api().can("anomalies:run"):
         triage_form("an anomaly", "/anomalies/{}/triage")
 
 
 def security_page() -> None:
-    st.title("Security")
-    st.caption("Patterns in the tamper-evident audit log. Visible to Admins and Auditors only; only an Auditor "
-               "may confirm or dismiss a finding, and never one about themselves.")
-    if st.button("Analyse the audit log now"):
+    header("Security", "Patterns in the tamper-evident audit log. Visible to Admins and Auditors only; only an Auditor "
+                       "may confirm or dismiss a finding, and never one about themselves.")
+    actions = st.columns([1, 1, 2])
+    if actions[0].button("Analyse the audit log now"):
         try:
             result = api().post("/security/analyse")
             st.success(f"{result['events_analysed']:,} events analysed, {result['new_findings']} new finding(s).")
         except ApiError as error:
             handle(error)
+    if api().can("audit:verify_chain") and actions[1].button("Verify the audit chain now"):
+        verify_chain()
     try:
         data = logic.security_view(api())
     except ApiError as error:
         return handle(error)
-    cols = st.columns(3)
-    cols[0].metric("Open findings", data["open"])
-    cols[1].metric("Users at high risk", sum(1 for r in data["risks"] if r["level"] == "High"))
-    cols[2].metric("Users with findings", len(data["risks"]))
+    metrics([("Open findings", data["open"]),
+             ("Users at high risk", sum(1 for r in data["risks"] if r["level"] == "High")),
+             ("Users with findings", len(data["risks"]))])
+    left, right = st.columns(2)
     if data["risks"]:
-        st.subheader("User risk (last 30 days)")
-        st.altair_chart(risk_chart(data["risks"], "username"), width="stretch")
+        with left, panel("User risk (last 30 days)"):
+            st.altair_chart(risk_chart(data["risks"], "username"), width="stretch")
     if data["by_detector"]:
-        st.subheader("Findings by detector")
-        st.altair_chart(bar_chart([{**d, "label": f"{d['detector']} {d['name']}"} for d in data["by_detector"]],
-                                  "label", "findings", "Findings", ["detector", "name", "findings"]), width="stretch")
-    st.subheader("Findings")
-    status = st.selectbox("Status", ["all", "open", "confirmed", "false_positive"])
-    shown = [f for f in data["findings"] if status == "all" or f["status"] == status]
-    table(shown, ["finding_id", "detector_id", "detector_name", "subject", "score", "occurred_at", "message",
-                  "status", "triaged_by"])
+        with right, panel("Findings by detector", "False positives are left out."):
+            st.altair_chart(bar_chart([{**d, "label": f"{d['detector']} {d['name']}"} for d in data["by_detector"]],
+                                      "label", "findings", "Findings", ["detector", "name", "findings"]),
+                            width="stretch")
+    names = [f"Findings ({len(data['findings'])})", "Recent warnings"] + (["Integrity checks"] if "checks" in data else [])
+    tabs = st.tabs(names)
+    with tabs[0]:
+        status = st.selectbox("Status", ["all", "open", "confirmed", "false_positive"])
+        shown = [f for f in data["findings"] if status == "all" or f["status"] == status]
+        table(shown, ["finding_id", "detector_id", "detector_name", "subject", "score", "occurred_at", "message",
+                      "status", "triaged_by"])
+    with tabs[1]:
+        table(data["events"], ["event_id", "occurred_at", "severity", "event_type", "username", "message"])
+    if "checks" in data:
+        with tabs[2]:
+            st.caption("Every published record against its seal, every hour.")
+            table(data["checks"], ["check_id", "checked_at", "started_by", "records_checked", "verified", "mismatched",
+                                   "unsealed", "missing", "clean"])
     if api().can("security_findings:triage"):
         triage_form("a security finding", "/security/findings/{}/triage")
-    if "checks" in data:
-        st.subheader("Integrity checks")
-        table(data["checks"], ["check_id", "checked_at", "started_by", "records_checked", "verified", "mismatched",
-                               "unsealed", "missing", "clean"])
-    st.subheader("Recent warnings")
-    table(data["events"], ["event_id", "occurred_at", "severity", "event_type", "username", "message"])
-    if api().can("audit:verify_chain") and st.button("Verify the audit chain now"):
-        try:
-            result = api().post("/audit/verify-chain")
-            if result["valid"]:
-                st.success(f"Chain intact: {result['events_checked']:,} events, anchored at event "
-                           f"{result['anchored_event_id']}.")
-            elif result["problem"] == "anchor_file_damaged":
-                st.error(f"The anchor file has an unreadable line (line {result['anchor_file_line']}). The events "
-                         f"themselves are intact; keep a copy of the file as evidence, then remove that line.")
-            else:
-                st.error(f"Chain broken ({result['problem']}) at event {result['first_bad_event_id']}.")
-        except ApiError as error:
-            handle(error)
 
+
+def verify_chain() -> None:
+    try:
+        result = api().post("/audit/verify-chain")
+    except ApiError as error:
+        return handle(error)
+    if result["valid"]:
+        st.success(f"Chain intact: {result['events_checked']:,} events, anchored at event "
+                   f"{result['anchored_event_id']}.")
+    elif result["problem"] == "anchor_file_damaged":
+        st.error(f"The anchor file has an unreadable line (line {result['anchor_file_line']}). The events "
+                 f"themselves are intact; keep a copy of the file as evidence, then remove that line.")
+    else:
+        st.error(f"Chain broken ({result['problem']}) at event {result['first_bad_event_id']}.")
+
+
+# --------------------------------------------------------------------------- check a sheet
 
 def sheet_page() -> None:
-    st.title("Check a sheet")
-    st.caption("Any site sheet, as it is: one Excel (.xlsx) or CSV file, any name and layout, at most 20 MB. "
-               "The file goes only to the API, which checks it against the sheet rules and keeps nothing "
-               "(no copy, and no value from it in the log). Macros, oversized files and other file types are refused.")
-    upload = st.file_uploader("Sheet to check", type=["xlsx", "csv"])
+    header("Check a sheet", "Any site sheet, as it is: one Excel (.xlsx) or CSV file, any name and layout, at most "
+                            "20 MB. The file goes only to the API, which checks it against the sheet rules, analyses "
+                            "every column and keeps nothing (no copy, and no value from it in the log). Macros, "
+                            "oversized files and other file types are refused.")
+    with st.container(border=True):
+        upload = st.file_uploader("Sheet to check", type=["xlsx", "csv"])
+        if upload is not None and st.button("Check the sheet", type="primary"):
+            try:
+                result = api().post_file("/sheets/check", upload.name, upload.getvalue())
+            except ApiError as error:
+                return handle(error)
+            st.session_state["sheet_check"] = (upload.file_id, result)
     if upload is None:
         st.session_state.pop("sheet_check", None)          # the result goes when the file is removed
         return
-    if st.button("Check the sheet", type="primary"):
-        try:
-            result = api().post_file("/sheets/check", upload.name, upload.getvalue())
-        except ApiError as error:
-            return handle(error)
-        st.session_state["sheet_check"] = (upload.file_id, result)
     saved = st.session_state.get("sheet_check")
     if saved and saved[0] == upload.file_id:                # never the result of another file
         sheet_result(saved[1])
 
 
-def sheet_result(result: dict) -> None:
-    view = logic.sheet_view(result)
-    st.text(f"{result['rows']:,} rows, {result['columns']} columns ({result['recognised']} recognised by the rules)")
-    cols = st.columns(5)
-    cols[0].metric("Problems", f"{result['issues_total']:,}")
-    for column, severity in zip(cols[1:], logic.SEVERITIES):
-        column.metric(severity, f"{result['by_severity'].get(severity, 0):,}")
-    st.caption("Review = two fields disagree; confirm what they mean with the data owner before calling it an error. "
-               f"Rules: `sheet_rules.yaml` version {result['rules_version']} (SHA-256 {result['rules_sha256'][:12]}).")
+def score_panel(result: dict, analysis: dict) -> None:
+    quality = analysis["quality"]
+    with st.container(border=True):
+        st.subheader("Quality score")
+        ring, parts = st.columns([1, 2], vertical_alignment="center")
+        ring.altair_chart(score_chart(quality["score"], quality["grade"]), width="content")
+        with parts:
+            st.text(f"{result['rows']:,} rows, {result['columns']} columns ({result['recognised']} recognised by the "
+                    "sheet rules)")
+            for part in quality["parts"]:
+                st.progress(min(1.0, part["value"] / 100),
+                            text=f"{part['name'].capitalize()}: {part['value']:.1f}%  ({logic.SCORE_PARTS[part['name']]})")
+            st.caption("Weights: " + ", ".join(f"{p['name']} {p['weight']:.0%}" for p in quality["parts"])
+                       + ". Good is 90 or more, Fair 75 or more.")
+        if quality.get("capped"):
+            st.warning(f"Graded Fair, not Good: the sheet has {result['by_severity']['High']:,} High problem(s). "
+                       "Fix those before the data goes on.")
+
+
+def problems_tab(result: dict, view: dict) -> None:
     if not result["issues_total"]:
         st.success(f"No problem found by the {len(result['rules'])} rules that ran.")
-    if view["per_rule"]:
-        st.subheader("Problems by rule")
-        st.altair_chart(bar_chart(view["per_rule"], "label", "problems", "Problems",
-                                  ["rule_id", "severity", "problems"]), width="stretch")
-    st.subheader("Rules")
-    table(result["rules"], ["rule_id", "name", "dimension", "severity", "issues", "action"])
-    if view["skipped"]:
-        st.subheader("Rules skipped (their columns are not in this sheet)")
-        table(view["skipped"], ["rule_id", "name", "missing_columns"])
-    if not result["issues"]:
         return
-    st.subheader("Problems (row = the row number Excel shows)")
+    with panel("Problems by rule"):
+        st.altair_chart(bar_chart(view["per_rule"], "label", "problems", "Problems",
+                                  ["rule_id", "severity", "problems"], colour_by="severity"), width="stretch")
+    st.caption("Row = the row number Excel shows. Review = two fields disagree; confirm what they mean with the data "
+               "owner before calling it an error.")
     chosen = st.multiselect("Severity", view["severities"], default=view["severities"])
     table([i for i in result["issues"] if i["severity"] in chosen],
           ["row", "site", "rule_id", "severity", "column", "value", "problem"])
@@ -288,6 +356,95 @@ def sheet_result(result: dict) -> None:
                    f"{view['not_shown']:,} more are counted above. For the full list as an Excel report, run "
                    "`python -m tools.check_site_sheet` on the file.")
 
+
+def columns_tab(analysis: dict) -> None:
+    kinds = ", ".join(f"{n} {logic.KINDS[k].lower()}" for k, n in analysis["kinds"].items())
+    st.caption(f"What each column holds, how full it is and its range. Columns: {kinds}.")
+    st.dataframe(logic.column_table(analysis), hide_index=True, width="stretch", column_config={
+        "column": "Column", "holds": "Holds", "empty": "Empty", "lowest": "Lowest", "median": "Median",
+        "highest": "Highest", "far_out": "Far-out values",
+        "filled_pct": st.column_config.ProgressColumn("Filled", min_value=0, max_value=100, format="%.1f%%"),
+        "different_values": st.column_config.NumberColumn("Different values")})
+
+
+def distributions_tab(analysis: dict) -> None:
+    columns = [c for c in analysis["columns"] if c["kind"] != "empty"]
+    if not columns:
+        st.caption("Every column is empty.")
+        return
+    names = {i: f"{logic.neutralise(c['name'])} ({logic.KINDS[c['kind']].lower()})" for i, c in enumerate(columns)}
+    first_number = next((i for i, c in enumerate(columns) if c["kind"] == "number"), 0)   # open on a chart
+    column = columns[st.selectbox("Column", list(names), index=first_number, format_func=names.get)]
+    spread = logic.distribution(column)
+    if column["kind"] == "number":
+        s = column["stats"]
+        metrics([("Lowest", f"{s['min']:,.4g}"), ("Median", f"{s['median']:,.4g}"), ("Highest", f"{s['max']:,.4g}"),
+                 ("Mean", f"{s['mean']:,.4g}"), ("Spread (sd)", f"{s['std']:,.4g}"), ("Far-out values", column["outliers"])])
+        st.altair_chart(spread_chart(spread["rows"], "range", "Value range", sort=None), width="stretch")
+    elif column["kind"] == "date":
+        metrics([("Earliest", column["earliest"]), ("Latest", column["latest"]), ("Months", len(column["timeline"]))])
+        st.altair_chart(spread_chart(spread["rows"], "period", "Month"), width="stretch")
+    elif spread["rows"]:
+        metrics([("Filled", f"{column['filled']:,}"), ("Different values", f"{column['distinct']:,}")])
+        st.altair_chart(bar_chart(spread["rows"], "value", "count", "Rows", ["value", "count"]), width="stretch")
+    else:
+        metrics([("Filled", f"{column['filled']:,}"), ("Different values", f"{column['distinct']:,}")])
+        st.caption("Nearly every value is different, as in a name or ID column, so there are no frequent values to show.")
+
+
+def repeats_tab(analysis: dict) -> None:
+    with panel("Values far from the rest", "Below the lower quartile, or above the upper one, by more than three "
+                                           "times the spread of the middle half. Leads to check, not errors."):
+        table(analysis["outliers"], ["row", "column", "value", "side", "limit"])
+        if analysis["outliers_total"] > len(analysis["outliers"]):
+            st.caption(f"The {len(analysis['outliers'])} furthest out of {analysis['outliers_total']:,} are listed.")
+    with panel("Repeated rows", "A row with the same value in every cell as an earlier row."):
+        table(analysis["duplicate_examples"], ["row", "same_as"])
+        if analysis["duplicate_rows"] > len(analysis["duplicate_examples"]):
+            st.caption(f"{analysis['duplicate_rows']:,} repeated rows in all; the first "
+                       f"{len(analysis['duplicate_examples'])} are listed.")
+    with panel("Repeated identifiers", "A column where nearly every value is different, as an ID column is, but a "
+                                       "few values appear more than once."):
+        table(logic.repeated_identifier_rows(analysis), ["column", "value", "rows"])
+
+
+def rules_tab(result: dict, view: dict) -> None:
+    st.caption(f"Rules: `sheet_rules.yaml` version {result['rules_version']} (SHA-256 {result['rules_sha256'][:12]}).")
+    table(result["rules"], ["rule_id", "name", "dimension", "severity", "issues", "action"])
+    if view["skipped"]:
+        st.subheader("Rules skipped (their columns are not in this sheet)")
+        table(view["skipped"], ["rule_id", "name", "missing_columns"])
+
+
+def sheet_result(result: dict) -> None:
+    view = logic.sheet_view(result)
+    analysis = result.get("analysis")
+    if analysis:
+        score_panel(result, analysis)
+    else:
+        st.text(f"{result['rows']:,} rows, {result['columns']} columns ({result['recognised']} recognised by the rules)")
+    figures = [("Problems", f"{result['issues_total']:,}")] + [
+        (severity, f"{result['by_severity'].get(severity, 0):,}") for severity in logic.SEVERITIES]
+    if analysis:
+        figures += [("Far-out values", f"{analysis['outliers_total']:,}"),
+                    ("Repeated rows", f"{analysis['duplicate_rows']:,}")]
+    metrics(figures)
+    names = ["Problems", "Columns", "Distributions", "Repeats and outliers", "Rules"] if analysis else ["Problems", "Rules"]
+    tabs = dict(zip(names, st.tabs(names)))
+    with tabs["Problems"]:
+        problems_tab(result, view)
+    if analysis:
+        with tabs["Columns"]:
+            columns_tab(analysis)
+        with tabs["Distributions"]:
+            distributions_tab(analysis)
+        with tabs["Repeats and outliers"]:
+            repeats_tab(analysis)
+    with tabs["Rules"]:
+        rules_tab(result, view)
+
+
+# --------------------------------------------------------------------------- actions
 
 def export_button(label: str, path: str, name: str, **params) -> None:
     """Ask the API for a CSV, then offer it once. The file is not kept: any other click removes it."""

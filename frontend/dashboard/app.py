@@ -10,12 +10,19 @@ Security behaviour:
   never be served to another;
 * a temporary password must be changed here before anything else; signing out revokes the token.
 """
+from pathlib import Path
+
 import streamlit as st
 
 from dashboard import logic, views
 from dashboard.client import Api, ApiError
 
-st.set_page_config(page_title="RAN Data Security", layout="wide")     # no icon: nothing loads from outside
+SITE = str(Path(__file__).with_name("site.svg"))        # the coverage plot of a three-sector site (our own file)
+LOGO = str(Path(__file__).with_name("logo.svg"))        # the same site, small, with the name, for the sidebar
+ICONS = {"quality": ":material/network_check:", "anomalies": ":material/troubleshoot:",
+         "security": ":material/shield_lock:", "sheets": ":material/table_view:"}   # bundled with Streamlit
+
+st.set_page_config(page_title="RAN Data Security", page_icon=SITE, layout="wide")   # nothing loads from outside
 
 
 def client_ip() -> str | None:
@@ -27,12 +34,18 @@ def client_ip() -> str | None:
 
 
 def sign_in() -> None:
-    st.title("RAN Data Security")
-    st.caption("Synthetic data only. Sign in with your lab account.")
-    with st.form("sign-in"):
-        username = st.text_input("Username", max_chars=50)
-        password = st.text_input("Password", type="password", max_chars=128)
-        submitted = st.form_submit_button("Sign in")
+    art, form = st.columns([1.15, 1], gap="large", vertical_alignment="center")
+    with art:
+        st.title("RAN Data Security")
+        st.caption("Site and equipment data for the radio access network: checked against the rules, sealed when it "
+                   "is published, and every action recorded. Synthetic data only.")
+        st.image(SITE, width=360)
+    with form, st.container(border=True):
+        st.subheader("Sign in with your lab account")
+        with st.form("sign-in", border=False):
+            username = st.text_input("Username", max_chars=50)
+            password = st.text_input("Password", type="password", max_chars=128)
+            submitted = st.form_submit_button("Sign in", type="primary")
     if not submitted:
         return
     api = Api(client_ip=client_ip())
@@ -82,13 +95,14 @@ def main() -> None:
         change_password()
         return
     api = st.session_state["api"]
+    st.logo(LOGO, size="large")
     with st.sidebar:
         st.markdown(f"**{api.me.get('username', '')}**")
         st.caption(api.me.get("role", ""))
-        st.button("Sign out", on_click=sign_out)
+        st.button("Sign out", on_click=sign_out, icon=":material/logout:")
     functions = {"quality": views.quality_page, "anomalies": views.anomalies_page, "security": views.security_page,
                  "sheets": views.sheet_page}
-    pages = [st.Page(functions[key], title=logic.PAGES[key][0], url_path=key)
+    pages = [st.Page(functions[key], title=logic.PAGES[key][0], url_path=key, icon=ICONS[key])
              for key in logic.pages_for(api.me.get("permissions"))]
     if not pages:
         st.info("Your role has no dashboard pages.")

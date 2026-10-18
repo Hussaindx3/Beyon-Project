@@ -219,6 +219,26 @@ SHEET_RESULT = {
                 "value": "26.1", "problem": "Lat 6 m from row 247"}],
 }
 
+COLUMN = {"filled": 3, "empty": 0, "empty_pct": 0.0, "unique": False, "top_values": [], "stats": None,
+          "histogram": [], "timeline": [], "earliest": None, "latest": None, "outliers": 0}
+ANALYSIS = {
+    "quality": {"score": 96.2, "grade": "Fair", "capped": True,
+                "parts": [{"name": "completeness", "weight": 0.35, "value": 98.8},
+                          {"name": "validity", "weight": 0.35, "value": 89.6},
+                          {"name": "uniqueness", "weight": 0.15, "value": 99.4},
+                          {"name": "plausibility", "weight": 0.15, "value": 99.8}]},
+    "kinds": {"text": 2, "number": 1},
+    "columns": [{**COLUMN, "name": "=Site Name", "kind": "text", "distinct": 3},
+                {**COLUMN, "name": "Owner", "kind": "text", "distinct": 2,
+                 "top_values": [{"value": "Rented", "count": 2}, {"value": "@Owned", "count": 1}]},
+                {**COLUMN, "name": "Height", "kind": "number", "distinct": 3, "outliers": 1,
+                 "stats": {"min": 24.0, "max": 310.0, "mean": 120.0, "median": 26.0, "std": 134.4},
+                 "histogram": [{"start": 24.0, "end": 167.0, "count": 2}, {"start": 167.0, "end": 310.0, "count": 1}]}],
+    "duplicate_rows": 1, "duplicate_examples": [{"row": 162, "same_as": 31}],
+    "repeated_identifiers": [{"column": "3G ID", "values": 1, "examples": [{"value": "XAB0030", "rows": [31, 162]}]}],
+    "outliers_total": 1, "outliers": [{"row": 43, "column": "Height", "value": 310.0, "side": "high", "limit": 59.0}],
+}
+
 
 def sheet_result_page():
     import streamlit as st
@@ -235,12 +255,43 @@ def test_a_sheet_result_is_shown_in_tables_with_formula_text_neutralised():
     assert not page.exception
     assert [(m.label, m.value) for m in page.metric] == [("Problems", "1,003"), ("High", "1"), ("Medium", "0"),
                                                          ("Low", "0"), ("Review", "2")]
-    problems = page.dataframe[-1].value
+    problems = problems_table(page)
     assert list(problems["row"]) == [6, 188, 482]
     assert problems["value"][0] == "'" + SHEET_RESULT["issues"][0]["value"]          # shown as text, never run
     assert any("1,000 more are counted above" in c.value for c in page.caption)
     page.multiselect[0].set_value(["Review"]).run()
-    assert list(page.dataframe[-1].value["rule_id"]) == ["SH-15", "SH-15"]
+    assert list(problems_table(page)["rule_id"]) == ["SH-15", "SH-15"]
+
+
+def problems_table(page):
+    return next(d.value for d in page.dataframe if "problem" in d.value.columns)
+
+
+def test_a_sheet_result_with_its_analysis_shows_the_score_columns_and_repeats():
+    testing = pytest.importorskip("streamlit.testing.v1")
+    page = testing.AppTest.from_function(sheet_result_page, default_timeout=30)
+    page.session_state["result"] = {**SHEET_RESULT, "analysis": ANALYSIS}
+    page.run()
+    assert not page.exception
+    assert [m.label for m in page.metric][:7] == ["Problems", "High", "Medium", "Low", "Review", "Far-out values",
+                                                  "Repeated rows"]
+    assert [t.label for t in page.tabs] == ["Problems", "Columns", "Distributions", "Repeats and outliers", "Rules"]
+    assert any("Graded Fair, not Good" in w.value for w in page.warning)              # a High problem caps the grade
+    columns = next(d.value for d in page.dataframe if "holds" in d.value.columns)
+    assert list(columns["column"]) == ["'=Site Name", "Owner", "Height"]              # names from the file, neutralised
+    assert list(problems_table(page)["row"]) == [6, 188, 482]
+    page.multiselect[0].set_value(["High"]).run()
+    assert list(problems_table(page)["rule_id"]) == ["SG-01"]
+    outliers = next(d.value for d in page.dataframe if "side" in d.value.columns)
+    assert list(outliers["row"]) == [43]
+
+
+def test_a_columns_spread_is_shaped_for_its_chart():
+    owner, height = ANALYSIS["columns"][1], ANALYSIS["columns"][2]
+    assert logic.distribution(owner)["rows"] == [{"value": "Rented", "count": 2}, {"value": "'@Owned", "count": 1}]
+    assert [r["range"] for r in logic.distribution(height)["rows"]] == ["24 to 167", "167 to 310"]
+    assert logic.distribution(ANALYSIS["columns"][0])["rows"] == []                  # every value different: an ID
+    assert logic.repeated_identifier_rows(ANALYSIS) == [{"column": "3G ID", "value": "XAB0030", "rows": "31, 162"}]
 
 
 def sheet_page():

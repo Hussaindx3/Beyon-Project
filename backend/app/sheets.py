@@ -23,6 +23,7 @@ from pydantic import BaseModel
 from app.auth import AuthContext
 from app.authz import require
 from app.responses import FORBIDDEN, INVALID, UNAUTHORIZED, ErrorMessage
+from quality.analysis import analyse
 from quality.sheets import MAX_BYTES, SEVERITIES, SheetError, check_rows, load_rules, read_bytes
 
 router = APIRouter(prefix="/sheets", tags=["Sheet check"], responses={**UNAUTHORIZED, **FORBIDDEN, **INVALID})
@@ -58,6 +59,95 @@ class Problem(BaseModel):
     problem: str
 
 
+class ValueCount(BaseModel):
+    value: str
+    count: int
+
+
+class NumberStats(BaseModel):
+    min: float
+    max: float
+    mean: float
+    median: float
+    std: float
+
+
+class Bin(BaseModel):
+    start: float
+    end: float
+    count: int
+
+
+class Period(BaseModel):
+    period: str                       # YYYY-MM
+    count: int
+
+
+class ColumnProfile(BaseModel):
+    name: str
+    kind: str                         # number, date, text or empty
+    filled: int
+    empty: int
+    empty_pct: float
+    distinct: int
+    unique: bool
+    top_values: list[ValueCount]
+    stats: NumberStats | None
+    histogram: list[Bin]
+    timeline: list[Period]
+    earliest: str | None
+    latest: str | None
+    outliers: int
+
+
+class ScorePart(BaseModel):
+    name: str
+    weight: float
+    value: float                      # 0-100
+
+
+class QualityScore(BaseModel):
+    score: float                      # 0-100
+    grade: str                        # Good, Fair or Poor
+    capped: bool                      # the score says Good, but a High problem keeps it at Fair
+    parts: list[ScorePart]
+
+
+class RepeatedRow(BaseModel):
+    row: int
+    same_as: int
+
+
+class RepeatedValue(BaseModel):
+    value: str
+    rows: list[int]
+
+
+class RepeatedIdentifier(BaseModel):
+    column: str
+    values: int
+    examples: list[RepeatedValue]
+
+
+class Outlier(BaseModel):
+    row: int
+    column: str
+    value: float
+    side: str                         # low or high
+    limit: float
+
+
+class SheetAnalysis(BaseModel):
+    quality: QualityScore
+    kinds: dict[str, int]
+    columns: list[ColumnProfile]
+    duplicate_rows: int
+    duplicate_examples: list[RepeatedRow]
+    repeated_identifiers: list[RepeatedIdentifier]
+    outliers_total: int
+    outliers: list[Outlier]           # the furthest out first
+
+
 class SheetCheckOut(BaseModel):
     rows: int
     columns: int
@@ -69,6 +159,7 @@ class SheetCheckOut(BaseModel):
     rules: list[RuleResult]
     skipped: list[SkippedRule]
     issues: list[Problem]             # the first MAX_ISSUES, most severe first
+    analysis: SheetAnalysis           # quality/analysis.py: columns, spread, score, repeats, outliers
 
 
 @router.post("/check", response_model=SheetCheckOut, responses=REFUSED)
@@ -100,4 +191,5 @@ def check_sheet(file: UploadFile = File(description="One Excel (.xlsx) or CSV fi
                  for rule_id, name, columns in result["skipped"]],
         issues=[Problem(row=i.row, site=i.site, rule_id=i.rule_id, severity=i.severity, column=i.column,
                         value=i.value, problem=i.message)
-                for i in sorted(issues, key=lambda x: (order[x.severity], x.rule_id, x.row))[:MAX_ISSUES]])
+                for i in sorted(issues, key=lambda x: (order[x.severity], x.rule_id, x.row))[:MAX_ISSUES]],
+        analysis=SheetAnalysis(**analyse(result)))

@@ -22,6 +22,34 @@ disableDataExport = true        # no "download as CSV" on tables: exports come f
 [runner]
 magicEnabled = false            # only what the code shows explicitly is displayed
 
+# Look: ink blue for text and the sidebar, Gulf teal for buttons, filters and chart series, and fixed
+# status colours (red High, amber Medium, green Low, violet Review) that always come with the level written.
 [theme]
 base = "light"                  # the chart colours are validated against the light surface
-primaryColor = "#2a78d6"        # blue for buttons and filters: red means "High risk" on this dashboard
+primaryColor = "#0b7a8c"        # teal for buttons and filters: red means "High" on this dashboard
+backgroundColor = "#f5f7f8"
+secondaryBackgroundColor = "#e9eef1"
+textColor = "#12293b"
+linkColor = "#08606e"
+borderColor = "#d5dde2"
+dataframeBorderColor = "#e3e8eb"
+dataframeHeaderBackgroundColor = "#eef2f4"
+showWidgetBorder = true
+baseRadius = "0.5rem"
+buttonRadius = "0.5rem"
+headingFontWeights = [700, 650, 600, 600, 600, 600]
+metricValueFontWeight = 600
+chartCategoricalColors = ["#0b7a8c", "#6b5fb5", "#c98a04", "#2f8a4c", "#c2362b", "#4a5a68"]
+redColor = "#c2362b"
+orangeColor = "#c98a04"
+yellowColor = "#c98a04"
+greenColor = "#2f8a4c"
+blueColor = "#0b7a8c"
+violetColor = "#6b5fb5"
+
+[theme.sidebar]
+backgroundColor = "#12293b"
+secondaryBackgroundColor = "#1d3a50"
+textColor = "#dbe5ec"
+borderColor = "#2c4a60"
+primaryColor = "#3fc1d1"

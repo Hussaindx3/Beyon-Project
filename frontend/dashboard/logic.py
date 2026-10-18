@@ -123,3 +123,49 @@ def sheet_view(result: dict) -> dict:
             "skipped": [{**s, "missing_columns": ", ".join(s["missing_columns"])} for s in result["skipped"]],
             "severities": [s for s in SEVERITIES if result["by_severity"].get(s)],
             "not_shown": result["issues_total"] - len(result["issues"])}
+
+
+# --------------------------------------------------------------------------- analysis of a sheet
+
+KINDS = {"number": "Numbers", "date": "Dates", "text": "Text", "empty": "Empty"}
+SCORE_PARTS = {"completeness": "Cells that have a value",
+               "validity": "Rows with no High or Medium problem",
+               "uniqueness": "Rows that do not repeat another row",
+               "plausibility": "Numbers inside the usual range of their column"}
+IDENTIFIER_SHARE = 0.9          # a text column this varied is a name or an ID: its "top values" mean little
+
+
+def column_table(analysis: dict) -> list:
+    """One row per column of the sheet: what it holds, how full, how varied, its range. Column names and
+    values come from the uploaded file, so they are neutralised like every other text from data."""
+    def shown(value) -> str:                     # numbers and dates in one column: as text, nothing when absent
+        return "" if value is None else f"{value:,.6g}" if isinstance(value, float) else str(value)
+
+    out = []
+    for c in analysis["columns"]:
+        stats = c["stats"] or {}
+        out.append({"column": neutralise(c["name"]), "holds": KINDS[c["kind"]], "filled_pct": 100 - c["empty_pct"],
+                    "different_values": c["distinct"], "empty": c["empty"],
+                    "lowest": shown(stats.get("min", c["earliest"])), "median": shown(stats.get("median")),
+                    "highest": shown(stats.get("max", c["latest"])),
+                    "far_out": str(c["outliers"]) if c["kind"] == "number" else ""})
+    return out
+
+
+def distribution(column: dict) -> dict:
+    """The spread of one column, ready for a chart: number bins, months, or the most frequent values."""
+    if column["kind"] == "number":
+        return {"kind": "number", "rows": [{"range": f"{b['start']:g} to {b['end']:g}", "start": b["start"],
+                                            "count": b["count"]} for b in column["histogram"]]}
+    if column["kind"] == "date":
+        return {"kind": "date", "rows": column["timeline"]}
+    if column["kind"] == "text" and column["distinct"] <= IDENTIFIER_SHARE * column["filled"]:
+        return {"kind": "text", "rows": [{"value": neutralise(v["value"]), "count": v["count"]}
+                                         for v in column["top_values"]]}
+    return {"kind": column["kind"], "rows": []}
+
+
+def repeated_identifier_rows(analysis: dict) -> list:
+    return [{"column": neutralise(r["column"]), "value": neutralise(e["value"]),
+             "rows": ", ".join(str(n) for n in e["rows"])}
+            for r in analysis["repeated_identifiers"] for e in r["examples"]]

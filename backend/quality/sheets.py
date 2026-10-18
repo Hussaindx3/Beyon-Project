@@ -486,7 +486,8 @@ def check_rows(raw: list, name: str, rules: dict | None = None) -> dict:
                       sheet.headings[c], text(sheet.rows[i][c]), f"{sheet.headings[c]} {message}"))
     ran += list(generic.values())
     return {"file": name, "rows": len(sheet.rows), "columns": len(sheet.headings),
-            "matched": len(sheet.col), "rules": rules, "ran": ran, "skipped": skipped, "issues": issues}
+            "matched": len(sheet.col), "rules": rules, "ran": ran, "skipped": skipped, "issues": issues,
+            "sheet": sheet}
 
 
 # --------------------------------------------------------------------------- output
