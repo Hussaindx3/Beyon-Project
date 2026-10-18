@@ -71,7 +71,7 @@ services:
   # It is the ONLY service besides the database that holds the administrator password.
   migrate:
     <<: *hardened
-    build: .
+    build: ./backend
     command: ["alembic", "upgrade", "head"]
     tmpfs: ["/tmp:size=16m"]
     mem_limit: 512m
@@ -93,7 +93,7 @@ services:
 
   api:
     <<: *hardened
-    build: .
+    build: ./backend
     tmpfs: ["/tmp:size=256m"]      # uploads larger than 1 MB are buffered here while they are checked
     mem_limit: 1g                  # Argon2id needs 64 MiB per sign-in; uploads are checked in memory
     # Explicit list instead of the whole .env, and no secret values at all
@@ -126,12 +126,12 @@ services:
       - edge
       - backend
 
-  # Scheduled jobs (app/jobs.py): integrity check, behaviour analysis, audit chain anchor and
+  # Scheduled jobs (backend/app/jobs.py): integrity check, behaviour analysis, audit chain anchor and
   # clean-up of expired token revocations, every hour by default. No port, not on the proxy network, and neither
   # the token signing key nor the administrator password.
   jobs:
     <<: *hardened
-    build: .
+    build: ./backend
     command: ["python", "-m", "app.jobs"]
     # The heartbeat folder, writable by appuser (uid 10001) only
     tmpfs: ["/run/ran:size=1m,uid=10001,gid=10001,mode=0700", "/tmp:size=16m"]
@@ -168,11 +168,11 @@ services:
     networks:
       - backend
 
-  # Dashboard (Streamlit, dashboard/): role-based pages served at https://127.0.0.1:8443/dashboard/.
+  # Dashboard (Streamlit, frontend/dashboard/): role-based pages served at https://127.0.0.1:8443/dashboard/.
   # It holds no password, key or database account: it calls the API with each user's own token.
   dashboard:
     <<: *hardened
-    build: ./dashboard
+    build: ./frontend/dashboard
     tmpfs: ["/tmp:size=64m"]
     mem_limit: 512m
     environment:
@@ -203,8 +203,8 @@ services:
       - "127.0.0.1:8443:443"
       - "127.0.0.1:8080:80"
     volumes:
-      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
-      - ./nginx/snippets:/etc/nginx/snippets:ro
+      - ./infra/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./infra/nginx/snippets:/etc/nginx/snippets:ro
     secrets:
       - tls_cert
       - tls_key

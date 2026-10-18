@@ -1,0 +1,30 @@
+# Tells Python where the code lives, so every command still runs from the project folder:
+#   backend/   app, quality, data_generator (the API image is built from this folder)
+#   frontend/  dashboard (the dashboard image is built from frontend/dashboard)
+#   tools/     the project's own scripts (evaluation, security scan, sheet import)
+#
+# Once per virtual environment, after requirements-dev.txt:
+#   .venv\Scripts\python -m pip install -e .
+# Then "python -m app.make_secrets", "python -m tools.evaluate" and the others work as before.
+# The packages themselves are pinned in the requirements files; this file adds none.
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ran-data-security-lab"
+version = "1.0.0"
+requires-python = ">=3.12"
+
+[tool.setuptools.packages.find]
+where = ["backend", "frontend", "."]
+include = ["app*", "quality*", "data_generator*", "dashboard*", "tools*"]
+
+[tool.setuptools.package-data]
+"*" = ["*.yaml"]
+
+# pytest finds the code without the install step too
+[tool.pytest.ini_options]
+pythonpath = ["backend", "frontend", "."]
+testpaths = ["tests"]

@@ -114,7 +114,7 @@ findings every week.
 
 ## 10. Manage rules like code
 
-The rule catalogues (`quality/rule_catalogue.yaml`, `quality/sheet_rules.yaml`,
-`quality/anomaly_catalogue.yaml`, `app/behaviour_rules.yaml`) are versioned and their SHA-256 is stored
+The rule catalogues (`backend/quality/rule_catalogue.yaml`, `backend/quality/sheet_rules.yaml`,
+`backend/quality/anomaly_catalogue.yaml`, `backend/app/behaviour_rules.yaml`) are versioned and their SHA-256 is stored
 with every run. Change a rule only through a reviewed change with the owner's agreement, and record why.
 A new rule starts as `Review` until its meaning is confirmed.

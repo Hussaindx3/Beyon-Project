@@ -36,7 +36,7 @@ class Log:
 
 def test_rules_are_strict_and_fingerprinted(tmp_path):
     assert len(RULES.sha256) == 64 and [d.id for d in RULES.detectors] == [f"SB-{i:02d}" for i in range(1, 11)]
-    original = yaml.safe_load(Path("app/behaviour_rules.yaml").read_text(encoding="utf-8"))
+    original = yaml.safe_load(Path("backend/app/behaviour_rules.yaml").read_text(encoding="utf-8"))
     for change, message in [(lambda r: r["detectors"][0].update(kind="guess"), "unknown detector kind"),
                             (lambda r: r["detectors"][0]["params"].pop("count"), "settings must be exactly"),
                             (lambda r: r["risk_levels"].update(medium=95), "medium must be lower")]:

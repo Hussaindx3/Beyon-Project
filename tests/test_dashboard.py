@@ -15,7 +15,7 @@ from tests.test_auth import PASSWORD, client, db  # noqa: F401  (shared fixtures
 from tests.test_rbac import ROLE_USERS, people  # noqa: F401
 
 ROOT = Path(__file__).resolve().parent.parent
-DASHBOARD = ROOT / "dashboard"
+DASHBOARD = ROOT / "frontend" / "dashboard"
 
 
 def permissions_of(role: str) -> list:
@@ -136,11 +136,11 @@ def test_streamlit_runs_with_the_safe_settings():
 
 
 def test_the_dashboard_policy_allows_no_inline_or_foreign_script():
-    policy = (ROOT / "nginx" / "snippets" / "dashboard_headers.conf").read_text(encoding="utf-8")
+    policy = (ROOT / "infra" / "nginx" / "snippets" / "dashboard_headers.conf").read_text(encoding="utf-8")
     script_src = re.search(r"script-src ([^;]+);", policy).group(1)
     assert "'unsafe-inline'" not in script_src and "'unsafe-eval'" not in script_src and "http" not in script_src
     assert "frame-ancestors 'none'" in policy and "object-src 'none'" in policy and "no-store" in policy
-    nginx = (ROOT / "nginx" / "default.conf").read_text(encoding="utf-8")
+    nginx = (ROOT / "infra" / "nginx" / "default.conf").read_text(encoding="utf-8")
     block = nginx.split("location ^~ /dashboard/", 1)[1].split("}", 1)[0]
     assert "proxy_set_header X-Forwarded-For $remote_addr;" in block and "dashboard_headers.conf" in block
 

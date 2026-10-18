@@ -32,7 +32,7 @@ def found(batch, trusted, detector):
 
 def test_catalogue_is_strict_and_fingerprinted(tmp_path):
     assert len(CATALOGUE.sha256) == 64 and [d.id for d in CATALOGUE.detectors] == [f"AN-0{i}" for i in range(1, 9)]
-    original = yaml.safe_load(Path("quality/anomaly_catalogue.yaml").read_text(encoding="utf-8"))
+    original = yaml.safe_load(Path("backend/quality/anomaly_catalogue.yaml").read_text(encoding="utf-8"))
     for change, message in [
         (lambda c: c["detectors"][0].update(kind="guess"), "unknown detector kind"),
         (lambda c: c["detectors"][0]["params"].pop("min_distance_m"), "missing settings"),

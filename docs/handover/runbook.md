@@ -127,13 +127,14 @@ relying on it.**
 git checkout main
 git pull
 .venv\Scripts\pip install -r requirements-dev.txt
+.venv\Scripts\pip install -e .
 docker compose up --build -d
 docker compose logs migrate
 docker compose ps
 .venv\Scripts\python -m pytest -q
 ```
 
-`migrate` must end `Exited (0)`. A change under `nginx/` needs `docker compose up -d --force-recreate proxy`.
+`migrate` must end `Exited (0)`. A change under `infra/nginx/` needs `docker compose up -d --force-recreate proxy`.
 Never use `python -m app.make_secrets --force` on an existing lab: it would replace keys that stored data
 depends on (a key is added with `--add-key NAME` only when the README says so).
 

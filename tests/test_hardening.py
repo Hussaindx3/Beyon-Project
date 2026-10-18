@@ -59,7 +59,7 @@ def test_anchor_volume_goes_only_to_the_api_and_the_jobs():
 
 
 def test_secrets_folder_stays_out_of_git_and_the_image():
-    for ignore_file in (".gitignore", ".dockerignore"):
+    for ignore_file in (".gitignore", "backend/.dockerignore"):
         assert "secrets/" in (ROOT / ignore_file).read_text(encoding="utf-8").splitlines()
 
 
@@ -146,7 +146,7 @@ def test_rejected_input_is_logged_without_values(client, caplog):
 # --------------------------------------------------------------------------- F-03
 
 def test_server_header_is_disabled_in_the_image():
-    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    dockerfile = (ROOT / "backend" / "Dockerfile").read_text(encoding="utf-8")
     assert "--no-server-header" in dockerfile
 
 

@@ -13,7 +13,7 @@
 |---|---|---|
 | Source code | The private GitHub repository (this repository); `README.md` explains every feature | Done |
 | Deployment and operations runbook | [`runbook.md`](runbook.md) | Draft 1.0 |
-| Rule catalogues | `quality/rule_catalogue.yaml` (VR-01 to VR-14), `quality/sheet_rules.yaml` (SH-01 to SH-15, SG-01 to SG-03), `quality/anomaly_catalogue.yaml` (AN-01 to AN-08), `app/behaviour_rules.yaml` (SB-01 to SB-10) | Done |
+| Rule catalogues | `backend/quality/rule_catalogue.yaml` (VR-01 to VR-14), `backend/quality/sheet_rules.yaml` (SH-01 to SH-15, SG-01 to SG-03), `backend/quality/anomaly_catalogue.yaml` (AN-01 to AN-08), `backend/app/behaviour_rules.yaml` (SB-01 to SB-10) | Done |
 | Data-governance recommendations | [`data_governance.md`](data_governance.md) | Draft 1.0 |
 | Guide for real data inside Batelco | [`real_data_guide.md`](real_data_guide.md) | Draft 1.0 |
 

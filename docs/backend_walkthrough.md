@@ -5,7 +5,7 @@
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Version** | 1.0, 14 October 2026 |
 | **Purpose** | Show the back end (where and how the data is kept) live, by following one site from the raw upload to the trusted tables and the evidence it leaves |
-| **Diagrams** | `img/system_flow.png` (the data journey), `img/database_workflow.png` (workflow and evidence tables), `img/database_core.png` (the trusted RAN data model). The two database diagrams are drawn from `app/schema.py` (`python -m tools.schema_diagram`) |
+| **Diagrams** | `img/system_flow.png` (the data journey), `img/database_workflow.png` (workflow and evidence tables), `img/database_core.png` (the trusted RAN data model). The two database diagrams are drawn from `backend/app/schema.py` (`python -m tools.schema_diagram`) |
 
 Every query here only **reads**. The one write at the end is meant to be refused.
 

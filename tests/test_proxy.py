@@ -14,8 +14,8 @@ from cryptography.x509.oid import ExtendedKeyUsageOID
 from app.make_cert import build_certificate, main as make_cert
 
 ROOT = Path(__file__).resolve().parent.parent
-NGINX = (ROOT / "nginx" / "default.conf").read_text(encoding="utf-8")
-SNIPPETS = {p.name: p.read_text(encoding="utf-8") for p in (ROOT / "nginx" / "snippets").glob("*.conf")}
+NGINX = (ROOT / "infra" / "nginx" / "default.conf").read_text(encoding="utf-8")
+SNIPPETS = {p.name: p.read_text(encoding="utf-8") for p in (ROOT / "infra" / "nginx" / "snippets").glob("*.conf")}
 
 
 def services() -> dict:
@@ -44,7 +44,7 @@ def test_tls_key_goes_only_to_the_proxy():
 
 
 def test_api_trusts_the_client_address_only_as_set_by_the_proxy():
-    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    dockerfile = (ROOT / "backend" / "Dockerfile").read_text(encoding="utf-8")
     assert '"--proxy-headers"' in dockerfile
     proxy = SNIPPETS["proxy.conf"]
     assert "proxy_set_header X-Forwarded-For $remote_addr;" in proxy      # overwritten, not appended

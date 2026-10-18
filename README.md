@@ -8,35 +8,51 @@ Senior Project (CLP), Bahrain Polytechnic, with Batelco (Beyon).
 
 ## Project structure
 
+```
+backend/      the back end: everything in the API image (api, jobs and migrate services)
+frontend/     the front end: the dashboard (its own image)
+infra/        the HTTPS proxy (Nginx settings)
+tools/        developer tools, not in any image
+tests/        automated tests
+docs/         documents and diagrams
+```
+
 | Path | Purpose |
 |------|---------|
-| `app/` | FastAPI application: API, security (sign-in, roles, encryption, seals, audit chain), scheduled jobs |
-| `quality/` | Validation rules and engine, publication gate, anomaly detectors, baseline profiler |
-| `dashboard/` | Streamlit dashboard (role-based pages that read the API with the user's token) |
-| `data_generator/` | Synthetic RAN data generator with answer keys |
-| `migrations/` | Database schema changes (Alembic) |
-| `nginx/` | The HTTPS proxy: the only way into the lab |
-| `tools/` | Security scan and evaluation report (developer tools, not in any image) |
+| `backend/app/` | FastAPI application: API, security (sign-in, roles, encryption, seals, audit chain), scheduled jobs |
+| `backend/quality/` | Validation rules and engine, publication gate, anomaly detectors, baseline profiler |
+| `backend/data_generator/` | Synthetic RAN data generator with answer keys |
+| `backend/migrations/`, `backend/alembic.ini` | Database schema changes (Alembic) |
+| `backend/Dockerfile`, `backend/requirements.txt` | Builds the API image (Python 3.12, non-root user) and its pinned packages |
+| `frontend/dashboard/` | Streamlit dashboard (role-based pages that read the API with the user's token), with its own `Dockerfile` |
+| `infra/nginx/` | The HTTPS proxy: the only way into the lab |
+| `tools/` | Security scan, evaluation report, site-sheet import and check, database diagrams |
 | `tests/` | Automated tests (pytest) |
 | `docs/` | Design, threat model, data dictionary, evaluation report, security test report, diagrams, back-end walkthrough and work log |
 | `docker-compose.yml` | Starts PostgreSQL, the API, the jobs, the dashboard and Nginx together |
-| `Dockerfile` | Builds the API image (Python 3.12, non-root user) |
+| `pyproject.toml` | Tells Python where the code lives, so every command runs from the project folder |
+| `requirements-dev.txt` | Packages for the laptop: the back end's, plus tests and security scanning |
 | `.env.example` | Template for local settings; copy it to `.env` |
 
 ## Run the lab (Windows PowerShell)
 
 ```powershell
+# 0. Once per laptop: a Python environment with the project's packages. The last line lets
+#    "python -m app...", "python -m quality..." and "python -m tools..." run from this folder.
+python -m venv .venv
+.venv\Scripts\python -m pip install -r requirements-dev.txt
+.venv\Scripts\python -m pip install -e .
 # 1. Create your local settings file (only once) and fill in every CHANGE_ME value.
 #    Generate each password and key with:  python -c "import secrets; print(secrets.token_urlsafe(48))"
 copy .env.example .env
 # 2. Turn the passwords and keys into Docker secret files (folder "secrets", ignored by Git)
-python -m app.make_secrets
+.venv\Scripts\python -m app.make_secrets
 #    and create the lab's HTTPS certificate (also in "secrets")
-python -m app.make_cert
+.venv\Scripts\python -m app.make_cert
 # 3. Start everything
 docker compose up --build
 # 4. Once it works, remove the passwords and keys from .env so only one copy remains
-python -m app.make_secrets --remove-from-env
+.venv\Scripts\python -m app.make_secrets --remove-from-env
 ```
 
 The lab is reached **only through Nginx over HTTPS** (`https://127.0.0.1:8443`; `http://127.0.0.1:8080`
@@ -57,7 +73,7 @@ Then open:
 
 Stop with `Ctrl + C`, or `docker compose down` from another terminal.
 
-**After a `git pull` that changed anything in `nginx/`**, restart the proxy so it reads the new
+**After a `git pull` that changed anything in `infra/nginx/`**, restart the proxy so it reads the new
 settings (Nginx reads them only when it starts, and `--build` does not restart it):
 
 ```powershell
@@ -108,7 +124,7 @@ role is always read from the database. Security events are written to the API lo
 ## Roles and permissions
 
 Five roles (Admin, RAN Engineer, Data Analyst, Auditor, Intern) and 23 permissions are
-defined in `app/permissions.py`, the single source of truth for the RBAC table in
+defined in `backend/app/permissions.py`, the single source of truth for the RBAC table in
 `docs/design_spec.md`. Every endpoint is protected by one dependency, `require("<permission>")`;
 anything not listed is denied (HTTP 403) and the denial is logged. `GET /auth/me` shows
 your role and permissions.
@@ -141,7 +157,7 @@ python -m data_generator.generate --sites 1000 --seed 42
 It writes CSV files to `data/` (ignored by Git): `sites`, `sectors`, `cells`, `equipment`,
 `controllers`, `transmission`, plus `ground_truth.csv`, the answer key listing every injected
 error and the validation rule that should catch it. Error rates are set in
-`data_generator/reference.py`. Use `--clean` for a dataset without errors, and `--sites 10000`
+`backend/data_generator/reference.py`. Use `--clean` for a dataset without errors, and `--sites 10000`
 for performance tests.
 
 Since 5 October each site also has **access information and landlord details** (the most common
@@ -184,7 +200,7 @@ power, sharing, media, structure, ownership) onto the six tables of the data dic
   for the data owner about fields the rules do not cover yet)
 
 ```powershell
-.venv\Scripts\pip install -r requirements.txt         # openpyxl and defusedxml, to read .xlsx safely
+.venv\Scripts\pip install -r backend/requirements.txt # openpyxl and defusedxml, to read .xlsx safely
 .venv\Scripts\python -m tools.import_site_list "C:\path\to\site_sheet.xlsx" --out data/dummy --as-of 2026-10-14
 ```
 
@@ -200,7 +216,7 @@ the rules report them instead of the import guessing. Keep the sheet and the out
 
 `tools.check_site_sheet` checks such a sheet without converting it: nothing is invented, so every
 problem it reports is the sheet's own, with the row number Excel shows. The rules
-(`quality/sheet_rules.yaml`, SH-01 to SH-15) name the sheet's own columns: mandatory fields, unique
+(`backend/quality/sheet_rules.yaml`, SH-01 to SH-15) name the sheet's own columns: mandatory fields, unique
 IDs, ID format, 3G/4G/5G IDs of one site, coordinates inside Bahrain, a site recorded twice, a site
 far from its town, values from the agreed lists, tower height, and fields that contradict each
 other. `Review` marks two fields that disagree where the data owner must say which one is right. A
@@ -239,7 +255,7 @@ at the end of the project.
 
 ## Validate the data (rules VR-01 to VR-14)
 
-The rules live in `quality/rule_catalogue.yaml` (versioned configuration, not code):
+The rules live in `backend/quality/rule_catalogue.yaml` (versioned configuration, not code):
 severity, thresholds and allowed values can be reviewed and changed there, and a
 rule can be switched off with `enabled: false`. The engine refuses to run if the
 catalogue is invalid, and records its SHA-256 fingerprint with every report.
@@ -357,7 +373,7 @@ Validation rules find values that are wrong. Anomaly detection finds changes tha
 are suspicious when an upload is compared with the trusted data: a mast that moved, a site brought
 back from decommissioning, one serial number on two units, an old file loaded again, sites that
 vanished, a tenfold capacity jump, sectors pointing the same way, or a mass change. The detectors
-and their thresholds are in `quality/anomaly_catalogue.yaml` (AN-01 to AN-08).
+and their thresholds are in `backend/quality/anomaly_catalogue.yaml` (AN-01 to AN-08).
 
 ```powershell
 # 1. Make "next month's export" with anomalies and normal changes, and score the detectors offline
@@ -398,7 +414,7 @@ administrator password.
 ## Security behaviour findings and user risk
 
 `POST /security/analyse` (Admin or Auditor; the jobs container also runs it every hour) reads the
-whole audit log and stores new findings (rules in `app/behaviour_rules.yaml`, SB-01 to SB-10).
+whole audit log and stores new findings (rules in `backend/app/behaviour_rules.yaml`, SB-01 to SB-10).
 `GET /security/findings` lists them and `GET /security/risk` ranks users by risk (Admin and
 Auditor only). Only an **Auditor** may triage a finding (`POST /security/findings/{id}/triage`,
 note required), and never one about themselves.
@@ -489,13 +505,14 @@ their ratings go into `docs/uat_results.csv` (participants as P1, P2, never by n
 ```powershell
 python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements-dev.txt
+.venv\Scripts\python -m pip install -e .
 .venv\Scripts\python -m pytest
 ```
 
 ## Security measures already in place
 
 - Passwords live only in `.env`, which Git ignores; `.env.example` holds placeholders.
-- `.dockerignore` keeps `.env` and data out of the Docker image.
+- `backend/.dockerignore` keeps `.env` and data out of the Docker image.
 - The database has no published port: it is reachable only inside the Docker network.
 - Only Nginx is published, on `127.0.0.1` and over HTTPS (TLS 1.2/1.3); the API and the database are not published.
 - The API container runs as a non-root user.
@@ -537,7 +554,7 @@ and finding in [`docs/security_test_report.md`](docs/security_test_report.md).
   who sees what, with the security control of every step.
 * [`docs/img/database_workflow.png`](docs/img/database_workflow.png) and
   [`docs/img/database_core.png`](docs/img/database_core.png): the database tables. Both are drawn from
-  `app/schema.py`, so they cannot drift from the real tables (a test fails if they do).
+  `backend/app/schema.py`, so they cannot drift from the real tables (a test fails if they do).
 * [`docs/backend_walkthrough.md`](docs/backend_walkthrough.md): read-only queries that follow one site
   from the raw upload to the trusted tables, its seal and its audit events, ending with a change the
   database refuses. For showing the back end live.

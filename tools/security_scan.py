@@ -38,8 +38,8 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent.parent
-BANDIT_TARGETS = ["app", "quality", "data_generator", "dashboard", "migrations", "tools"]
-REQUIREMENT_FILES = ["requirements.txt", "dashboard/requirements.txt", "requirements-dev.txt"]
+BANDIT_TARGETS = ["backend", "frontend", "tools"]
+REQUIREMENT_FILES = ["backend/requirements.txt", "frontend/dashboard/requirements.txt", "requirements-dev.txt"]
 SERVICES = ["api", "dashboard"]                         # jobs and migrate run the api image
 GITLEAKS_IMAGE = "zricethezav/gitleaks:v8.18.4"
 ZAP_IMAGE = "zaproxy/zap-stable:2.16.1"
