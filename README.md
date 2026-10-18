@@ -556,6 +556,9 @@ The system design (database roles, API contract, RBAC matrix and test plan) is i
 [`docs/design_spec.md`](docs/design_spec.md), the architecture diagram in
 [`docs/img/architecture.png`](docs/img/architecture.png), and the results of every security test, scan
 and finding in [`docs/security_test_report.md`](docs/security_test_report.md).
+The plan for the practical cyber-security tools recommended by the mentor (network exposure check, file
+guard, intrusion detection, link check, machine learning) is in
+[`docs/cyber_tools_plan.md`](docs/cyber_tools_plan.md).
 
 ## Diagrams and the back end
 
