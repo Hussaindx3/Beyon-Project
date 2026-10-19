@@ -19,7 +19,7 @@ def command() -> str:
     """The command Windows runs. Both paths are in quotes: an unquoted path with spaces is a
     known Windows weakness (another program could be run in its place)."""
     pythonw = Path(sys.executable).with_name("pythonw.exe")
-    return f'"{pythonw}" -m guard.window "%1"'
+    return f'"{pythonw}" -m guard.app "%1"'
 
 
 def install() -> None:
