@@ -19,7 +19,7 @@ requires-python = ">=3.12"
 
 [tool.setuptools.packages.find]
 where = ["backend", "frontend", "."]
-include = ["app*", "quality*", "data_generator*", "dashboard*", "tools*"]
+include = ["app*", "quality*", "data_generator*", "dashboard*", "tools*", "guard*"]
 
 [tool.setuptools.package-data]
 "*" = ["*.yaml"]
