@@ -19,8 +19,10 @@ from dashboard.client import Api, ApiError
 
 SITE = str(Path(__file__).with_name("site.svg"))        # the coverage plot of a three-sector site (our own file)
 LOGO = str(Path(__file__).with_name("logo.svg"))        # the same site, small, with the name, for the sidebar
+LOGO_ICON = str(Path(__file__).with_name("logo_icon.svg"))   # the site alone, dark on light: closed sidebar, phones
 ICONS = {"quality": ":material/network_check:", "anomalies": ":material/troubleshoot:",
          "security": ":material/shield_lock:", "sheets": ":material/table_view:"}   # bundled with Streamlit
+SECTIONS = {"quality": "Data", "sheets": "Data", "anomalies": "Risk", "security": "Risk"}   # menu groups
 
 st.set_page_config(page_title="RAN Data Security", page_icon=SITE, layout="wide")   # nothing loads from outside
 
@@ -33,53 +35,78 @@ def client_ip() -> str | None:
         return None
 
 
-def sign_in() -> None:
-    art, form = st.columns([1.15, 1], gap="large", vertical_alignment="center")
-    with art:
+def front_page(form_title: str):
+    """The two halves of the sign-in and password pages: the name and the form on the left, the drawing on
+    the right. On a phone the halves stack in that order, so the form comes before the drawing.
+    Returns the bordered card that holds the form."""
+    form, art = st.columns([1, 1], gap="large", vertical_alignment="center")
+    with form:
         st.title("RAN Data Security")
         st.caption("Site and equipment data for the radio access network: checked against the rules, sealed when it "
                    "is published, and every action recorded. Synthetic data only.")
-        st.image(SITE, width=360)
-    with form, st.container(border=True):
-        st.subheader("Sign in with your lab account")
-        with st.form("sign-in", border=False):
-            username = st.text_input("Username", max_chars=50)
-            password = st.text_input("Password", type="password", max_chars=128)
-            submitted = st.form_submit_button("Sign in", type="primary")
-    if not submitted:
-        return
-    api = Api(client_ip=client_ip())
-    try:
-        result = api.login(username.strip(), password)
-    except ApiError as error:
-        st.error({401: "Wrong username or password, or the account is locked.",
-                  429: "Too many attempts. Wait a minute and try again."}.get(error.status, error.detail))
-        return
+        card = st.container(border=True)
+        card.subheader(form_title)
+    with art:
+        st.image(SITE, width=420)
+    return card
+
+
+def sign_in() -> None:
+    card = front_page("Sign in")
+    with card:
+        st.caption("Use your lab account. Five wrong attempts lock the account for 15 minutes.")
+        with st.form("sign-in", border=False, enter_to_submit=True):
+            username = st.text_input("Username", max_chars=50, autocomplete="username", icon=":material/person:",
+                                     placeholder="for example eng3")
+            password = st.text_input("Password", type="password", max_chars=128, autocomplete="current-password",
+                                     icon=":material/lock:")
+            submitted = st.form_submit_button("Sign in", type="primary", icon=":material/login:", width="stretch")
+        if not submitted:
+            return
+        if not username.strip() or not password:
+            st.error("Enter both your username and your password.", icon=":material/error:")
+            return
+        api = Api(client_ip=client_ip())
+        try:
+            with st.spinner("Signing in…"):
+                result = api.login(username.strip(), password)
+        except ApiError as error:
+            st.error({401: "Wrong username or password, or the account is locked.",
+                      429: "Too many attempts. Wait a minute and try again."}.get(error.status, error.detail),
+                     icon=":material/error:")
+            return
     st.session_state["api"] = api
     st.session_state["must_change"] = result.get("password_change_required", False)
     st.rerun()
 
 
 def change_password() -> None:
-    st.title("Choose your own password")
-    st.info("You signed in with a temporary password. Choose your own (15 characters or more) before anything else.")
-    with st.form("change-password"):
-        current = st.text_input("Temporary password", type="password", max_chars=128)
-        new = st.text_input("New password", type="password", max_chars=128)
-        again = st.text_input("New password again", type="password", max_chars=128)
-        submitted = st.form_submit_button("Change password")
-    if not submitted:
-        return
-    if new != again:
-        st.error("The two new passwords are different.")
-        return
-    try:
-        st.session_state["api"].change_password(current, new)
-    except ApiError as error:
-        st.error(error.detail)
-        return
+    card = front_page("Choose your own password")
+    with card:
+        st.info("You signed in with a temporary password. Choose your own before anything else.",
+                icon=":material/key:")
+        with st.form("change-password", border=False):
+            current = st.text_input("Temporary password", type="password", max_chars=128,
+                                    autocomplete="current-password")
+            new = st.text_input("New password", type="password", max_chars=128, autocomplete="new-password",
+                                help="15 to 128 characters, not a common password, and without your username.")
+            again = st.text_input("New password again", type="password", max_chars=128, autocomplete="new-password")
+            submitted = st.form_submit_button("Change password", type="primary", icon=":material/key:",
+                                              width="stretch")
+        st.button("Sign out", on_click=sign_out, type="tertiary", icon=":material/logout:")
+        if not submitted:
+            return
+        if new != again:
+            st.error("The two new passwords are different.", icon=":material/error:")
+            return
+        try:
+            with st.spinner("Changing the password…"):
+                st.session_state["api"].change_password(current, new)
+        except ApiError as error:
+            st.error(error.detail, icon=":material/error:")
+            return
     st.session_state.clear()                       # every older session ended; sign in again
-    st.success("Password changed. Please sign in again with your new password.")
+    st.success("Password changed. Sign in again with your new password.", icon=":material/check_circle:")
 
 
 def sign_out() -> None:
@@ -87,27 +114,37 @@ def sign_out() -> None:
     st.session_state.clear()
 
 
+def only(page) -> None:
+    """Show one page and no menu: before sign-in, and until a temporary password is changed. (Without this the
+    menu of the last signed-in user stayed in the sidebar after Sign out; its pages showed nothing, but the
+    menu itself should go.)"""
+    st.navigation([st.Page(page, title="Sign in", url_path="sign-in", default=True)], position="hidden").run()
+
+
 def main() -> None:
     if "api" not in st.session_state:
-        sign_in()
+        only(sign_in)
         return
     if st.session_state.get("must_change"):
-        change_password()
+        only(change_password)
         return
     api = st.session_state["api"]
-    st.logo(LOGO, size="large")
+    st.logo(LOGO, size="large", icon_image=LOGO_ICON)
     with st.sidebar:
-        st.markdown(f"**{api.me.get('username', '')}**")
-        st.caption(api.me.get("role", ""))
-        st.button("Sign out", on_click=sign_out, icon=":material/logout:")
+        st.text(api.me.get("username", ""))                   # plain text: a name is never read as markdown
+        st.badge(api.me.get("role", ""), icon=":material/badge:", color="blue")
+        st.button("Sign out", on_click=sign_out, type="tertiary", icon=":material/logout:",
+                  help="Ends this session; the token is revoked at once.")
     functions = {"quality": views.quality_page, "anomalies": views.anomalies_page, "security": views.security_page,
                  "sheets": views.sheet_page}
-    pages = [st.Page(functions[key], title=logic.PAGES[key][0], url_path=key, icon=ICONS[key])
-             for key in logic.pages_for(api.me.get("permissions"))]
-    if not pages:
-        st.info("Your role has no dashboard pages.")
+    sections = {}
+    for key in logic.pages_for(api.me.get("permissions")):
+        page = st.Page(functions[key], title=logic.PAGES[key][0], url_path=key, icon=ICONS[key])
+        sections.setdefault(SECTIONS[key], []).append(page)
+    if not sections:
+        st.info("Your role has no dashboard pages.", icon=":material/info:")
         return
-    st.navigation(pages).run()
+    st.navigation(sections).run()
 
 
 main()
