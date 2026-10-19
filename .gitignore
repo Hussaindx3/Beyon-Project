@@ -33,3 +33,6 @@ Thumbs.db
 
 # Reports written by the security scan (ZAP)
 reports/
+
+# Heading font of the dashboard: FIFA's, all rights reserved, so it stays on the lab laptop only
+frontend/dashboard/static/*.ttf

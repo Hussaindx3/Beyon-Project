@@ -8,7 +8,7 @@ port = 8501
 enableCORS = true               # only this site may call the dashboard
 enableXsrfProtection = true     # forms and uploads need a matching XSRF cookie
 maxUploadSize = 20              # MB, only "Check a sheet": the file goes straight to the API, which checks it
-enableStaticServing = false
+enableStaticServing = true      # serves only dashboard/static/: the heading font (see static/README.md)
 showEmailPrompt = false
 
 [browser]
@@ -22,30 +22,60 @@ disableDataExport = true        # no "download as CSV" on tables: exports come f
 [runner]
 magicEnabled = false            # only what the code shows explicitly is displayed
 
-# Look: ink blue for text and the sidebar, Gulf teal for buttons, filters and chart series, and fixed
-# status colours (red High, amber Medium, green Low, violet Review) that always come with the level written.
+# Design tokens: every colour, size and radius of the dashboard is set here, nowhere else.
+# Colours: ink blue for text and the sidebar, Gulf teal for actions and chart series, soft cool greys for
+# surfaces, and fixed status colours (red High, amber Medium, green Low, violet Review) that always come
+# with the level written. Every text colour meets WCAG 2.2 AA (4.5:1) on the surface it is used on.
+# Type: headings in Qatar2022 Heavy (lab laptop only, see static/README.md; else the normal font), text in
+# Streamlit's own Source Sans; one scale of six heading sizes (about 1.25 apart).
 [theme]
 base = "light"                  # the chart colours are validated against the light surface
-primaryColor = "#0b7a8c"        # teal for buttons and filters: red means "High" on this dashboard
-backgroundColor = "#f5f7f8"
-secondaryBackgroundColor = "#e9eef1"
-textColor = "#12293b"
+primaryColor = "#0b7a8c"        # teal for the main action and filters: red means "High" on this dashboard
+backgroundColor = "#f6f8f9"     # page
+secondaryBackgroundColor = "#edf1f3"   # inputs, tabs, code
+textColor = "#12293b"           # 14.0:1 on the page; the lowest text pair (teal on the page) is 4.7:1
 linkColor = "#08606e"
-borderColor = "#d5dde2"
-dataframeBorderColor = "#e3e8eb"
-dataframeHeaderBackgroundColor = "#eef2f4"
+linkUnderline = false
+borderColor = "#dce3e7"         # soft outlines for tiles, panels and fields
+dataframeBorderColor = "#e6ebee"
+dataframeHeaderBackgroundColor = "#f0f4f6"
+dataframeHeaderTextColor = "#3d4f5c"
 showWidgetBorder = true
-baseRadius = "0.5rem"
+baseRadius = "0.625rem"
 buttonRadius = "0.5rem"
-headingFontWeights = [700, 650, 600, 600, 600, 600]
+baseFontSize = 15
+headingFont = "Qatar2022, sans-serif"
+headingFontSizes = ["2.125rem", "1.625rem", "1.25rem", "1.0625rem", "0.9375rem", "0.875rem"]
+headingFontWeights = [900, 900, 900, 900, 900, 900]   # the only weight the heading font has
+metricValueFontSize = "1.875rem"
 metricValueFontWeight = 600
 chartCategoricalColors = ["#0b7a8c", "#6b5fb5", "#c98a04", "#2f8a4c", "#c2362b", "#4a5a68"]
 redColor = "#c2362b"
+redBackgroundColor = "#fbeceb"
+redTextColor = "#9b2a21"
 orangeColor = "#c98a04"
+orangeBackgroundColor = "#fdf4df"
+orangeTextColor = "#7a5300"
 yellowColor = "#c98a04"
+yellowBackgroundColor = "#fdf4df"
+yellowTextColor = "#7a5300"
 greenColor = "#2f8a4c"
+greenBackgroundColor = "#e8f4ec"
+greenTextColor = "#1f6236"
 blueColor = "#0b7a8c"
+blueBackgroundColor = "#e3f1f3"
+blueTextColor = "#08606e"
 violetColor = "#6b5fb5"
+violetBackgroundColor = "#efedf8"
+violetTextColor = "#51468f"
+grayColor = "#7b8894"
+grayBackgroundColor = "#edf1f3"
+grayTextColor = "#4a5a68"
+
+[[theme.fontFaces]]
+family = "Qatar2022"
+url = "app/static/qatar2022-heavy.ttf"
+weight = 900
 
 [theme.sidebar]
 backgroundColor = "#12293b"
