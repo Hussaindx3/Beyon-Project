@@ -6,7 +6,7 @@
 | **Version** | 1.0, 18 October 2026 |
 | **Source** | Recommendation of the industry mentor, Mr Mohammed Shehzad (October 2026); tools approved by him on 18 October 2026 |
 | **Decision** | DC-25 in `design_spec.md` (section 9) |
-| **Status** | Phase 0 (set-up) done; Phase 1 starts 19 October |
+| **Status** | Phase 0 (set-up) done. The core of all five phases is planned for one week (19 to 26 October); the extensions follow until 12 November (section 6) |
 
 ## 1. What the mentor asked
 
@@ -56,7 +56,7 @@ The link check (phase 4) needs no new tool: it is written in Python.
 
 ## 4. Phases
 
-### Phase 1: network exposure check (Nmap, Wireshark), 19 to 23 October
+### Phase 1: network exposure check (Nmap, Wireshark), 19 to 20 October
 
 **Goal:** show with network tools what the design claims (SR-08, DC-12, T-06): only the proxy is reachable, and
 nothing readable crosses the network.
@@ -72,7 +72,7 @@ nothing readable crosses the network.
 
 **Evidence:** Nmap reports and screenshots in `docs/evidence/`; captures in `data/captures/` (outside Git).
 
-### Phase 2: file guard, scan before opening, 25 October to 5 November
+### Phase 2: file guard, scan before opening, 20 to 22 October
 
 **Goal:** no uploaded file is opened by the system before it has been scanned (mentor's point 1; T-11, SR-10).
 Applies to the two upload points, `POST /datasets/upload` and `POST /sheets/check`, and to the laptop tools that
@@ -98,7 +98,7 @@ in memory inside the container.
 **Open design questions:** how ClamAV gets new signatures (a newer pinned image, or `freshclam` on a network
 with internet access), and the memory limit of the `av` container (measured in this phase).
 
-### Phase 3: intrusion detection (Suricata), 8 to 12 November
+### Phase 3: intrusion detection (Suricata), 23 to 24 October
 
 **Goal:** alerts from the network appear next to the alerts from the audit log, so one page shows both (a small
 SIEM view).
@@ -112,7 +112,7 @@ SIEM view).
    short time, requests to `/docs` or `/openapi.json`, scanning of many paths.
 4. **Into the dashboard:** Suricata's `eve.json` alerts are imported as security findings (source `ids`).
 
-### Phase 4: link check, 15 to 19 November
+### Phase 4: link check, 25 October
 
 **Goal:** a link found in the data is checked before anyone opens it (mentor's point 1).
 
@@ -125,7 +125,7 @@ SIEM view).
   downloaded by hand and versioned.
 * **Verdict:** allow, warn or block; logged in the audit chain; shown in the sheet report.
 
-### Phase 5: machine learning (scikit-learn), 22 to 26 November, if time allows
+### Phase 5: machine learning (scikit-learn), 26 October
 
 **Goal:** compare a learned detector with the hand-written rules (AN-01..08, SB-01..10).
 
@@ -149,21 +149,35 @@ New threats for `threat_model.md`, added as each phase is built: T-44 malicious 
 dangerous or look-alike link, T-46 unexpected exposed service, T-47 network attack not visible in the
 application logs.
 
-## 6. Timeline with the other deadlines
+## 6. Timeline: the core in one week, the extensions after
+
+The aim is to finish the **core** of every phase in one week: it works, it is tested and its evidence is saved.
+The **extensions** make it complete and are done in the following weeks. If the week runs late, phase 5 moves
+first, because the rules remain the control of record.
+
+| Phase | Core (19 to 26 October) | Extension (27 October to 12 November) |
+|---|---|---|
+| 1 | Steps 1.1 to 1.5: Nmap scans, Wireshark captures, evidence | 1.6 the repeatable exposure check |
+| 2 | ClamAV, oletools and YARA in front of both upload points; blocked files refused and logged; tests with EICAR, the harmless macro and the dummy sheet | Quarantine volume, dashboard alert, the "Scan and open" helper, signature updates, memory measurement |
+| 3 | Suricata on the phase 1 captures with the ET Open rules and the student's own rules | The lab-only live profile; alerts imported as security findings on the dashboard |
+| 4 | The link checks (schemes, IP addresses, look-alikes, `@`, length) with tests, used by the sheet check | Local block list; the laptop helper for links |
+| 5 | Isolation Forest on behaviour features with a fixed seed; comparison with the rules on the seeded scenarios | Result written into `evaluation.md` |
+| All | | SR-17 to SR-19, EM-12 to EM-14 and T-44 to T-47 written into the threat model, the security test report and the evaluation |
 
 | Date | Item |
 |---|---|
 | 18 Oct | Phase 0: approval and set-up (done) |
-| 20 Oct | Thesis Chapter 1 |
-| 19 to 23 Oct | Phase 1 |
-| 22 Oct | Meeting with Ms Narjis (back end) |
-| 25 Oct to 5 Nov | Phase 2 |
+| 19 Oct | Phase 1 |
+| 20 Oct | Thesis Chapter 1; phase 2 starts (the `av` container and its client) |
+| 21 Oct | Phase 2: oletools, YARA, the verdict and its audit event |
+| 22 Oct | Meeting with Ms Narjis (back end); phase 2 tests |
+| 23 to 24 Oct | Phase 3 (Friday and Saturday; a rest weekend moves the rest of the week by two days) |
+| 25 Oct | Phase 4 |
+| 26 Oct | Phase 5 |
+| 27 Oct to 12 Nov | Extensions |
 | 31 Oct | Reflection 3 |
 | about 1 Nov | Usability session (EM-11) |
-| 8 to 12 Nov | Phase 3 |
 | 14 Nov | Reflection 4 |
-| 15 to 19 Nov | Phase 4 |
-| 22 to 26 Nov | Phase 5 (if time allows); feature freeze 26 Nov |
 | 28 Nov | Reflection 5 |
 | 1 to 5 Dec | Employability skills |
 | 19 Dec | Thesis |
