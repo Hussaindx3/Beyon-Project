@@ -4,6 +4,8 @@ installer runs.
     RAN Guard.exe <file>          scan the file and show the window
     RAN Guard.exe --install       add the right-click entry and the file types (installer)
     RAN Guard.exe --uninstall     remove everything again (uninstaller)
+    RAN Guard.exe --connect <server> <token-file> <certificate-file>
+                                  send blocked files to the framework's dashboard (guard/report.py)
     RAN Guard.exe                 short help, with a button to the Default apps settings
 
 pythonw and the built program have no console, so every error would be invisible. Every start and
@@ -72,6 +74,17 @@ def main() -> None:
                 shell.uninstall()
                 assoc.uninstall_all()
             log(f"done {args[0]}")
+        elif len(args) == 4 and args[0] == "--connect":
+            from guard.report import connect
+            try:
+                connect(args[1], Path(args[2]), Path(args[3]))
+            except (ValueError, OSError) as problem:           # a wrong file or address: say what to fix
+                log(f"connect_failed {type(problem).__name__}")
+                message(f"RAN Guard is not connected.\n\n{problem}", MB_ICONERROR)
+                return
+            log(f"connected server={args[1]}")
+            message(f"RAN Guard now reports blocked files to {args[1]}.\n\n"
+                    "Delete the device token file now: RAN Guard keeps its own encrypted copy.", MB_ICONINFO)
         elif not args:
             if message(HELP, MB_ICONINFO | MB_YESNO) == IDYES:
                 os.startfile("ms-settings:defaultapps")            # nosec B606 - fixed settings page
