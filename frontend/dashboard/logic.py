@@ -4,6 +4,7 @@ Which pages a user sees follows the permissions the API reports for them; this i
 only about not showing empty pages. The API itself refuses anything the role may
 not read, so hiding a page is never the protection.
 """
+import re
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
@@ -21,6 +22,7 @@ PAGES = {
     "anomalies": ("Anomalies and site risk", "anomalies:read"),
     "security": ("Security", "dashboard:security"),
     "sheets": ("Check a sheet", "datasets:upload"),
+    "guard": ("Blocked files", "audit:read"),
 }
 SEVERITIES = ("High", "Medium", "Low", "Review")            # of the sheet rules (quality/sheet_rules.yaml)
 
@@ -114,6 +116,55 @@ def security_view(api) -> dict:
     if api.can("integrity:read_alerts"):
         data["checks"] = api.get("/integrity/checks", limit=10)
     return data
+
+
+# RAN Guard reports (DC-26): the API stores each one as an audit event whose message is key=value pairs
+GUARD_EVENTS = {"guard_file_blocked": "BLOCKED", "guard_file_warning": "WARNING"}
+GUARD_REASONS = {"macros": "Macros (not allowed)", "disguised_program": "Program disguised as a document",
+                 "damaged_office": "Damaged Office file", "malware": "Malware (Windows Defender)",
+                 "antivirus_unavailable": "Antivirus could not scan", "program": "Windows program", "other": "Other"}
+FINGERPRINT_SHOWN = 12                                      # characters of the SHA-256 shown in the table
+FIELD = re.compile(r"(?:^| )([a-z0-9_]+)=(\S*)")
+
+
+def message_fields(message: str) -> dict:
+    """The key=value pairs of an audit message (the first word is the event type, not a field)."""
+    return dict(FIELD.findall(message or ""))
+
+
+def guard_report(event: dict) -> dict:
+    """One table row from a guard_file_blocked or guard_file_warning event. Unknown reason codes are shown
+    as they are (still neutralised by rows()); the file name is never in the message, so it cannot be shown."""
+    fields = message_fields(event["message"])
+    reasons = [code for code in fields.get("reasons", "").split(",") if code]
+    return {"event_id": event["event_id"], "occurred_at": event["occurred_at"], "computer": fields.get("device", ""),
+            "verdict": GUARD_EVENTS.get(event["event_type"], ""), "real_type": fields.get("kind", ""),
+            "extension": "" if fields.get("ext") in (None, "-") else fields["ext"],
+            "reasons": "; ".join(GUARD_REASONS.get(code, code) for code in reasons),
+            "fingerprint": fields.get("sha256", "")}
+
+
+def short_fingerprint(value) -> str:
+    text = str(value or "")
+    return text if len(text) <= FINGERPRINT_SHOWN else text[:FINGERPRINT_SHOWN] + "…"
+
+
+def guard_view(api, now: datetime | None = None) -> dict:
+    """The "Blocked files" page: every RAN Guard report, newest first, and three counts. "Today" is the Bahrain
+    calendar day; the 7 days end now; "computers" counts every computer that sent a report of either kind."""
+    events = [e for event_type in GUARD_EVENTS for e in all_pages(api, "/audit/events", event_type=event_type)]
+    reports = sorted((guard_report(e) for e in events), key=lambda r: r["event_id"], reverse=True)
+    now = (now or datetime.now(timezone.utc)).astimezone(BAHRAIN)
+
+    def moment(report):
+        value = datetime.fromisoformat(str(report["occurred_at"]).replace("Z", "+00:00"))
+        return (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).astimezone(BAHRAIN)
+
+    blocked = [moment(r) for r in reports if r["verdict"] == "BLOCKED"]
+    return {"reports": reports,
+            "blocked_today": sum(1 for m in blocked if m.date() == now.date()),
+            "blocked_week": sum(1 for m in blocked if m > now - timedelta(days=7)),
+            "computers": len({r["computer"] for r in reports if r["computer"]})}
 
 
 def sheet_view(result: dict) -> dict:
