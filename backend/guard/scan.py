@@ -8,6 +8,7 @@ from pathlib import Path
 
 from guard.identify import real_type, sha256_of
 from guard.antivirus import scan_with_defender
+from guard.content import check_content
 from guard.macros import check_macros
 from guard.report import report_async
 
@@ -73,7 +74,19 @@ def scan_file(path: Path) -> ScanReport:
         else:
             report.checks.append(Check("Macros", "ok", "None"))
 
-    # 3. Antivirus (Windows Defender), for every file type
+    # 3. Content rules (YARA, guard/rules): risky parts that are not macros, inside ZIP packages
+    if kind == "zip":
+        content = check_content(path)
+        for hit in content.hits:
+            report.checks.append(Check("Content rules", hit.severity, hit.description, hit.code))
+        if content.unchecked:
+            report.checks.append(Check("Content rules", "block",
+                                       "Could not be fully checked: too large to unpack safely, damaged, "
+                                       "or protected by a password", "content_unchecked"))
+        if not content.hits and not content.unchecked:
+            report.checks.append(Check("Content rules", "ok", f"Nothing found ({content.rule_count} rules)"))
+
+    # 4. Antivirus (Windows Defender), for every file type
     av = scan_with_defender(path)
     if av.status == "threat":
         report.checks.append(Check("Antivirus", "block", av.detail, "malware"))
@@ -82,6 +95,6 @@ def scan_file(path: Path) -> ScanReport:
     else:
         report.checks.append(Check("Antivirus", "ok", av.detail))
 
-    # 4. Tell the framework about blocked and suspicious files (in the background, if connected)
+    # 5. Tell the framework about blocked and suspicious files (in the background, if connected)
     report_async(report)
     return report
