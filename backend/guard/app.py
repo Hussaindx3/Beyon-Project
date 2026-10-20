@@ -24,6 +24,7 @@ from guard.entry import resource
 
 LOG = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "RANGuard" / "guard.log"
 MB_ICONERROR, MB_ICONINFO, MB_YESNO, IDYES = 0x10, 0x40, 0x04, 6
+DEFAULT_APPS = "ms-settings:defaultapps"          # Settings > Apps > Default apps
 HELP = ("RAN Guard scans files before they open.\n\n"
         "Right-click any file and choose \"Scan with RAN Guard\".\n"
         "To scan Office, PDF and ZIP files on every double-click, turn RAN Guard on in "
@@ -87,7 +88,8 @@ def main() -> None:
                     "Delete the device token file now: RAN Guard keeps its own encrypted copy.", MB_ICONINFO)
         elif not args:
             if message(HELP, MB_ICONINFO | MB_YESNO) == IDYES:
-                os.startfile("ms-settings:defaultapps")            # nosec B606 - fixed settings page
+                # A fixed address of a Windows settings page, not a program (Bandit B606 reviewed 20 Oct)
+                os.startfile(DEFAULT_APPS)  # nosec B606
         else:
             use_our_icon()
             import guard.window as window      # a plain import, so the build tool packs it in
