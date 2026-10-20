@@ -49,7 +49,9 @@ PERMISSIONS: dict[str, frozenset] = {
 
 # Routes anyone may call without signing in. Every other route must require a
 # signed-in user, and (except the user's own session routes) a permission.
-PUBLIC_ROUTES = frozenset({"/health", "/health/db", "/auth/login"})
+# "/guard/reports" needs no signed-in user: RAN Guard computers send a device token instead, which
+# app/guard_reports.py checks (a token for its own audience that only allows reports).
+PUBLIC_ROUTES = frozenset({"/health", "/health/db", "/auth/login", "/guard/reports"})
 SESSION_ROUTES = frozenset({"/auth/me", "/auth/logout", "/auth/change-password"})
 
 
