@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from guard.identify import real_type, sha256_of
+from guard.antivirus import scan_with_defender
 from guard.macros import check_macros
 
 PROGRAM_NAMES = {".exe", ".dll"}      # a program is expected to carry one of these names
@@ -67,4 +68,13 @@ def scan_file(path: Path) -> ScanReport:
                                        f"Contains macros, not allowed by company policy. {why}"))
         else:
             report.checks.append(Check("Macros", "ok", "None"))
+
+    # 3. Antivirus (Windows Defender), for every file type
+    av = scan_with_defender(path)
+    if av.status == "threat":
+        report.checks.append(Check("Antivirus", "block", av.detail))
+    elif av.status == "unavailable":
+        report.checks.append(Check("Antivirus", "warn", av.detail))
+    else:
+        report.checks.append(Check("Antivirus", "ok", av.detail))
     return report
