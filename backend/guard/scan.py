@@ -9,6 +9,7 @@ from pathlib import Path
 from guard.identify import real_type, sha256_of
 from guard.antivirus import scan_with_defender
 from guard.macros import check_macros
+from guard.report import report_async
 
 PROGRAM_NAMES = {".exe", ".dll"}      # a program is expected to carry one of these names
 TYPE_NAMES = {
@@ -23,6 +24,7 @@ class Check:
     name: str          # what was checked
     status: str        # "ok", "warn" or "block"
     detail: str        # the result in plain words
+    code: str = ""     # reason code sent to the framework (app/guard_reports.py), never free text
 
 
 @dataclass
@@ -49,10 +51,11 @@ def scan_file(path: Path) -> ScanReport:
     # 1. What the file really is, against what its name says
     if kind == "exe" and path.suffix.lower() not in PROGRAM_NAMES:
         report.checks.append(Check("Real type", "block",
-                                   f"A Windows program disguised as '{path.suffix or 'no extension'}'"))
+                                   f"A Windows program disguised as '{path.suffix or 'no extension'}'",
+                                   "disguised_program"))
     elif kind == "exe":
         report.checks.append(Check("Real type", "warn",
-                                   "A Windows program: run it only if you trust where it came from"))
+                                   "A Windows program: run it only if you trust where it came from", "program"))
     else:
         report.checks.append(Check("Real type", "ok", TYPE_NAMES.get(kind, kind)))
 
@@ -61,20 +64,24 @@ def scan_file(path: Path) -> ScanReport:
         macros = check_macros(path)
         if macros.unreadable:
             report.checks.append(Check("Macros", "block",
-                                       "The Office file is damaged and could not be checked safely"))
+                                       "The Office file is damaged and could not be checked safely",
+                                       "damaged_office"))
         elif macros.has_macros:
             why = "; ".join(macros.reasons) or "it does not start by itself"
             report.checks.append(Check("Macros", "block",
-                                       f"Contains macros, not allowed by company policy. {why}"))
+                                       f"Contains macros, not allowed by company policy. {why}", "macros"))
         else:
             report.checks.append(Check("Macros", "ok", "None"))
 
     # 3. Antivirus (Windows Defender), for every file type
     av = scan_with_defender(path)
     if av.status == "threat":
-        report.checks.append(Check("Antivirus", "block", av.detail))
+        report.checks.append(Check("Antivirus", "block", av.detail, "malware"))
     elif av.status == "unavailable":
-        report.checks.append(Check("Antivirus", "warn", av.detail))
+        report.checks.append(Check("Antivirus", "warn", av.detail, "antivirus_unavailable"))
     else:
         report.checks.append(Check("Antivirus", "ok", av.detail))
+
+    # 4. Tell the framework about blocked and suspicious files (in the background, if connected)
+    report_async(report)
     return report
