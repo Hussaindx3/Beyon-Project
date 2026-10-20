@@ -9,22 +9,18 @@ rights are needed, nothing changes for other users, and uninstall leaves nothing
 import contextlib
 import sys
 import winreg
-from pathlib import Path
+
+from guard.entry import command, icon_value
 
 KEY = r"Software\Classes\*\shell\RANGuard"
 LABEL = "Scan with RAN Guard"
 
 
-def command() -> str:
-    """The command Windows runs. Both paths are in quotes: an unquoted path with spaces is a
-    known Windows weakness (another program could be run in its place)."""
-    pythonw = Path(sys.executable).with_name("pythonw.exe")
-    return f'"{pythonw}" -m guard.app "%1"'
-
-
 def install() -> None:
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, KEY) as key:
         winreg.SetValueEx(key, "", 0, winreg.REG_SZ, LABEL)
+        if icon_value():
+            winreg.SetValueEx(key, "Icon", 0, winreg.REG_SZ, icon_value())
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, KEY + r"\command") as key:
         winreg.SetValueEx(key, "", 0, winreg.REG_SZ, command())
     print(f'Added "{LABEL}" to the right-click menu.')
