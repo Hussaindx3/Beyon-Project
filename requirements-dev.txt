@@ -9,4 +9,5 @@ bandit==1.9.4
 pip-audit==2.10.1
 # RAN Guard desktop tool (backend\guard) and its build (packaging\build_exe.bat)
 oletools==0.60.2
+yara-python==4.5.4
 pyinstaller==6.22.3

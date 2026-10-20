@@ -54,7 +54,10 @@ DEVICE_NAME = re.compile(DEVICE_PATTERN)
 
 Kind = Literal["zip", "ole", "exe", "pdf", "png", "text", "empty", "unknown"]
 Reason = Literal["disguised_program", "program", "macros", "damaged_office", "malware",
-                 "antivirus_unavailable", "other"]
+                 "antivirus_unavailable", "other",
+                 # content rules (backend/guard/rules/workbook.yar)
+                 "excel4_macros", "dde_link", "unc_link", "external_link", "embedded_object", "activex",
+                 "content_unchecked"]
 
 
 class DeviceIn(BaseModel):

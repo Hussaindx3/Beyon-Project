@@ -15,7 +15,9 @@ session is closed at once. Security behaviour:
 * a report holds the fingerprint, the real type, the extension, the verdict and reason codes, never
   the file name or its content;
 * when the server cannot be reached, reports wait in an outbox and are sent with the next report;
-  reporting never delays or blocks the scan window.
+  reporting never delays or blocks the scan window;
+* a report the server refuses for good (400 or 422: not valid for this server version) is dropped
+  and counted in the log, so it cannot block every later report in the outbox ("poison message").
 """
 import ctypes
 import getpass
@@ -36,6 +38,7 @@ SERVER_FILE, TOKEN_FILE, CERT_FILE, OUTBOX = (HOME / "server.json", HOME / "devi
                                               HOME / "server.pem", HOME / "outbox.jsonl")
 TIMEOUT = 5                     # seconds per request
 OUTBOX_MAX = 500                # oldest reports are dropped beyond this
+REFUSED_FOR_GOOD = {400, 422}   # the request itself is wrong: sending it again cannot succeed
 EXTENSION = re.compile(r"^\.[a-z0-9]{1,10}$")
 TOKEN = re.compile(r"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")      # a signed token (JWT)
 
@@ -157,16 +160,22 @@ def _send_all(new: dict) -> None:
     waiting = []
     if OUTBOX.exists():
         waiting = [json.loads(line) for line in OUTBOX.read_text(encoding="utf-8").splitlines() if line.strip()]
-    queue, unsent = waiting + [new], []
+    queue, unsent, dropped = waiting + [new], [], 0
     for index, body in enumerate(queue):
         try:
             _post(body)
-        except Exception:                      # offline, server down, refused: keep it for next time
+        except urllib.error.HTTPError as error:
+            if error.code in REFUSED_FOR_GOOD:
+                dropped += 1                   # sending it again would fail again: drop it, keep going
+                continue
+            unsent = queue[index:]             # signed out, rate limit, server error: try again later
+            break
+        except Exception:                      # offline or server down: keep it for next time
             unsent = queue[index:]
             break
     OUTBOX.write_text("".join(json.dumps(b) + "\n" for b in unsent[-OUTBOX_MAX:]), encoding="utf-8")
     from guard.app import log                  # late import: app imports this module indirectly
-    log(f"report sent={len(queue) - len(unsent)} waiting={len(unsent)}")
+    log(f"report sent={len(queue) - len(unsent) - dropped} waiting={len(unsent)} dropped={dropped}")
 
 
 def report_async(report) -> None:

@@ -122,7 +122,12 @@ def security_view(api) -> dict:
 GUARD_EVENTS = {"guard_file_blocked": "BLOCKED", "guard_file_warning": "WARNING"}
 GUARD_REASONS = {"macros": "Macros (not allowed)", "disguised_program": "Program disguised as a document",
                  "damaged_office": "Damaged Office file", "malware": "Malware (Windows Defender)",
-                 "antivirus_unavailable": "Antivirus could not scan", "program": "Windows program", "other": "Other"}
+                 "antivirus_unavailable": "Antivirus could not scan", "program": "Windows program", "other": "Other",
+                 # content rules (backend/guard/rules/workbook.yar)
+                 "excel4_macros": "Excel 4.0 macro sheet", "dde_link": "DDE link",
+                 "unc_link": "Link to a network share", "external_link": "Link to another workbook",
+                 "embedded_object": "Embedded object", "activex": "ActiveX control",
+                 "content_unchecked": "Could not be fully checked"}
 FINGERPRINT_SHOWN = 12                                      # characters of the SHA-256 shown in the table
 FIELD = re.compile(r"(?:^| )([a-z0-9_]+)=(\S*)")
 

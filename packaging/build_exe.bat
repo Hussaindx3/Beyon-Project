@@ -6,6 +6,7 @@ set ROOT=%CD%
 .venv\Scripts\python -m PyInstaller --noconfirm --clean --windowed --name "RAN Guard" ^
   --icon "%ROOT%\backend\guard\ran_guard.ico" ^
   --add-data "%ROOT%\backend\guard\ran_guard.ico;." ^
+  --add-data "%ROOT%\backend\guard\rules;rules" --hidden-import yara ^
   --version-file "%ROOT%\packaging\version_info.txt" ^
   --paths "%ROOT%\backend" --collect-submodules oletools --collect-data oletools ^
   --distpath "%ROOT%\build\dist" --workpath "%ROOT%\build\work" --specpath "%ROOT%\build" ^
