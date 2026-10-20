@@ -69,12 +69,14 @@ def _context(cert_file: Path) -> ssl.SSLContext:
     return context
 
 
-def _call(url: str, body: dict | None, context: ssl.SSLContext, token: str = "") -> dict:
+# An empty default means "no token yet" (the sign-in call), not a password (Bandit B107 reviewed 20 Oct)
+def _call(url: str, body: dict | None, context: ssl.SSLContext, token: str = "") -> dict:  # nosec B107
     headers = {"Content-Type": "application/json"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     request = urllib.request.Request(url, data=json.dumps(body or {}).encode(), method="POST", headers=headers)
-    with urllib.request.urlopen(request, timeout=TIMEOUT, context=context) as response:  # nosec B310 - https only
+    # Only https:// addresses get here (check_server), and only to the pinned server (Bandit B310 reviewed 20 Oct)
+    with urllib.request.urlopen(request, timeout=TIMEOUT, context=context) as response:  # nosec B310
         raw = response.read()
     return json.loads(raw) if raw else {}
 
@@ -188,5 +190,6 @@ if __name__ == "__main__":
         print(f"Not enrolled: {problem}")
         sys.exit(1)
     finally:
-        secret = ""
+        # Forgets the typed password, it is not a password itself (Bandit B105 reviewed 20 Oct)
+        secret = ""  # nosec B105
     print(f"Enrolled as {name}. Blocked and suspicious files are now reported to {sys.argv[2]}.")

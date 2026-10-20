@@ -2,8 +2,10 @@
 installer runs.
 
     RAN Guard.exe <file>          scan the file and show the window
-    RAN Guard.exe --install       add the right-click entry and the file types (installer)
+    RAN Guard.exe --install       add the right-click entry, the file types and the Downloads
+                                  watcher at sign-in (installer)
     RAN Guard.exe --uninstall     remove everything again (uninstaller)
+    RAN Guard.exe --watch         watch the Downloads folder (started at sign-in, guard/watch.py)
     RAN Guard.exe --connect <server> <token-file> <certificate-file>
                                   send blocked files to the framework's dashboard (guard/report.py)
     RAN Guard.exe                 short help, with a button to the Default apps settings
@@ -24,6 +26,7 @@ from guard.entry import resource
 
 LOG = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "RANGuard" / "guard.log"
 MB_ICONERROR, MB_ICONINFO, MB_YESNO, IDYES = 0x10, 0x40, 0x04, 6
+DEFAULT_APPS = "ms-settings:defaultapps"          # Settings > Apps > Default apps
 HELP = ("RAN Guard scans files before they open.\n\n"
         "Right-click any file and choose \"Scan with RAN Guard\".\n"
         "To scan Office, PDF and ZIP files on every double-click, turn RAN Guard on in "
@@ -66,14 +69,20 @@ def main() -> None:
         sys.stderr = LOG.open("a", encoding="utf-8")
     try:
         if args in (["--install"], ["--uninstall"]):
-            from guard import assoc, shell
+            from guard import assoc, shell, watch
             if args == ["--install"]:
                 shell.install()
                 assoc.install_all()
+                watch.install_autostart()
             else:
                 shell.uninstall()
                 assoc.uninstall_all()
+                watch.uninstall_autostart()
             log(f"done {args[0]}")
+        elif args == ["--watch"]:
+            use_our_icon()
+            from guard import watch
+            watch.run()                          # returns at once when a watcher already runs
         elif len(args) == 4 and args[0] == "--connect":
             from guard.report import connect
             try:
@@ -87,7 +96,8 @@ def main() -> None:
                     "Delete the device token file now: RAN Guard keeps its own encrypted copy.", MB_ICONINFO)
         elif not args:
             if message(HELP, MB_ICONINFO | MB_YESNO) == IDYES:
-                os.startfile("ms-settings:defaultapps")            # nosec B606 - fixed settings page
+                # A fixed address of a Windows settings page, not a program (Bandit B606 reviewed 20 Oct)
+                os.startfile(DEFAULT_APPS)  # nosec B606
         else:
             use_our_icon()
             import guard.window as window      # a plain import, so the build tool packs it in

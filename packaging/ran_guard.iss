@@ -3,7 +3,7 @@
 ; Build RAN Guard.exe first (packaging\build_exe.bat): this script packs build\dist\RAN Guard.
 
 #define AppName "RAN Guard"
-#define AppVersion "1.0.0"
+#define AppVersion "1.1.0"
 #define AppExe "RAN Guard.exe"
 
 [Setup]
@@ -11,7 +11,7 @@ AppId={{8C1F0E3A-5B7D-4E2A-9C41-2F6D7B3A9E10}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher=Husain Abdulla
-AppComments=Scans files before they open: real type, macros and Windows Defender
+AppComments=Scans files before they open (real type, macros, Windows Defender) and every new download
 DefaultDirName={localappdata}\Programs\{#AppName}
 DisableDirPage=yes
 DisableProgramGroupPage=yes
@@ -24,6 +24,8 @@ UninstallDisplayName={#AppName}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+; An update replaces RAN Guard.exe while the Downloads watcher may be running: close it first
+CloseApplications=force
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 
@@ -34,14 +36,19 @@ Source: "..\build\dist\RAN Guard\*"; DestDir: "{app}"; Flags: recursesubdirs ign
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
 
 [Run]
-; Adds "Scan with RAN Guard" to the right-click menu and registers the Office, PDF and ZIP types
+; Adds "Scan with RAN Guard" to the right-click menu, registers the Office, PDF and ZIP types and
+; starts the Downloads watcher at every sign-in of this user
 Filename: "{app}\{#AppExe}"; Parameters: "--install"; StatusMsg: "Adding RAN Guard to Windows..."; Flags: waituntilterminated
 ; Windows lets only the user choose default programs: offer the settings page at the end
 Filename: "ms-settings:defaultapps"; Description: "Open Default apps to turn RAN Guard on for Office, PDF and ZIP files"; Flags: postinstall shellexec skipifsilent nowait
+; The watcher starts by itself at the next sign-in; this starts it now as well
+Filename: "{app}\{#AppExe}"; Parameters: "--watch"; Description: "Start watching the Downloads folder now"; Flags: postinstall skipifsilent nowait
 
 [UninstallRun]
-; Removes the right-click entry, the file types and the Default apps entry
+; Removes the right-click entry, the file types, the Default apps entry and the start at sign-in
 Filename: "{app}\{#AppExe}"; Parameters: "--uninstall"; RunOnceId: "RANGuardUninstall"; Flags: waituntilterminated
+; Stops the running watcher (and any open RAN Guard window), so its files can be removed
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM ""{#AppExe}"""; RunOnceId: "RANGuardStop"; Flags: runhidden waituntilterminated
 
 [UninstallDelete]
 ; The log folder (%LOCALAPPDATA%\RANGuard)

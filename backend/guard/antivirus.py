@@ -11,7 +11,8 @@ Two lessons from testing (20 Oct 2026):
 """
 import os
 import re
-import subprocess  # nosec B404 - only a fixed, trusted Windows executable is run, never user input
+# Only Windows Defender's own program is run, never a shell (Bandit B404 reviewed 20 Oct)
+import subprocess  # nosec B404
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -37,7 +38,8 @@ def scan_with_defender(path: Path) -> AvResult:
     target = Path(path).resolve()                      # full path, see the lesson above
     try:
         # -DisableRemediation: only report, do not delete, so the verdict is ours to act on
-        proc = subprocess.run(  # nosec B603 - fixed executable, path passed as a separate argument
+        # A fixed program with its full path; the file is one separate argument (Bandit B603 reviewed 20 Oct)
+        proc = subprocess.run(  # nosec B603
             [str(tool), "-Scan", "-ScanType", "3", "-File", str(target), "-DisableRemediation"],
             capture_output=True, text=True, timeout=TIMEOUT, check=False)
     except OSError as error:

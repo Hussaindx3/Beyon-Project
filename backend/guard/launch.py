@@ -29,7 +29,8 @@ def open_file(path: Path) -> None:
     path = Path(path)
     progid = original_progid(path.suffix.lower())
     if not progid:                                   # RAN Guard is not the default for this type
-        os.startfile(path)                           # nosec B606 - opened only after a clean scan
+        # Opened only after a clean scan, with the file's usual program (Bandit B606 reviewed 20 Oct)
+        os.startfile(path)  # nosec B606
         return
     info = SHELLEXECUTEINFOW(cbSize=ctypes.sizeof(SHELLEXECUTEINFOW), fMask=SEE_MASK_CLASSNAME,
                              lpVerb="open", lpFile=str(path), lpClass=progid, nShow=SW_SHOWNORMAL)
