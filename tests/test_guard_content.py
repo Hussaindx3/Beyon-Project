@@ -102,3 +102,20 @@ def test_scan_gives_the_verdict(folder, monkeypatch):
     blocked = scan.scan_file(folder / "unc_link.xlsx")
     assert blocked.verdict == "BLOCKED"
     assert [check.code for check in blocked.checks if check.status == "block"] == ["unc_link"]
+
+
+def test_the_em12_measurement_counts_stopped_and_clean_files(tmp_path, monkeypatch):
+    pytest.importorskip("oletools")
+    from guard import scan
+    from guard.antivirus import AvResult
+    from tools import make_guard_samples, measure_guard
+    monkeypatch.setattr(make_guard_samples, "OUT", tmp_path / "samples")
+    monkeypatch.setattr(measure_guard, "OUT", tmp_path / "samples")
+    monkeypatch.setattr(scan, "scan_with_defender", lambda path: AvResult("clean", "No threat found"))
+    monkeypatch.setattr(scan, "report_async", lambda report: None)
+    extra = tmp_path / "web_link.xlsx"
+    extra.write_bytes(clean_workbook(link="https://www.example.com/report"))
+    result = measure_guard.run(stop=[tmp_path / "samples" / "dde_link.xlsx"], clean=[extra])
+    assert (result["risky"], result["stopped"], result["blocked"], result["warned"]) == (7, 7, 4, 3)
+    assert (result["clean"], result["clean_blocked"], result["clean_warned"]) == (2, 0, 0)
+    assert result["exact"]
