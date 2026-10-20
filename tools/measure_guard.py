@@ -74,6 +74,10 @@ def main() -> int:
     parser.add_argument("--stop", nargs="*", default=[], help="files that must be blocked or warned")
     parser.add_argument("--clean", nargs="*", default=[], help="files that must be clean")
     args = parser.parse_args()
+    missing = [path for path in args.stop + args.clean if not Path(path).is_file()]
+    if missing:
+        print("File not found: " + ", ".join(missing))
+        return 2
     result = run(args.stop, args.clean)
 
     print(f"{'file':<34} {'expected':<9} {'verdict':<8} {'seconds':>7}  reasons")

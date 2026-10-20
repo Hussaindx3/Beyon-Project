@@ -3,10 +3,10 @@
 | | |
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
-| **Version** | 1.0, 18 October 2026 |
+| **Version** | 1.1, 20 October 2026 (phase 2 built as RAN Guard; status and dates updated) · 1.0, 18 October 2026 |
 | **Source** | Recommendation of the industry mentor, Mr Mohammed Shehzad (October 2026); tools approved by him on 18 October 2026 |
 | **Decision** | DC-25 in `design_spec.md` (section 9) |
-| **Status** | Phase 0 (set-up) done. The core of all five phases is planned for one week (19 to 26 October); the extensions follow until 12 November (section 6) |
+| **Status** | Phase 0 (set-up) done 18 Oct. **Phase 2 (file guard) done 20 Oct**, built as RAN Guard on the staff computers (section 4, "As built"; DC-27, DC-28), EM-12 met. Phase 1 started (Nmap). Phases 3 to 5 follow; the extensions until 12 November (section 6) |
 
 ## 1. What the mentor asked
 
@@ -98,6 +98,20 @@ in memory inside the container.
 **Open design questions:** how ClamAV gets new signatures (a newer pinned image, or `freshclam` on a network
 with internet access), and the memory limit of the `av` container (measured in this phase).
 
+**As built (19 and 20 October): RAN Guard.** The file guard was built where the mentor's example happens,
+on the staff computer, as a Windows program with an installer (DC-27, DC-28 in `design_spec.md`):
+
+| Planned | As built | Why |
+|---|---|---|
+| ClamAV container in front of the two upload points | RAN Guard on the computer uses **Windows Defender**, already on every company computer and updated daily; the upload points keep their type, macro and size checks; ClamAV deferred | The harm is done when a file is opened on a computer, before the framework sees it; no signatures of our own to keep up to date |
+| oletools | Built: any VBA macro blocked, a damaged Office file blocked (fail closed) | Company policy: no macros |
+| YARA rules for risky workbook content | Built: six rules (`backend/guard/rules/workbook.yar`) on the file and on every part unpacked, with limits against zip bombs | Covers what oletools and Defender do not: DDE links, Excel 4.0 macro sheets, links to network shares |
+| "Scan and open" in the *Send to* menu; default file associations not changed | "Scan with RAN Guard" in the right-click menu; on a double-click once the user turns RAN Guard on in Default apps (Windows lets only the user change defaults); a **Downloads watcher** that scans every finished download | A warning before the double-click; nothing changed behind the user's back |
+| Quarantine volume, dashboard alert | A blocked file is never opened by RAN Guard and is left where it is (RAN Guard never moves or deletes a user's file); every blocked or suspicious file is **reported to the audit chain** and listed on the dashboard's **Blocked files** page (DC-26) | One place where the company sees what was blocked on every computer, without collecting file names |
+
+Measured on 20 October with `python -m tools.measure_guard`: 8 of 8 risky test files stopped, 0 of 3 clean
+files blocked (EM-12 met; `security_test_report.md`, section 7.10).
+
 ### Phase 3: intrusion detection (Suricata), 23 to 24 October
 
 **Goal:** alerts from the network appear next to the alerts from the audit log, so one page shows both (a small
@@ -149,6 +163,11 @@ New threats for `threat_model.md`, added as each phase is built: T-44 malicious 
 dangerous or look-alike link, T-46 unexpected exposed service, T-47 network attack not visible in the
 application logs.
 
+**Status on 20 October:** SR-17 done on the staff computers, SR-18 in part (links to network shares inside
+Office files), SR-19 planned; EM-12 met. T-44, T-45 and, for RAN Guard itself, T-48 to T-51 (forged reports,
+scanner overload, RAN Guard switched off, privacy of reports) are in the threat model (version 0.27);
+T-46 and T-47 are added with phases 1 and 3.
+
 ## 6. Timeline: the core in one week, the extensions after
 
 The aim is to finish the **core** of every phase in one week: it works, it is tested and its evidence is saved.
@@ -167,10 +186,10 @@ first, because the rules remain the control of record.
 | Date | Item |
 |---|---|
 | 18 Oct | Phase 0: approval and set-up (done) |
-| 19 Oct | Phase 1 |
-| 20 Oct | Thesis Chapter 1; phase 2 starts (the `av` container and its client) |
-| 21 Oct | Phase 2: oletools, YARA, the verdict and its audit event |
-| 22 Oct | Meeting with Ms Narjis (back end); phase 2 tests |
+| 19 Oct | Phase 1 started (Nmap); phase 2: RAN Guard engine, window, right-click and double-click (done) |
+| 20 Oct | Phase 2 finished: RAN Guard.exe and installer, reports to the dashboard, Downloads watcher, content rules; EM-12 met (done) |
+| 21 Oct | Meeting with Ms Narjis (back end and RAN Guard; moved from 22 Oct); thesis Chapter 1 |
+| 22 Oct | Phase 1 finished: Wireshark captures and the repeatable exposure check |
 | 23 to 24 Oct | Phase 3 (Friday and Saturday; a rest weekend moves the rest of the week by two days) |
 | 25 Oct | Phase 4 |
 | 26 Oct | Phase 5 |

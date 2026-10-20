@@ -560,6 +560,27 @@ The plan for the practical cyber-security tools recommended by the mentor (netwo
 guard, intrusion detection, link check, machine learning) is in
 [`docs/cyber_tools_plan.md`](docs/cyber_tools_plan.md).
 
+## RAN Guard: the file guard on the staff computers
+
+RAN Guard (`backend/guard`) scans a file **before it opens** on a Windows computer: its real type, macros
+(oletools), the project's own content rules (`backend/guard/rules/workbook.yar`, YARA) and Windows Defender.
+It runs from the right-click menu, on a double-click (after the user turns it on in Settings > Apps >
+Default apps) and on every finished download, and reports what it blocks to the framework's audit chain
+(dashboard page *Blocked files*). Design: DC-26 to DC-28 in `docs/design_spec.md`; threats T-44, T-45 and
+T-48 to T-51 in `docs/threat_model.md`; results in `docs/security_test_report.md`, section 7.10.
+
+```powershell
+packaging\build_installer.bat                       # builds RAN Guard.exe, then build\installer\RAN-Guard-Setup-<version>.exe
+.venv\Scripts\python -m guard <file>                # scan one file from the command line
+.venv\Scripts\python -m guard.report enrol https://127.0.0.1:8443 secrets\tls_cert   # an Admin enrols this computer
+.venv\Scripts\python -m tools.make_guard_samples     # harmless test files in data\samples\guard (outside Git)
+.venv\Scripts\python -m guard.content <file>        # what the content rules find
+.venv\Scripts\python -m tools.measure_guard --stop <risky files> --clean <clean files>   # EM-12
+```
+
+Its log is `%LOCALAPPDATA%\RANGuard\guard.log` (every start, verdict and report; never a token). Only
+harmless samples are used for testing; no real malware.
+
 ## Diagrams and the back end
 
 * [`docs/img/system_flow.png`](docs/img/system_flow.png): the whole system on one page: a sheet check,
