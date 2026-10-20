@@ -3,7 +3,7 @@
 ; Build RAN Guard.exe first (packaging\build_exe.bat): this script packs build\dist\RAN Guard.
 
 #define AppName "RAN Guard"
-#define AppVersion "1.1.0"
+#define AppVersion "1.2.0"
 #define AppExe "RAN Guard.exe"
 
 [Setup]
@@ -11,7 +11,7 @@ AppId={{8C1F0E3A-5B7D-4E2A-9C41-2F6D7B3A9E10}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher=Husain Abdulla
-AppComments=Scans files before they open (real type, macros, Windows Defender) and every new download
+AppComments=Scans files before they open (real type, macros, content rules, Windows Defender) and every new download
 DefaultDirName={localappdata}\Programs\{#AppName}
 DisableDirPage=yes
 DisableProgramGroupPage=yes
