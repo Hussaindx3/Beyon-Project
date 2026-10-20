@@ -1,6 +1,7 @@
 """The dashboard (W6, DF-10, TC-25): role-based pages that read only through the API with the user's token."""
 import re
 import tomllib
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -31,8 +32,8 @@ def signed_in(db, username: str) -> Api:
 # --------------------------------------------------------------------------- what each role is offered
 
 @pytest.mark.parametrize("role, pages", [
-    ("Admin", ["quality", "security"]), ("RAN Engineer", ["quality", "anomalies", "sheets"]),
-    ("Data Analyst", ["quality", "anomalies", "sheets"]), ("Auditor", ["quality", "anomalies", "security"]),
+    ("Admin", ["quality", "security", "guard"]), ("RAN Engineer", ["quality", "anomalies", "sheets"]),
+    ("Data Analyst", ["quality", "anomalies", "sheets"]), ("Auditor", ["quality", "anomalies", "security", "guard"]),
     ("Intern", ["quality"]),
 ])
 def test_pages_follow_the_permission_matrix(role, pages):
@@ -92,6 +93,52 @@ def test_a_sheet_goes_to_the_api_as_it_is_and_the_api_decides(client, db, people
     assert refused.value.status == 415                                       # the API checks the type, not the page
     with pytest.raises(NotAllowed):
         signed_in(db, "intern1").post_file("/sheets/check", "sites.xlsx", data)
+
+
+def test_blocked_files_come_from_the_audit_chain_and_only_admins_and_auditors_read_them(client, db, people):
+    from tests.test_guard_reports import REPORT, SHA, enrol
+    token = enrol(client, "admin1", device="BTC-LT-0412")["token"]
+    warning = {**REPORT, "extension": ".exe", "verdict": "WARNING", "reasons": ["program"]}
+    blocked = {**REPORT, "kind": "zip", "extension": ".docm", "reasons": ["macros", "damaged_office"]}
+    for body in (REPORT, warning, blocked):
+        assert client.post("/guard/reports", json=body, headers={"Authorization": f"Bearer {token}"}).status_code == 202
+    for username in ("auditor1", "admin1"):
+        view = logic.guard_view(signed_in(db, username))
+        assert [r["verdict"] for r in view["reports"]] == ["BLOCKED", "WARNING", "BLOCKED"]          # newest first
+        assert view["reports"][0] | {"event_id": 0, "occurred_at": ""} == {
+            "event_id": 0, "occurred_at": "", "computer": "BTC-LT-0412", "verdict": "BLOCKED", "real_type": "zip",
+            "extension": ".docm", "reasons": "Damaged Office file; Macros (not allowed)", "fingerprint": SHA}
+        assert (view["blocked_today"], view["blocked_week"], view["computers"]) == (2, 2, 1)
+    for username in ("eng1", "analyst1", "intern1"):
+        with pytest.raises(NotAllowed):
+            logic.guard_view(signed_in(db, username))                       # the API refuses, not the menu
+
+
+def test_a_guard_report_is_read_in_plain_english_and_counted_in_bahrain_days():
+    def event(event_id, event_type, at, message):
+        return {"event_id": event_id, "event_type": event_type, "occurred_at": at, "message": message}
+
+    message = "guard_file_blocked device=PC-{} kind=exe ext={} reasons={} sha256=" + "a" * 64 + " username=guard:PC-{}"
+    events = {"guard_file_blocked": [
+        event(4, "guard_file_blocked", "2026-10-20T07:00:00Z", message.format(1, ".pdf", "disguised_program", 1)),
+        event(3, "guard_file_blocked", "2026-10-19T21:30:00Z", message.format(2, "-", "malware,newcode", 2)),  # 00:30
+        event(2, "guard_file_blocked", "2026-10-19T20:30:00Z", message.format(1, ".xlsm", "antivirus_unavailable", 1)),
+        event(1, "guard_file_blocked", "2026-10-10T08:00:00Z", message.format(1, ".exe", "program", 1))],
+        "guard_file_warning": [
+        event(5, "guard_file_warning", "2026-10-20T08:00:00Z", message.format(3, ".exe", "program", 3))]}
+
+    class Audit:
+        def get(self, path, event_type, **page):
+            assert path == "/audit/events"
+            return {"total": len(events[event_type]), "items": events[event_type]}
+
+    view = logic.guard_view(Audit(), now=datetime(2026, 10, 20, 9, 0, tzinfo=timezone.utc))
+    assert [r["event_id"] for r in view["reports"]] == [5, 4, 3, 2, 1]
+    assert [r["reasons"] for r in view["reports"]][1:4] == [
+        "Program disguised as a document", "Malware (Windows Defender); newcode", "Antivirus could not scan"]
+    assert view["reports"][2]["extension"] == "" and view["reports"][0]["verdict"] == "WARNING"
+    assert (view["blocked_today"], view["blocked_week"], view["computers"]) == (2, 3, 3)   # 20 Oct starts 21:00 UTC
+    assert logic.short_fingerprint("a" * 64) == "a" * 12 + "…" and logic.short_fingerprint("") == ""
 
 
 def test_sign_in_errors_are_generic_and_a_revoked_session_ends(client, db, people):
@@ -297,6 +344,53 @@ def test_a_columns_spread_is_shaped_for_its_chart():
 def sheet_page():
     from dashboard import views
     views.sheet_page()
+
+
+class GuardApi(FakeApi):
+    def __init__(self, items: list):
+        super().__init__("Auditor")
+        self.items = items
+
+    def get(self, path: str, **params):
+        if path == "/audit/events":
+            found = [e for e in self.items if e["event_type"] == params["event_type"]]
+            return {"total": len(found), "items": found}
+        return super().get(path, **params)
+
+
+def guard_page():
+    from dashboard import views
+    views.guard_page()
+
+
+def test_the_blocked_files_page_shows_counts_a_table_and_the_pdpl_note():
+    testing = pytest.importorskip("streamlit.testing.v1")
+    sha = "468ffe129c395abf6b21a09efdf261910a95fb98aa982ead73caa7b2b684577e"
+    page = testing.AppTest.from_function(guard_page, default_timeout=30)
+    page.session_state["api"] = GuardApi([{
+        "event_id": 9, "event_type": "guard_file_blocked", "occurred_at": "2026-10-10T06:17:57Z",
+        "message": f"guard_file_blocked device=BTC-LT-0412 kind=exe ext=.xlsx reasons=disguised_program sha256={sha}"}])
+    page.run()
+    assert not page.exception and [t.value for t in page.title] == ["Blocked files"]
+    assert [m.label for m in page.metric] == ["Blocked today", "Blocked in the last 7 days", "Computers reporting"]
+    assert page.metric[2].value == "1"
+    assert any("File names are never collected (PDPL)" in c.value for c in page.caption)
+    [shown] = page.dataframe
+    assert list(shown.value.columns) == ["occurred_at", "computer", "verdict", "real_type", "extension", "reasons",
+                                         "fingerprint"]
+    assert shown.value.iloc[0].tolist() == ["2026-10-10 09:17", "BTC-LT-0412", "BLOCKED", "exe", ".xlsx",
+                                            "Program disguised as a document", sha]   # shown shortened, kept whole
+
+
+def test_the_blocked_files_page_says_so_when_nothing_was_reported():
+    testing = pytest.importorskip("streamlit.testing.v1")
+    page = testing.AppTest.from_function(guard_page, default_timeout=30)
+    page.session_state["api"] = GuardApi([])
+    page.run()
+    assert not page.exception and not page.dataframe
+    assert [m.value for m in page.metric] == ["0", "0", "0"]
+    assert any("No RAN Guard report yet" in i.value for i in page.info)
+    assert any("File names are never collected (PDPL)" in c.value for c in page.caption)
 
 
 def test_the_sheet_page_offers_an_upload_and_keeps_nothing_without_a_file():

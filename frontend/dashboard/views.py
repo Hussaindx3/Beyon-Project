@@ -31,6 +31,7 @@ FONT = "'Source Sans', 'Source Sans Pro', sans-serif"                # the dashb
 LEVEL_COLOURS = {"High": "#c2362b", "Medium": "#c98a04", "Low": "#2f8a4c", "Review": "#6b5fb5"}
 LEVEL_CELLS = {"High": ("#fbeceb", "#9b2a21"), "Medium": ("#fdf4df", "#7a5300"), "Low": ("#e8f4ec", "#1f6236"),
                "Review": ("#efedf8", "#51468f")}                    # cell background and text, 6:1 or more
+VERDICT_LEVELS = {"BLOCKED": "High", "WARNING": "Medium"}           # RAN Guard verdicts in the same colours
 GRADE_COLOURS = {"Good": "#2f8a4c", "Fair": "#c98a04", "Poor": "#c2362b"}
 EXPORT_NOTE = ("Files are made by the API: always masked (coordinates to about 1 km, serial numbers as ****1234), "
                "formula text neutralised, and every export is logged.")
@@ -89,24 +90,29 @@ def empty(message: str) -> None:
 
 
 def _level_cell(value) -> str:
-    background, colour = LEVEL_CELLS.get(value, ("", ""))
+    background, colour = LEVEL_CELLS.get(VERDICT_LEVELS.get(value, value), ("", ""))
     return f"background-color: {background}; color: {colour}; font-weight: 600" if background else ""
 
 
-def table(items: list, columns: list, empty_text: str = "Nothing to show.", **options) -> None:
+def table(items: list, columns: list, empty_text: str = "Nothing to show.", **options):
     """Every table: chosen columns only, formula text neutralised, Bahrain time, readable headings, and the
-    level or severity cells in their status colour (the level stays written in the cell)."""
+    level, severity or verdict cells in their status colour (the level stays written in the cell).
+    A "fingerprint" column is shown shortened; the full value stays in the data (a selected row has it).
+    Returns what st.dataframe returns (the selection, when the table has on_select)."""
     if not items:
         st.caption(empty_text)
-        return
+        return None
     frame = pd.DataFrame(logic.rows(items, columns), columns=columns)
-    levels = [c for c in ("severity", "level") if c in columns]
+    levels = [c for c in ("severity", "level", "verdict") if c in columns]
     data = frame.style.map(_level_cell, subset=levels) if levels else frame
+    if "fingerprint" in columns:
+        data = data.format(logic.short_fingerprint, subset=["fingerprint"])
     headings = {c: c.replace("_", " ").capitalize().replace(" id", " ID") for c in columns}   # run_id -> Run ID
-    st.dataframe(data, hide_index=True, width="stretch",
-                 column_config={**headings, **options.pop("column_config", {})}, **options)
+    shown = st.dataframe(data, hide_index=True, width="stretch",
+                         column_config={**headings, **options.pop("column_config", {})}, **options)
     if any(column in logic.TIME_COLUMNS for column in columns):
         st.caption("Times are Bahrain time.")
+    return shown
 
 
 # --------------------------------------------------------------------------- charts
@@ -335,6 +341,34 @@ def security_page() -> None:
                                    "unsealed", "missing", "clean"], empty_text="No integrity check has run yet.")
     if api().can("security_findings:triage"):
         triage_form("a security finding", "/security/findings/{}/triage")
+
+
+def guard_page() -> None:
+    header("Blocked files", "Files that RAN Guard blocked or warned about on the company's computers, as each computer "
+                            "reported them to the audit chain. Visible to Admins and Auditors only.")
+    try:
+        with st.spinner("Loading the RAN Guard reports…"):
+            data = logic.guard_view(api())
+    except ApiError as error:
+        return handle(error)
+    figures([("Blocked today", data["blocked_today"]), ("Blocked in the last 7 days", data["blocked_week"]),
+             ("Computers reporting", data["computers"])],
+            {"Blocked today": "Bahrain calendar day. Warnings are not counted.",
+             "Computers reporting": "Every computer that sent at least one report, blocked or warning."})
+    st.caption("File names are never collected (PDPL): a report holds only the file's fingerprint (SHA-256), its real "
+               "type, its extension, the verdict and the reasons.")
+    if not data["reports"]:
+        empty("No RAN Guard report yet. Reports appear here when an enrolled computer blocks or warns about a file.")
+        return
+    columns = ["occurred_at", "computer", "verdict", "real_type", "extension", "reasons", "fingerprint"]
+    shown = table(data["reports"], columns, key="guard-reports", on_select="rerun", selection_mode="single-row",
+                  column_config={"occurred_at": "Time", "fingerprint": st.column_config.TextColumn(
+                      "Fingerprint", help="The first 12 characters of the SHA-256. Select a row for the full value.")})
+    selected = shown.selection.rows if shown else []
+    if selected:
+        report = data["reports"][selected[0]]
+        st.caption(f"Full SHA-256 fingerprint of the file reported by {logic.neutralise(report['computer'])}:")
+        st.code(report["fingerprint"], language=None)
 
 
 def verify_chain() -> None:
