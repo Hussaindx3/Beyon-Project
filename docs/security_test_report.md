@@ -5,8 +5,8 @@
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Deliverable** | #10 Security Test Report with evidence (proposal, deliverables table) |
 | **Author** | Husain Abdulla (202204456), Bahrain Polytechnic · CLP at Beyon (Batelco), RAN Radio Back-office |
-| **Version** | 1.4 draft, 20 October 2026 (RAN Guard, the file guard on the staff computers: F-15 to F-17, TC-30 to TC-32, EM-12 in section 7.10; figures of 20 Oct) · 1.3, 13 October 2026 (figures of the full evaluation run on the laptop, 13 Oct) · 1.2, 13 October 2026 (F-14: stress test of the sheet check, before release) · 1.1, 11 October 2026 (F-13 and the incident record, section 7.9) |
-| **Test period** | 27 September – 20 October 2026 |
+| **Version** | 1.5 draft, 21 October 2026 (TC-33: RAN Guard on a new standard account, section 7.10) · 1.4, 20 October 2026 (RAN Guard, the file guard on the staff computers: F-15 to F-17, TC-30 to TC-32, EM-12 in section 7.10; figures of 20 Oct) · 1.3, 13 October 2026 (figures of the full evaluation run on the laptop, 13 Oct) · 1.2, 13 October 2026 (F-14: stress test of the sheet check, before release) · 1.1, 11 October 2026 (F-13 and the incident record, section 7.9) |
+| **Test period** | 27 September – 21 October 2026 |
 | **Related documents** | `threat_model.md` (threats, findings, security requirements), `design_spec.md` (test plan, section 6), `evaluation.md` (measured results) |
 
 ## 1. Summary
@@ -23,7 +23,7 @@ download to the dashboard (section 7.10).
 |---|---|
 | Findings raised during testing | **17** (1 High, 9 Medium, 7 Low): F-01 to F-17 |
 | Findings fixed and retested | **17 of 17** (F-07 accepted with a short lock as residual; for F-13, alerting a person is a recommendation, section 9) |
-| Security test cases passed | **32 of 32** (TC-01 to TC-32) |
+| Security test cases passed | **33 of 33** (TC-01 to TC-33) |
 | Security requirements met | **17 of 17** built so far (SR-01 to SR-17; SR-17 on the staff computers); SR-18 in part (links to network shares), SR-19 planned (network phases) |
 | Unauthorised requests refused | **125 of 125**; authorised requests wrongly refused: **0 of 110** (evaluation run, 13 Oct) |
 | Injection requests | **1,260**: no server error, no echoed payload, no data returned, database unchanged |
@@ -73,7 +73,7 @@ No high or medium finding is open. The exit criteria of milestone M6 (design spe
 | Injection test | `tests/test_injection.py` | 18 payloads in each of the 70 query and path parameters of every read endpoint | SR-10, SR-11 |
 | Access-control test | `tests/test_rbac.py` | Every role against every protected endpoint, compared with the RBAC matrix | SR-04, SR-05 |
 | Database privileges | `python -m app.db_checks` | What the application's database account can and cannot do | SR-05, SR-09, SR-16 |
-| Abuse cases | pytest, live checks | TC-01 to TC-32 (section 6) | all |
+| Abuse cases | pytest, live checks | TC-01 to TC-33 (section 6) | all |
 | File-guard measurement | `python -m tools.measure_guard` | Every RAN Guard check, Defender included, on harmless risky samples and real clean files; nothing reported | SR-17, SR-18 |
 | End-to-end test | Installed RAN Guard, the Downloads folder, the dashboard | A blocked file from the download to the Blocked files page | SR-17 |
 | Hands-on walkthrough | Swagger UI on the live lab | The whole workflow on the demo dataset, signed in as each role in turn: upload, validation, corrections, approval, publication, masking, integrity and audit checks | all |
@@ -109,7 +109,7 @@ Full descriptions: threat model, section 7.
 
 ## 6. Security test cases
 
-All 32 test cases pass. Detailed expected results and test names: design spec, section 6.2.
+All 33 test cases pass. Detailed expected results and test names: design spec, section 6.2.
 
 | ID | What was tried | Result |
 |---|---|---|
@@ -145,6 +145,7 @@ All 32 test cases pass. Detailed expected results and test names: design spec, s
 | TC-30 | Every RAN Guard check on 8 risky and 3 clean files (EM-12) | All risky files stopped, every generated sample with its expected verdict, no clean file blocked or warned |
 | TC-31 | Reports with no, forged, user, revoked and wrong-audience tokens; unknown fields and codes; enrolment by each role | Only a valid device token reports; the rest 401, 403 or 422; only the Admin enrols |
 | TC-32 | Downloads watcher: growing files, temporary names, a second watcher, a refused report; installed program at sign-in | Scanned once when finished; window for blocked files only; report on the dashboard; refused report dropped |
+| TC-33 | A new standard Windows account installs, uses and removes RAN Guard | No administrator prompt, no Python needed, watcher started at sign-in, nothing left after uninstall |
 
 ## 7. Scan results
 
@@ -261,6 +262,16 @@ itself through `python -m guard.report enrol` without the token ever being shown
 as `guard:HussainDx3` events in the chain. The outbox kept four reports while the proxy was stopped and
 sent them when it came back (`sent=4 waiting=0`).
 
+**A new standard account (TC-33, 21 Oct).** On the same laptop, a new Windows account in the *Users*
+group only (no administrator rights, no Python of its own) installed RAN Guard 1.2.0 without any
+administrator prompt. The right-click scan and the watcher worked (DDE sample blocked at 14:17). After the
+account signed out and in again, the watcher was started by Windows at 14:20:58 with nobody starting it and
+blocked the macro sample at 14:21. The uninstaller removed the `Run` entry, the program folder and the log
+folder (all three "not found" afterwards), so nothing is left that could be started in RAN Guard's name.
+No SmartScreen warning appeared because the installer was copied locally, not downloaded: a downloaded,
+unsigned installer would show one (recommendation 7). The test account and the copied files were deleted
+afterwards.
+
 **What the measurement does not show.** The samples were made for the rules, so EM-12 shows that RAN Guard
 meets its specification, not how many real attacks it would stop. A new kind of malicious file that neither
 the rules nor Defender know would pass; RAN Guard reduces that risk, it does not remove it.
@@ -275,8 +286,9 @@ the rules nor Defender know would pass; RAN Guard reduces that risk, it does not
 * **Lab certificate** is self-signed; a company CA certificate is needed in production.
 * **Synthetic data:** the results show that the controls work as specified, not how the anomaly
   thresholds would perform on real Batelco data.
-* **RAN Guard on one computer:** tested on the author's laptop only; the test on a clean Windows
-  computer (a virtual machine) is still to do. Harmless samples only, so no real attack was tried.
+* **RAN Guard on one computer:** tested on the author's laptop, as the author and as a new standard
+  account (TC-33); a fresh Windows installation (a virtual machine) was not tested. Harmless samples
+  only, so no real attack was tried.
 * **A per-user install** can be changed or switched off by its own user (T-50); accepted for the lab.
 
 ## 9. Residual risk and recommendations

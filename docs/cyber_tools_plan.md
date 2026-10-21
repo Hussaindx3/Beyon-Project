@@ -110,7 +110,9 @@ on the staff computer, as a Windows program with an installer (DC-27, DC-28 in `
 | Quarantine volume, dashboard alert | A blocked file is never opened by RAN Guard and is left where it is (RAN Guard never moves or deletes a user's file); every blocked or suspicious file is **reported to the audit chain** and listed on the dashboard's **Blocked files** page (DC-26) | One place where the company sees what was blocked on every computer, without collecting file names |
 
 Measured on 20 October with `python -m tools.measure_guard`: 8 of 8 risky test files stopped, 0 of 3 clean
-files blocked (EM-12 met; `security_test_report.md`, section 7.10).
+files blocked (EM-12 met; `security_test_report.md`, section 7.10). On 21 October a new standard Windows
+account installed it without administrator rights, it started by itself at sign-in and the uninstaller left
+nothing behind (TC-33).
 
 ### Phase 3: intrusion detection (Suricata), 23 to 24 October
 
