@@ -237,6 +237,29 @@ def test_sign_in_page_and_an_interns_view():
     assert not [b for b in page.button if b.label.startswith("Prepare")]           # interns export nothing
 
 
+PUBLICATION = {"publication_id": 4, "records_published": 17312, "records_held_back": 34,
+               "metrics": {"completeness_before_pct": 99.92, "completeness_after_pct": 100.0,
+                           "duplicate_sites_before": 3, "duplicate_sites_after": 0,
+                           "issues_before": 15, "issues_after_corrections": 14}}
+
+
+def test_the_latest_publication_shows_before_and_after():
+    """Every kind of tile at once: with a change, with a change and its colour, and without a change."""
+    testing = pytest.importorskip("streamlit.testing.v1")
+
+    class WithPublication(FakeApi):
+        def get(self, path: str, **params):
+            return [PUBLICATION] if path == "/publications" else super().get(path, **params)
+
+    page = testing.AppTest.from_file(str(DASHBOARD / "app.py"), default_timeout=30)
+    page.session_state["api"] = WithPublication("RAN Engineer")
+    page.run()
+    assert not page.exception
+    shown = {m.label: m.value for m in page.metric}
+    assert shown["Completeness"] == "100.00%" and shown["Records published"] == "17,312"
+    assert shown["Duplicate sites"] == "0" and shown["Issues left after corrections"] == "14"
+
+
 def test_an_engineer_prepares_an_export_from_the_api():
     testing = pytest.importorskip("streamlit.testing.v1")
     page = testing.AppTest.from_file(str(DASHBOARD / "app.py"), default_timeout=30)

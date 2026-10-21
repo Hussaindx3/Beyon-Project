@@ -67,7 +67,8 @@ def figures(items: list, helps: dict | None = None) -> None:
     row = st.container(horizontal=True, wrap=True, gap="small")
     for item in items:
         label, value, *rest = item
-        delta, colour = (rest + [None, "normal"])[:2]
+        delta = rest[0] if rest else None
+        colour = rest[1] if len(rest) > 1 else "normal"     # a 3-item tile once got None here (21 Oct)
         row.metric(label, value, delta, delta_color=colour, border=True, help=(helps or {}).get(label),
                    width="stretch")
 
