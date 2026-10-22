@@ -5,8 +5,8 @@
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Deliverable** | #10 Security Test Report with evidence (proposal, deliverables table) |
 | **Author** | Husain Abdulla (202204456), Bahrain Polytechnic · CLP at Beyon (Batelco), RAN Radio Back-office |
-| **Version** | 1.5 draft, 21 October 2026 (TC-33: RAN Guard on a new standard account, section 7.10) · 1.4, 20 October 2026 (RAN Guard, the file guard on the staff computers: F-15 to F-17, TC-30 to TC-32, EM-12 in section 7.10; figures of 20 Oct) · 1.3, 13 October 2026 (figures of the full evaluation run on the laptop, 13 Oct) · 1.2, 13 October 2026 (F-14: stress test of the sheet check, before release) · 1.1, 11 October 2026 (F-13 and the incident record, section 7.9) |
-| **Test period** | 27 September – 21 October 2026 |
+| **Version** | 1.6 draft, 22 October 2026 (network phase 1: Nmap and Wireshark, F-18, TC-34 and TC-35, EM-13 in section 7.11) · 1.5, 21 October 2026 (TC-33: RAN Guard on a new standard account, section 7.10) · 1.4, 20 October 2026 (RAN Guard, the file guard on the staff computers: F-15 to F-17, TC-30 to TC-32, EM-12 in section 7.10; figures of 20 Oct) · 1.3, 13 October 2026 (figures of the full evaluation run on the laptop, 13 Oct) · 1.2, 13 October 2026 (F-14: stress test of the sheet check, before release) · 1.1, 11 October 2026 (F-13 and the incident record, section 7.9) |
+| **Test period** | 27 September – 22 October 2026 |
 | **Related documents** | `threat_model.md` (threats, findings, security requirements), `design_spec.md` (test plan, section 6), `evaluation.md` (measured results) |
 
 ## 1. Summary
@@ -21,14 +21,15 @@ download to the dashboard (section 7.10).
 
 | Result | Figure |
 |---|---|
-| Findings raised during testing | **17** (1 High, 9 Medium, 7 Low): F-01 to F-17 |
-| Findings fixed and retested | **17 of 17** (F-07 accepted with a short lock as residual; for F-13, alerting a person is a recommendation, section 9) |
-| Security test cases passed | **33 of 33** (TC-01 to TC-33) |
-| Security requirements met | **17 of 17** built so far (SR-01 to SR-17; SR-17 on the staff computers); SR-18 in part (links to network shares), SR-19 planned (network phases) |
+| Findings raised during testing | **18** (1 High, 9 Medium, 8 Low): F-01 to F-18 |
+| Findings fixed and retested | **18 of 18** (F-07 accepted with a short lock as residual; for F-13, alerting a person is a recommendation, section 9) |
+| Security test cases passed | **35 of 35** (TC-01 to TC-35) |
+| Security requirements met | **17 of 17** built so far (SR-01 to SR-17; SR-17 on the staff computers); SR-18 in part (links to network shares), SR-19 in part (exposure check done, network alerts planned) |
 | Unauthorised requests refused | **125 of 125**; authorised requests wrongly refused: **0 of 110** (evaluation run, 13 Oct) |
 | Injection requests | **1,260**: no server error, no echoed payload, no data returned, database unchanged |
 | OWASP ZAP (21 read endpoints, signed in) | **0 high, 0 medium**; 1 low (reviewed, by design); 2 informational |
 | Bandit, pip-audit, gitleaks, container hardening | **All PASS** (20 Oct) |
+| Network exposure (EM-13) | Only **8443 and 8080** open of the project; database, API, dashboard and Docker API **closed**; the word `password` in **none of 5,976** captured packets on 8443; on 8080 only a redirect, and one cookie in clear (F-18, fixed) |
 | RAN Guard (EM-12) | **8 of 8** risky test files stopped (5 blocked, 3 warned); **0 of 3** clean files blocked or warned |
 | Database privilege checks (`db_checks`) | **47 of 47** |
 | Automated tests | **392**: 384 passed and 8 skipped on the laptop (they need Nginx or Streamlit installed there), 20 Oct |
@@ -59,6 +60,7 @@ No high or medium finding is open. The exit criteria of milestone M6 (design spe
 | Containers | `python:3.12-slim`, `postgres:17-alpine`, `nginx:1.27-alpine`; Streamlit 1.65.0 |
 | Scanners | Bandit 1.9.4, pip-audit 2.10.1, gitleaks 8.18.4 (`zricethezav/gitleaks`), OWASP ZAP 2.16.1 (`zaproxy/zap-stable`) |
 | Test framework | pytest 9.1.1 with an in-memory database; the key tests were also run against PostgreSQL |
+| Network tools | Nmap 7.992 with Npcap 1.89 (loopback capture), Wireshark 4.6.9 |
 | RAN Guard | Windows Defender (`MpCmdRun`), oletools 0.60.2, yara-python 4.5.4; built with PyInstaller 6.22.3 and Inno Setup 7.1.0; RAN Guard 1.2.0 |
 
 ## 4. Method
@@ -73,8 +75,10 @@ No high or medium finding is open. The exit criteria of milestone M6 (design spe
 | Injection test | `tests/test_injection.py` | 18 payloads in each of the 70 query and path parameters of every read endpoint | SR-10, SR-11 |
 | Access-control test | `tests/test_rbac.py` | Every role against every protected endpoint, compared with the RBAC matrix | SR-04, SR-05 |
 | Database privileges | `python -m app.db_checks` | What the application's database account can and cannot do | SR-05, SR-09, SR-16 |
-| Abuse cases | pytest, live checks | TC-01 to TC-33 (section 6) | all |
+| Abuse cases | pytest, live checks | TC-01 to TC-35 (section 6) | all |
 | File-guard measurement | `python -m tools.measure_guard` | Every RAN Guard check, Defender included, on harmless risky samples and real clean files; nothing reported | SR-17, SR-18 |
+| Port scan | Nmap through `python -m tools.exposure_check` | Every TCP port of 127.0.0.1 against the design | SR-08, SR-19 |
+| Packet capture | Wireshark on the loopback adapter | What crosses the network during a sign-in on 8443 and a request to 8080 | SR-08, SR-19 |
 | End-to-end test | Installed RAN Guard, the Downloads folder, the dashboard | A blocked file from the download to the Blocked files page | SR-17 |
 | Hands-on walkthrough | Swagger UI on the live lab | The whole workflow on the demo dataset, signed in as each role in turn: upload, validation, corrections, approval, publication, masking, integrity and audit checks | all |
 
@@ -104,12 +108,13 @@ Each finding was fixed, covered by an automated test where possible, and reteste
 | F-15 | Low | Windows Defender was given a relative path, answered "file not found" (exit code 2, which also means "threat found"), and a clean document was blocked | Manual test of a clean .docx | Full path always; the verdict read from Defender's own words; a failed scan is a warning, never clean | EM-12 run: 0 of 3 clean files blocked |
 | F-16 | Medium | A report the framework refused for good (422) stayed first in RAN Guard's outbox, so no later report from that computer would have reached the dashboard | Code review before new reason codes were released | Reports refused with 400 or 422 dropped and counted; the API, RAN Guard and the dashboard share one list of codes, checked by a test | `tests/test_guard_outbox.py`; live `report sent=1 waiting=0 dropped=0` |
 | F-17 | Low | The security scan failed on `main` after RAN Guard was merged: three Bandit findings without a review, five review notes in the wrong format | `tests/test_security_scan.py` | Each finding reviewed and marked with its reason | Security scan PASS (Bandit 11,252 lines) |
+| F-18 | Low | The dashboard's `_streamlit_xsrf` cookie had no `Secure` flag, so the browser also sent it in clear text to port 8080 | Wireshark, request to 8080 | Nginx makes every cookie `Secure` and `SameSite=Strict` | Through Nginx: `SameSite=Strict; Secure`; test (section 7.11) |
 
 Full descriptions: threat model, section 7.
 
 ## 6. Security test cases
 
-All 33 test cases pass. Detailed expected results and test names: design spec, section 6.2.
+All 35 test cases pass. Detailed expected results and test names: design spec, section 6.2.
 
 | ID | What was tried | Result |
 |---|---|---|
@@ -146,6 +151,8 @@ All 33 test cases pass. Detailed expected results and test names: design spec, s
 | TC-31 | Reports with no, forged, user, revoked and wrong-audience tokens; unknown fields and codes; enrolment by each role | Only a valid device token reports; the rest 401, 403 or 422; only the Admin enrols |
 | TC-32 | Downloads watcher: growing files, temporary names, a second watcher, a refused report; installed program at sign-in | Scanned once when finished; window for blocked files only; report on the dashboard; refused report dropped |
 | TC-33 | A new standard Windows account installs, uses and removes RAN Guard | No administrator prompt, no Python needed, watcher started at sign-in, nothing left after uninstall |
+| TC-34 | Nmap on every TCP port of the laptop against the design; a test listener on 9999 | PASS after explaining the laptop's ports; the listener (and Discord, started later) reported as new |
+| TC-35 | Wireshark during a sign-in on 8443 and a request to 8080 | 8443: TLS 1.3, no `password` in 5,976 packets; 8080: a redirect, with one cookie in clear (F-18, fixed) |
 
 ## 7. Scan results
 
@@ -276,6 +283,38 @@ afterwards.
 meets its specification, not how many real attacks it would stop. A new kind of malicious file that neither
 the rules nor Defender know would pass; RAN Guard reduces that risk, it does not remove it.
 
+### 7.11 Network: exposure and captures (EM-13, phase 1)
+
+**Exposure (TC-34, 22 Oct).** `python -m tools.exposure_check` scans every TCP port of 127.0.0.1 with
+Nmap and compares the result with the design:
+
+| Group | Ports | Result |
+|---|---|---|
+| Project, must be open | 8443 (HTTPS), 8080 (redirect) | Open |
+| Forbidden, must be closed | 5432 database, 8000 API, 8501 dashboard, 2375 Docker API without TLS | All closed |
+| The laptop's own services, explained one by one and saved | 135 and 445 (Windows RPC and file sharing), 902 and 912 (VMware), 5040 and 7680 (Windows services), 9080 (audio program), 10603, 12665 and 26905 (game-clip recorder), 3655 and 40007 (Windows HTTP.sys, program not identified), later 6463 (Discord) | Known |
+| Short-lived Windows ports (49152 and up) | 9 ports | Listed, not failed |
+
+The check passed once every port was explained. A test listener opened on 127.0.0.1:9999 was reported as
+NEW and failed the check, and so did Discord's port 6463, which opened after the list had been saved:
+the check finds what nobody noticed. Several Windows ports listen on every network (`0.0.0.0` or `::`),
+not only on the laptop; the Windows firewall is what stops other computers from reaching them.
+
+**Captures (TC-35, 22 Oct).** Wireshark on the loopback adapter. During a sign-in to the dashboard on 8443
+the connection used TLS 1.3, and the string `password` was in none of the 5,976 packets captured. A
+request to `http://127.0.0.1:8080/dashboard/` was answered only with `301 Moved Permanently` to HTTPS, but
+the request itself carried the dashboard's `_streamlit_xsrf` cookie in clear text: the browser sends a
+cookie to every port of the host unless it is marked `Secure` (F-18). Nginx now marks every cookie from
+the API and the dashboard `Secure` and `SameSite=Strict`, checked through Nginx
+(`Set-Cookie: _streamlit_xsrf=…; Path=/; SameSite=Strict; Secure`). Browsers still send a Secure cookie
+to `http://127.0.0.1`, because they treat the loopback address as trustworthy, so the lab cannot show the
+last step; for a real host name they do not. The browser also keeps the 301 answer, so after the first
+visit it goes to HTTPS without contacting port 8080 at all. HSTS is sent, but browsers ignore it for an IP
+address.
+
+**What the captures do not show.** Between Nginx and the API the traffic is plain HTTP inside Docker's
+internal network, which Wireshark on the laptop does not see; phase 3 (Suricata) watches it.
+
 ## 8. Limitations of the testing
 
 * **One tester, own lab:** no independent penetration test was carried out.
@@ -290,6 +329,8 @@ the rules nor Defender know would pass; RAN Guard reduces that risk, it does not
   account (TC-33); a fresh Windows installation (a virtual machine) was not tested. Harmless samples
   only, so no real attack was tried.
 * **A per-user install** can be changed or switched off by its own user (T-50); accepted for the lab.
+* **Network tests on the loopback address only:** browsers treat 127.0.0.1 as trustworthy (F-18) and
+  ignore HSTS for an IP address, so a deployment on a real host name must be tested again.
 
 ## 9. Residual risk and recommendations
 
@@ -307,6 +348,8 @@ any production use, the following are recommended:
 7. Deploy RAN Guard per machine through the company's software distribution, so only administrators can
    change it, sign `RAN Guard.exe` with the company's code-signing certificate, turn it on for Office, PDF
    and ZIP files by policy instead of by each user, and send its blocked-file events to the SIEM as well.
+8. Serve the system under a real host name with a company certificate, so HSTS and Secure cookies take
+   full effect, and repeat the exposure check (`python -m tools.exposure_check`) after every change.
 
 ## 10. How to reproduce
 
@@ -318,6 +361,7 @@ docker compose exec api python -m app.db_checks          # 47 database privilege
 .venv\Scripts\python -m tools.security_scan --zap         # adds OWASP ZAP (about 10 minutes, signed in)
 .venv\Scripts\python -m tools.evaluate                    # every figure, written to reports/evaluation.md
 .venv\Scripts\python -m tools.measure_guard --stop <risky files> --clean <clean files>   # EM-12 (Windows)
+.venv\Scripts\python -m tools.exposure_check              # EM-13: open ports against the design (Nmap)
 ```
 
 ---
