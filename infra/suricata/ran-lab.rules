@@ -1,0 +1,36 @@
+# Suricata rules written for this lab (phase 3 of docs/cyber_tools_plan.md; SR-19, EM-14, T-47).
+#
+# Each rule raises an alert for one scenario that the lab's own controls already stop or log, so the
+# network view and the application view can be compared on the dashboard. The established rules of
+# the field (ET Open) run next to these; ours use SIDs from 9100001, a range kept for local rules.
+#
+# Where a rule can see anything at all:
+#   * on port 8080 (plain HTTP) every request is readable, on the laptop as well;
+#   * on port 8443 everything is encrypted (TLS 1.3): an IDS sees only that a connection was made,
+#     exactly like an attacker would. The HTTP rules below see that traffic only where it is plain
+#     again: between Nginx and the API, inside Docker's internal network (the live mode of phase 3);
+#   * the port scan rule needs no content at all, only the connection attempts.
+
+# Someone sends a sign-in to the plain HTTP port: the password crosses the network readable.
+# Nginx answers it only with a redirect, but by then the password has already been sent.
+alert http any any -> any [80,8080] (msg:"RAN-LAB sign-in sent over plain HTTP"; flow:established,to_server; http.method; content:"POST"; http.uri; content:"/auth/login"; startswith; classtype:policy-violation; sid:9100001; rev:1;)
+
+# A cookie travels in clear text on the plain HTTP port (finding F-18, 22 Oct).
+alert http any any -> any [80,8080] (msg:"RAN-LAB cookie sent over plain HTTP"; flow:established,to_server; http.cookie; content:"="; classtype:policy-violation; sid:9100002; rev:1;)
+
+# Five wrong passwords from one client within a minute: password guessing. The API answers each one
+# with the same message (it never says which part was wrong), and that message is what we match.
+alert http any any -> any any (msg:"RAN-LAB many failed sign-ins"; flow:established,to_client; http.stat_code; content:"401"; http.response_body; content:"Invalid username or password"; threshold:type threshold, track by_dst, count 5, seconds 60; classtype:attempted-user; sid:9100003; rev:1;)
+
+# The API's documentation is the attacker's map of every endpoint; it is off in production.
+alert http any any -> any any (msg:"RAN-LAB API documentation requested"; flow:established,to_server; http.uri; pcre:"/^\/(docs|openapi\.json)(\?|$)/"; classtype:attempted-recon; sid:9100004; rev:1;)
+
+# Twenty "not found" answers to one client within 30 seconds: someone is guessing paths.
+alert http any any -> any any (msg:"RAN-LAB many unknown paths requested (path scan)"; flow:established,to_client; http.stat_code; content:"404"; threshold:type both, track by_dst, count 20, seconds 30; classtype:attempted-recon; sid:9100005; rev:1;)
+
+# A port scan: fifty connections refused (RST) to one client within 10 seconds. A scanner like Nmap
+# knocks on thousands of closed ports and each one answers with a reset; normal programs connect to
+# ports that are open. Revision 1 counted connection attempts (SYN) instead and raised a false alarm
+# on 22 Oct: on the loopback adapter every program's connections come from 127.0.0.1, so the browser
+# and the laptop's own programs added up to "fifty attempts from one source" without any scan.
+alert tcp any any -> any any (msg:"RAN-LAB port scan: many refused connections to one client"; flow:stateless; flags:RA; threshold:type both, track by_dst, count 50, seconds 10; classtype:attempted-recon; sid:9100006; rev:2;)
