@@ -3,10 +3,10 @@
 | | |
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
-| **Version** | 1.1, 20 October 2026 (phase 2 built as RAN Guard; status and dates updated) · 1.0, 18 October 2026 |
+| **Version** | 1.2, 22 October 2026 (phase 1 done; F-18 found with Wireshark) · 1.1, 20 October 2026 (phase 2 built as RAN Guard; status and dates updated) · 1.0, 18 October 2026 |
 | **Source** | Recommendation of the industry mentor, Mr Mohammed Shehzad (October 2026); tools approved by him on 18 October 2026 |
 | **Decision** | DC-25 in `design_spec.md` (section 9) |
-| **Status** | Phase 0 (set-up) done 18 Oct. **Phase 2 (file guard) done 20 Oct**, built as RAN Guard on the staff computers (section 4, "As built"; DC-27, DC-28), EM-12 met. Phase 1 started (Nmap). Phases 3 to 5 follow; the extensions until 12 November (section 6) |
+| **Status** | Phase 0 (set-up) done 18 Oct. **Phase 2 (file guard) done 20 Oct**, built as RAN Guard on the staff computers (section 4, "As built"; DC-27, DC-28), EM-12 met. **Phase 1 (network exposure) done 22 Oct** (EM-13; F-18 found and fixed). Phases 3 to 5 follow; the extensions until 12 November (section 6) |
 
 ## 1. What the mentor asked
 
@@ -71,6 +71,14 @@ nothing readable crosses the network.
 | 1.6 | A small script that runs Nmap and compares the open ports with the expected list | Fails if a new port appears: the exposure check can be repeated after every change |
 
 **Evidence:** Nmap reports and screenshots in `docs/evidence/`; captures in `data/captures/` (outside Git).
+
+**As built (22 October).** Steps 1.1 to 1.6 done. The repeatable check is `python -m tools.exposure_check`:
+every TCP port of 127.0.0.1, compared with the project's ports (8443, 8080 open), the forbidden ones
+(5432, 8000, 8501 and Docker's 2375 closed) and the laptop's own ports, each explained once and saved in
+`data/exposure_baseline.json`. It caught a test listener and a program started later (Discord). Wireshark
+showed only TLS 1.3 on 8443 (no `password` in 5,976 packets), and on 8080 a redirect, but with the
+dashboard's cookie in clear text: finding F-18, fixed the same day with `Secure` and `SameSite=Strict` on
+every cookie (`security_test_report.md`, section 7.11).
 
 ### Phase 2: file guard, scan before opening, 20 to 22 October
 
@@ -165,8 +173,8 @@ New threats for `threat_model.md`, added as each phase is built: T-44 malicious 
 dangerous or look-alike link, T-46 unexpected exposed service, T-47 network attack not visible in the
 application logs.
 
-**Status on 20 October:** SR-17 done on the staff computers, SR-18 in part (links to network shares inside
-Office files), SR-19 planned; EM-12 met. T-44, T-45 and, for RAN Guard itself, T-48 to T-51 (forged reports,
+**Status on 22 October:** SR-17 done on the staff computers, SR-18 in part (links to network shares inside
+Office files), SR-19 in part (exposure check done, alerts on the dashboard with phase 3); EM-12 and EM-13 met. T-44, T-45 and, for RAN Guard itself, T-48 to T-51 (forged reports,
 scanner overload, RAN Guard switched off, privacy of reports) are in the threat model (version 0.27);
 T-46 and T-47 are added with phases 1 and 3.
 
@@ -191,7 +199,7 @@ first, because the rules remain the control of record.
 | 19 Oct | Phase 1 started (Nmap); phase 2: RAN Guard engine, window, right-click and double-click (done) |
 | 20 Oct | Phase 2 finished: RAN Guard.exe and installer, reports to the dashboard, Downloads watcher, content rules; EM-12 met (done) |
 | 21 Oct | Meeting with Ms Narjis (back end and RAN Guard; moved from 22 Oct); thesis Chapter 1 |
-| 22 Oct | Phase 1 finished: Wireshark captures and the repeatable exposure check |
+| 22 Oct | Phase 1 finished: Wireshark captures (F-18 found and fixed) and the repeatable exposure check (done); phase 3 starts |
 | 23 to 24 Oct | Phase 3 (Friday and Saturday; a rest weekend moves the rest of the week by two days) |
 | 25 Oct | Phase 4 |
 | 26 Oct | Phase 5 |
