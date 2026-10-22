@@ -61,6 +61,14 @@ def test_only_tls_1_2_and_1_3_and_http_only_redirects():
     assert "server_tokens off;" in NGINX
 
 
+def test_cookies_from_the_services_travel_over_https_only():
+    """F-18 (22 Oct): without the Secure flag the browser also sent the dashboard's cookie to http:// 8080."""
+    https_server = NGINX.split("listen 443 ssl;", 1)[1]
+    assert re.search(r"^    proxy_cookie_flags ~ secure samesite=strict;$", https_server, re.M)
+    assert NGINX.count("proxy_cookie_flags") == 1                    # no location switches it off again
+    assert "httponly" not in NGINX.lower()     # Streamlit's own page reads its XSRF cookie, so not HttpOnly
+
+
 def test_every_answer_carries_the_security_headers():
     headers = SNIPPETS["security_headers.conf"]
     for name in ("Strict-Transport-Security", "X-Content-Type-Options \"nosniff\"", "X-Frame-Options \"DENY\"",
