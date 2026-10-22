@@ -60,3 +60,78 @@ def test_suricata_accepts_the_lab_rules(tmp_path):
     result = subprocess.run(["suricata", "-T", "-S", str(RULES), "-l", str(tmp_path)],
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stderr[-500:]
+
+
+def test_the_live_sensor_sits_in_the_proxys_network_with_only_the_rights_it_needs(tmp_path, monkeypatch):
+    monkeypatch.setattr(ids_scan, "docker", lambda: "docker")
+    command = ids_scan.live_command("abc123", tmp_path)
+    assert command[command.index("--network") + 1] == "container:abc123"     # Nginx's own network
+    added = [command[i + 1] for i, part in enumerate(command) if part == "--cap-add"]
+    assert sorted(added) == ["NET_ADMIN", "NET_RAW"]                        # to read the interface, nothing else
+    assert "no-new-privileges:true" in command and "--memory" in command and "--pids-limit" in command
+    assert any(v.endswith(":/rules:ro") for v in command) and "-p" not in command and "--privileged" not in command
+    assert command[command.index("-i") + 1] == "eth0" and command[command.index("-l") + 1] == "/var/log/suricata"
+
+
+def test_lab_scenarios_target_only_this_laptops_lab_and_no_real_account():
+    from tools import lab_scenarios as lab
+    assert lab.TARGET == "https://127.0.0.1:8443"
+    requests = lab.plan()
+    logins = [r for r in requests if r[1] == "/auth/login"]
+    assert len(logins) == 6 and all(body["username"] == lab.LAB_USER for _, _, body in logins)
+    assert {r[1] for r in requests} >= {"/docs", "/openapi.json"}
+    assert sum(r[1].startswith("/lab-scenario-probe-") for r in requests) == 25    # rule 9100005 needs 20
+
+
+class FakeSensor:
+    """What subprocess.Popen returns for the sensor: its output lines and its exit code."""
+    def __init__(self, lines, code=0):
+        self.stdout, self.returncode, self.code = iter(lines), None, code
+
+    def wait(self, timeout=None):
+        self.returncode = self.code
+        return self.code
+
+    def poll(self):
+        return self.returncode
+
+    def kill(self):
+        self.returncode = -9
+
+
+def test_a_sensor_that_ends_before_its_engine_starts_is_reported(capsys):
+    failed = FakeSensor(["docker: Error response from daemon: name ran-ids-live is already in use\n"], code=125)
+    assert ids_scan.started(failed) is False
+    said = capsys.readouterr().out
+    assert "stopped before it started (code 125)" in said and "already in use" in said
+    assert ids_scan.started(FakeSensor(["Notice: suricata: This is Suricata version 8.0.7\n",
+                                        "Notice: threads: Threads created -> W: 4 FM: 1 FR: 1   Engine started.\n"]))
+
+
+def test_no_docker_command_takes_the_keyboard_and_ctrl_c_still_gives_the_report(tmp_path, monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr(ids_scan, "docker", lambda: "docker")
+    monkeypatch.setattr(ids_scan, "LOGS", tmp_path)
+    monkeypatch.setattr(ids_scan, "LIB", tmp_path / "lib")
+
+    def fake_run(command, **options):
+        calls.append((command, options))
+        return subprocess.CompletedProcess(command, 0, stdout="proxy123\n", stderr="")
+
+    def fake_popen(command, **options):
+        calls.append((command, options))
+        (tmp_path / "live" / "eve.json").write_text(EVE[0] + "\n", encoding="utf-8")
+        return FakeSensor(["Engine started.\n"])
+
+    def ctrl_c(prompt):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    monkeypatch.setattr("builtins.input", ctrl_c)
+    assert ids_scan.watch_live() == 0
+    assert calls and all(options.get("stdin") is subprocess.DEVNULL for _, options in calls)
+    steps = [command[1:3] for command, _ in calls]
+    assert ["rm", "--force"] in steps and ["stop", "--time"] in steps      # leftover removed, sensor stopped
+    assert steps.index(["rm", "--force"]) < steps.index(["stop", "--time"])
+    assert "9100002" in capsys.readouterr().out
