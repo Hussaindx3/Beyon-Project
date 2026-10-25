@@ -1,0 +1,197 @@
+# User manual
+
+| | |
+|---|---|
+| **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
+| **Author** | Husain Abdulla (202204456), Bahrain Polytechnic · CLP at Beyon (Batelco), RAN Radio Back-office |
+| **Version** | 1.0 draft, 25 October 2026 |
+| **For** | Everyone who uses the system: RAN engineers, data analysts, auditors, administrators and interns, and every staff member with RAN Guard on their computer |
+| **Related** | `README.md` (every feature, for the people who run the lab), `docs/handover/runbook.md` (operations) |
+
+This manual says how to use the system, page by page and role by role. It does not explain how the system is
+built or run; for that, see the README and the runbook. The lab holds **synthetic data only**.
+
+## 1. Before you start
+
+* **Address:** `https://127.0.0.1:8443/dashboard/` in Chrome or Edge, on the computer where the lab runs.
+  `http://127.0.0.1:8080` only sends you to the HTTPS address.
+* **Account:** your administrator gives you an account with one role (section 3) and a temporary password.
+* **Your password is yours:** never share it, never write it in a sheet, a chat or an e-mail, and never send
+  a screenshot that shows it. Nobody from the project or IT will ever ask you for it.
+* **What is recorded:** every sign-in, refusal, upload, correction, approval, publication, export and triage
+  goes into a tamper-evident audit log with your username and the time. Passwords and data values never do.
+
+## 2. Signing in and out
+
+![The sign-in page](img/manual/01-sign-in.png)
+
+1. Enter your **username** and **password** and press **Sign in**.
+2. **First sign-in:** the system asks you to choose your own password before anything else (15 to 128
+   characters, not a common password, and without your username). Then sign in again with the new one.
+   A temporary password stops working after 24 hours.
+3. **Sign out** (left menu) when you finish: it ends your session at once.
+
+| Message | What it means | What to do |
+|---|---|---|
+| Wrong username or password, or the account is locked | Five wrong passwords lock the account for 15 minutes | Wait 15 minutes, or ask the administrator to unlock it |
+| Too many attempts. Wait a minute and try again | The sign-in limit (10 a minute) was reached | Wait one minute |
+| Your session has ended (sign-ins last 15 minutes) | Sessions are short on purpose | Sign in again |
+
+If you did not try to sign in and your account is locked, tell the auditor: someone may be guessing your password.
+
+## 3. What each role sees
+
+| Page | RAN Engineer | Data Analyst | Auditor | Admin | Intern |
+|---|---|---|---|---|---|
+| Data quality | ✓ | ✓ | ✓ | ✓ | ✓ (counts only) |
+| Check a sheet | ✓ | ✓ | | | |
+| Anomalies and site risk | ✓ | ✓ | ✓ | | |
+| Security | | | ✓ | ✓ | |
+| Blocked files | | | ✓ | ✓ | |
+| Exports (CSV) | ✓ | ✓ | ✓ | | |
+
+The menu shows only the pages your role may open, but the menu is not the protection: the system checks your
+role on every request. An Admin manages accounts and does not work on the data (separation of duties).
+
+## 4. Data quality (everyone)
+
+![The Data quality page](img/manual/02-data-quality.png)
+
+* **Published sites:** how many sites are in the trusted data, by status and by region.
+* **Latest publication:** completeness, duplicate sites and issues before and after cleaning, and how many
+  records were held back because of a blocking issue.
+* **Latest validation runs:** each upload's run and how many issues it found (not for interns).
+* **Exports (CSV):** see section 8.
+
+## 5. Check a sheet (RAN Engineers and Data Analysts)
+
+Check any site sheet as it is, in any layout, before it is shared or uploaded. **Nothing is stored**: the file
+goes to the system, is checked in memory and is forgotten.
+
+![A checked sheet with link problems](img/manual/03-check-a-sheet.png)
+
+1. Open **Check a sheet** and choose one `.xlsx` or `.csv` file (at most 20 MB, no macros).
+2. Read the result: the **quality score**, the count of problems by severity, every rule with its count and
+   what to do, and the list of problems with the **row number Excel shows**.
+3. Fix the problems in your own copy of the sheet, or send the list to the person who owns the data.
+
+| Severity | Meaning |
+|---|---|
+| High | An error that must be fixed (a missing mandatory field, a duplicate ID, a formula hidden in a cell, a dangerous link) |
+| Medium | Probably wrong, check it (a value outside the agreed list, a link to check before opening) |
+| Low | Tidy it (spaces at the start or end of a value) |
+| Review | Two fields disagree; ask the data owner which one is right |
+
+**Links.** Every link in the sheet is checked **without being opened**: links written in a cell, in a
+`HYPERLINK` formula, or attached to a cell. **SG-04** means a link that must not be opened (it can run
+something, open a network share or is on the block list): remove it and tell IT security. **SG-05** means a
+link to check before anyone opens it (not encrypted, an IP address, a look-alike name, a shortener, or a name
+hidden before `@`). Never click a link to "see if it is safe".
+
+The page refuses a file that is not really a sheet, holds macros, or is too large, and says which.
+
+## 6. Anomalies and site risk (RAN Engineers, Data Analysts and Auditors)
+
+After an upload, an engineer or analyst starts an **anomaly run**: it compares the upload with the trusted data
+and lists valid-looking but suspicious changes (a site that moved, equipment that changed with no reason).
+
+1. Choose a **run** (the newest is first).
+2. **Site risk:** sites ranked from 0 to 100 by their findings.
+3. **Findings:** each change, its detector, its score and the record.
+4. **Review an anomaly** (engineers and analysts): enter the finding's ID, choose *confirmed* or *false
+   positive*, and write what you checked. The note is required and recorded.
+
+A finding is a **lead to check, not proof** of a mistake or of misconduct.
+
+## 7. Security and Blocked files (Auditors and Admins)
+
+![The Security page](img/manual/04-security.png)
+
+**Security** shows patterns in the audit log (detectors SB-01 to SB-10) next to the alerts of the network
+sensor (SB-11, source *Network (Suricata)*):
+
+* **Open findings**, **Open network alerts**, and users at high risk.
+* **Findings:** filter by status and by **Source** (*Audit log* or *Network (Suricata)*).
+* **Recent warnings:** the latest warning events of the audit log.
+* **Analyse the audit log now:** looks for the patterns at once (the system also does it every hour).
+* **Verify the audit chain now:** recomputes every link of the chain. It must say *Chain intact*; anything else
+  is an incident (runbook, section 11).
+* **Review a security finding** (Auditors only): *confirmed*, *false positive* or *open* again, with a note. You
+  can never review a finding about yourself.
+
+![The Blocked files page](img/manual/05-blocked-files.png)
+
+**Blocked files** lists what RAN Guard blocked or warned about on the company's computers: the computer, the
+verdict, the real file type, the reasons and the file's fingerprint (SHA-256). It never shows the file's name
+or content. For a blocked file, ask the user where it came from and report the sender to IT security.
+
+## 8. Exports (RAN Engineers, Data Analysts and Auditors)
+
+On the Data quality page, **Prepare** an export of the published sites, the equipment or the issues of the latest
+run, then **Download** it.
+
+* Exports are **always masked**, for every role: coordinates to two decimals, serial numbers as `****1234`.
+* Text that a spreadsheet would run as a formula is neutralised with a leading `'`.
+* Every export is recorded with your name and the number of rows. Five exports within 30 minutes are reported
+  to the auditor (SB-10).
+* A file you save is outside the system's control: keep it only as long as you need it, and never send it
+  outside the company.
+
+## 9. The monthly data workflow (RAN Engineers)
+
+The six RAN files of the month go through these steps. They are done through the API (in the lab: the
+`/docs` page); the dashboard shows the results.
+
+| Step | Who | What happens |
+|---|---|---|
+| 1. Upload | Engineer or analyst | The six files go into `staging`, untouched; wrong files are refused |
+| 2. Validate | Engineer or analyst | 14 rules (VR-01 to VR-14) list every issue with its record |
+| 3. Anomaly run | Engineer or analyst | Suspicious changes against the trusted data (section 6) |
+| 4. Correct | An engineer or analyst proposes, **another** engineer approves | Every change has a source and a reason; nobody approves their own |
+| 5. Publish | Engineer | Records without blocking issues go into the trusted data and are sealed; the others are held back |
+| 6. Verify | Auditor | Integrity check of every sealed record, and the audit chain (section 7) |
+
+## 10. RAN Guard on your computer
+
+RAN Guard checks a file **before it opens**: what it really is, macros, risky content, the links inside it and
+Windows Defender. It also checks every file that finishes downloading.
+
+**Install:** run `RAN-Guard-Setup-1.3.0.exe` and follow the steps; no administrator rights are needed. To scan
+on every double-click, open **Settings > Apps > Default apps > RAN Guard** and choose it for Office, PDF and ZIP
+files (Windows lets only you change this).
+
+**Scan a file:** right-click it and choose **Scan with RAN Guard**, or double-click it once RAN Guard is your
+default. A new download is scanned by itself; a clean download stays quiet.
+
+![RAN Guard blocking a file](img/manual/06-ran-guard.png)
+
+| Verdict | What to do |
+|---|---|
+| ✓ **Clean** | Open it with **Open** (RAN Guard checks again that the file was not changed since the scan) |
+| ! **Be careful** | Open it only if you trust where it came from (**Open anyway**); otherwise close it and ask the sender |
+| ✕ **Blocked** | It is not opened. If you expected the file, ask the sender for a clean copy. Never try to open it another way |
+
+**Check a link:** open the Start menu, type **Check a link**, paste the link you were sent and press **Check**.
+RAN Guard judges it from its text and **never opens it**: red *Do not open it*, yellow *Check it before
+opening*, green *Nothing risky found*. A green link is still only one you expected.
+
+![The Check a link window](img/manual/07-check-a-link.png)
+
+**What RAN Guard sends:** for a blocked or suspicious file, the computer's name, the file's fingerprint, its type,
+the verdict and the reason codes, never the file's name or content. Clean files are never reported.
+
+**Remove it:** Settings > Apps > RAN Guard > Uninstall. Nothing is left behind.
+
+## 11. Getting help
+
+| Problem | Ask |
+|---|---|
+| Account locked, forgotten password, wrong role | The administrator (a forgotten password is replaced by a temporary one) |
+| A file or a link you think is malicious | IT security, with the RAN Guard verdict; do not forward the file |
+| A finding you do not understand | The auditor |
+| A page that answers *Service unavailable* | Wait 30 seconds and try again; if it stays, the administrator |
+
+---
+
+*AI assistance: this manual was drafted with Claude from the system as built; the screenshots were taken and the
+manual checked against the live lab by the author.*
