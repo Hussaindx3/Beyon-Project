@@ -5,8 +5,8 @@
 # confirmed findings of the last risk_days days, at most 100. Changing this file
 # changes its SHA-256 fingerprint, which is logged with every analysis.
 
-version: "1.1"
-updated: 2026-10-05
+version: "1.2"
+updated: 2026-10-22
 utc_offset_hours: 3          # Bahrain time, for working hours
 risk_days: 30
 
@@ -87,3 +87,11 @@ detectors:
     score: 40
     params: {count: 5, minutes: 30}
     action: Many files were exported in a short time; check the person needed them (data leaving the system)
+
+  # Added 22 Oct (rules version 1.2, phase 3 step 3.4): the network's view next to the audit log's
+  - id: SB-11
+    name: Network alert (Suricata)
+    kind: network_alert
+    score: 50
+    params: {}
+    action: The network sensor matched an attack pattern; compare with the audit log at that time and find the source

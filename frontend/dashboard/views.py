@@ -291,8 +291,9 @@ def anomalies_page() -> None:
 
 
 def security_page() -> None:
-    header("Security", "Patterns in the tamper-evident audit log. Visible to Admins and Auditors only; only an Auditor "
-                       "may confirm or dismiss a finding, and never one about themselves.")
+    header("Security", "Patterns in the tamper-evident audit log, next to the alerts of the network sensor (Suricata). "
+                       "Visible to Admins and Auditors only; only an Auditor may confirm or dismiss a finding, and "
+                       "never one about themselves.")
     actions = st.container(horizontal=True, wrap=True, gap="small")
     if actions.button("Analyse the audit log now", icon=":material/manage_search:",
                       help="Looks for the security patterns in the events since the last analysis."):
@@ -313,6 +314,7 @@ def security_page() -> None:
     except ApiError as error:
         return handle(error)
     figures([("Open findings", data["open"]),
+             ("Open network alerts", data["network_open"]),
              ("Users at high risk", sum(1 for r in data["risks"] if r["level"] == "High")),
              ("Users with findings", len(data["risks"]))])
     left, right = st.columns(2)
@@ -327,11 +329,15 @@ def security_page() -> None:
     names = [f"Findings ({len(data['findings'])})", "Recent warnings"] + (["Integrity checks"] if "checks" in data else [])
     tabs = st.tabs(names)
     with tabs[0]:
-        status = st.selectbox("Status", ["all", "open", "confirmed", "false_positive"],
-                              format_func=lambda s: s.replace("_", " ").capitalize())
-        shown = [f for f in data["findings"] if status == "all" or f["status"] == status]
-        table(shown, ["finding_id", "detector_id", "detector_name", "subject", "score", "occurred_at", "message",
-                      "status", "triaged_by"], empty_text="No finding with this status.")
+        left, right = st.columns(2)
+        status = left.selectbox("Status", ["all", "open", "confirmed", "false_positive"],
+                                format_func=lambda s: s.replace("_", " ").capitalize())
+        source = right.selectbox("Source", ["all", *logic.SOURCES.values()],
+                                 format_func=lambda s: "Network and audit log" if s == "all" else s)
+        shown = [f for f in data["findings"] if (status == "all" or f["status"] == status)
+                 and (source == "all" or f["source"] == source)]
+        table(shown, ["finding_id", "source", "detector_id", "detector_name", "subject", "score", "occurred_at",
+                      "message", "status", "triaged_by"], empty_text="No finding with this status and source.")
     with tabs[1]:
         table(data["events"], ["event_id", "occurred_at", "severity", "event_type", "username", "message"],
               empty_text="No warning in the audit log.")

@@ -134,4 +134,13 @@ def test_no_docker_command_takes_the_keyboard_and_ctrl_c_still_gives_the_report(
     steps = [command[1:3] for command, _ in calls]
     assert ["rm", "--force"] in steps and ["stop", "--time"] in steps      # leftover removed, sensor stopped
     assert steps.index(["rm", "--force"]) < steps.index(["stop", "--time"])
-    assert "9100002" in capsys.readouterr().out
+    assert calls[-1][0][-3:] == ["-m", "app.ids_import", "live"]                # then into the dashboard
+    said = capsys.readouterr().out
+    assert "9100002" in said and "Sending the alerts to the framework" in said
+
+
+def test_the_alerts_go_to_the_dashboard_through_the_api_container_by_name(monkeypatch):
+    monkeypatch.setattr(ids_scan, "docker", lambda: "docker")
+    command = ids_scan.import_command("live")
+    assert command[:5] == ["docker", "compose", "exec", "-T", "api"]           # inside the lab, no new endpoint
+    assert command[-3:] == ["-m", "app.ids_import", "live"]                     # a name, never a path

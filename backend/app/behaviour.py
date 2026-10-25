@@ -5,7 +5,8 @@ approval and alarm. The detectors here read it and report patterns that
 deserve a look: bursts of failed sign-ins, password spraying, repeated
 lockouts, permission probing, attempts to break separation of duties, people
 approving each other's corrections a lot, sensitive actions at night,
-anomaly findings dismissed in bulk, and integrity or audit alarms.
+anomaly findings dismissed in bulk, integrity or audit alarms, and the
+alerts of the network sensor (Suricata) imported into the log.
 
 The detectors and thresholds come from a versioned catalogue
 (app/behaviour_rules.yaml), checked strictly before use. The analysis always
@@ -309,16 +310,32 @@ def integrity_alarm(det, events, rules, report):
             report(det, SYSTEM, event, event, text)
 
 
+def network_alert(det, events, rules, report):
+    """Alerts of the network sensor (Suricata), written to the chain by app/ids_import.py: one finding
+    for each group. Only events written by that import count (its own account, "system:ids")."""
+    for event in events:
+        if event.type != "ids_alert" or event.username != "system:ids":
+            continue
+        f = event.fields
+        alerts = f.get("alerts", "?")
+        count = _plural(int(alerts), "alert") if alerts.isdigit() else f"{alerts} alerts"
+        report(det, SYSTEM, event, event, f"Suricata rule {f.get('sid', '?')} "
+                                          f"\"{f.get('rule', '?').replace('_', ' ')}\": {count} between "
+                                          f"{f.get('src', '?')} and {f.get('dst', '?')}, first at "
+                                          f"{f.get('first', '?')} ({f.get('sensor', '?')})")
+
+
 DETECTORS = {"failed_login_burst": failed_login_burst, "password_spraying": password_spraying,
              "repeated_lockouts": repeated_lockouts, "permission_probing": permission_probing,
              "sod_violation": sod_violation, "mutual_approvals": mutual_approvals, "off_hours": off_hours,
-             "bulk_dismissal": bulk_dismissal, "bulk_export": bulk_export, "integrity_alarm": integrity_alarm}
+             "bulk_dismissal": bulk_dismissal, "bulk_export": bulk_export, "integrity_alarm": integrity_alarm,
+             "network_alert": network_alert}
 
 PARAMS = {"failed_login_burst": {"count", "minutes"}, "password_spraying": {"accounts", "minutes"},
           "repeated_lockouts": {"count", "hours"}, "permission_probing": {"count", "minutes"},
           "sod_violation": set(), "mutual_approvals": {"each_way", "hours"},
           "off_hours": {"start_hour", "end_hour", "events"}, "bulk_dismissal": {"count", "minutes"},
-          "bulk_export": {"count", "minutes"}, "integrity_alarm": set()}
+          "bulk_export": {"count", "minutes"}, "integrity_alarm": set(), "network_alert": set()}
 
 
 # --------------------------------------------------------------------------- running and scoring

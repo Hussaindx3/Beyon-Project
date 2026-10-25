@@ -103,14 +103,25 @@ def anomaly_view(api, run_id: int) -> dict:
     return {"run": run, "findings": findings, "by_detector": by_detector, "risks": risks}
 
 
+# Where a security finding comes from: the network sensor (Suricata alerts imported by app/ids_import.py,
+# phase 3 step 3.4) or the application's own audit log (every other detector)
+NETWORK_DETECTOR = "SB-11"
+SOURCES = {"network": "Network (Suricata)", "audit": "Audit log"}
+
+
+def source_of(finding: dict) -> str:
+    return SOURCES["network" if finding["detector_id"] == NETWORK_DETECTOR else "audit"]
+
+
 def security_view(api) -> dict:
     risks = api.get("/security/risk")
-    findings = all_pages(api, "/security/findings", maximum=500)
+    findings = [{**f, "source": source_of(f)} for f in all_pages(api, "/security/findings", maximum=500)]
     counted = [f for f in findings if f["status"] != "false_positive"]
     names = {f["detector_id"]: f["detector_name"] for f in counted}
     by_detector = Counter(f["detector_id"] for f in counted)
     data = {"risks": risks, "findings": findings,
             "open": sum(1 for f in findings if f["status"] == "open"),
+            "network_open": sum(1 for f in findings if f["status"] == "open" and f["source"] == SOURCES["network"]),
             "by_detector": [{"detector": d, "name": names[d], "findings": n} for d, n in sorted(by_detector.items())],
             "events": api.get("/security/events", limit=20)["items"]}
     if api.can("integrity:read_alerts"):

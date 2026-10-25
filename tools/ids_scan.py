@@ -2,7 +2,13 @@
 
     python -m tools.ids_scan --update                    download the ET Open rules (needs internet)
     python -m tools.ids_scan data/captures/<file>.pcapng [...]   run Suricata on captures, list alerts
-    python -m tools.ids_scan --live                      watch the lab's own network until Enter is pressed
+    python -m tools.ids_scan --live                      watch the lab's own network until Enter is pressed,
+                                                         then send the alerts to the dashboard
+    python -m tools.ids_scan <capture> --to-dashboard    send a capture's alerts to the dashboard as well
+
+Into the dashboard (step 3.4): the API container imports the alerts into the hash-chained audit log
+(backend/app/ids_import.py, run with docker compose exec), where they become security findings of
+detector SB-11 next to the findings from the audit log. No password and no new endpoint are needed.
 
 Live mode (step 3.2): on port 8443 everything is encrypted, so an IDS outside the lab sees nothing of
 what is said. Inside, Nginx talks to the API and the dashboard in plain HTTP over Docker's internal
@@ -110,6 +116,22 @@ def stop(sensor) -> None:
         sensor.kill()
 
 
+def import_command(name: str) -> list[str]:
+    """The API container reads data/suricata/<name>/eve.json (mounted read-only) into the audit chain."""
+    return [docker(), "compose", "exec", "-T", "api", "python", "-m", "app.ids_import", name]
+
+
+def to_dashboard(name: str) -> bool:
+    print("Sending the alerts to the framework (dashboard, Security page)...")
+    proc = run(import_command(name))
+    said = (proc.stdout.strip() or proc.stderr.strip())[-600:]
+    print("\n".join("   " + line for line in said.splitlines()) or "   (no answer)")
+    if proc.returncode != 0:
+        print(f"   Not imported (code {proc.returncode}). Is the lab running? Try again with: "
+              f"docker compose exec api python -m app.ids_import {name}")
+    return proc.returncode == 0
+
+
 def watch_live() -> int:
     """Start the sensor, wait until its rules are loaded, watch until Enter (or Ctrl+C), stop it, report.
 
@@ -146,7 +168,7 @@ def watch_live() -> int:
         print("Suricata wrote no results.")
         return 2
     print(report("live: traffic between Nginx and the API", summary(eve.read_text(encoding="utf-8").splitlines())))
-    return 0
+    return 0 if to_dashboard("live") else 2
 
 
 def summary(eve_lines) -> dict:
@@ -188,7 +210,7 @@ def report(name: str, result: dict) -> str:
 def run(command: list[str]) -> subprocess.CompletedProcess:
     # Docker with arguments built above from fixed values and file paths (Bandit B603 reviewed 22 Oct)
     return subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True,  # nosec B603
-                          timeout=1800, check=False)
+                          timeout=1800, check=False, cwd=ROOT)       # cwd: docker compose finds the lab
 
 
 def main() -> int:
@@ -196,6 +218,7 @@ def main() -> int:
     parser.add_argument("captures", nargs="*", type=Path, help=".pcap or .pcapng files")
     parser.add_argument("--update", action="store_true", help="download the ET Open rules first (internet)")
     parser.add_argument("--live", action="store_true", help="watch the lab's own network until Enter is pressed")
+    parser.add_argument("--to-dashboard", action="store_true", help="send each capture's alerts to the dashboard")
     args = parser.parse_args()
     try:
         if args.live:
@@ -224,6 +247,8 @@ def main() -> int:
                 print(f"== {capture.name}\n   Suricata wrote no results (code {proc.returncode}):\n{said}")
                 continue
             print(report(capture.name, summary(eve.read_text(encoding="utf-8").splitlines())))
+            if args.to_dashboard:
+                to_dashboard(capture.stem)
     except FileNotFoundError as problem:
         print(problem)
         return 2
