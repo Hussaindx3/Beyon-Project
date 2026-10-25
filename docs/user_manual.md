@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Husain Abdulla (202204456), Bahrain Polytechnic · CLP at Beyon (Batelco), RAN Radio Back-office |
-| **Version** | 1.0 draft, 25 October 2026 |
+| **Version** | 1.1 draft, 25 October 2026 (screenshots; RAN Guard 1.3.1; the browser's *Not secure* in the lab) · 1.0, 25 October 2026 |
 | **For** | Everyone who uses the system: RAN engineers, data analysts, auditors, administrators and interns, and every staff member with RAN Guard on their computer |
 | **Related** | `README.md` (every feature, for the people who run the lab), `docs/handover/runbook.md` (operations) |
 
@@ -14,7 +14,9 @@ built or run; for that, see the README and the runbook. The lab holds **syntheti
 ## 1. Before you start
 
 * **Address:** `https://127.0.0.1:8443/dashboard/` in Chrome or Edge, on the computer where the lab runs.
-  `http://127.0.0.1:8080` only sends you to the HTTPS address.
+  `http://127.0.0.1:8080` only sends you to the HTTPS address. In the lab the browser shows **Not secure**:
+  the connection is encrypted (TLS 1.3), but the certificate is the lab's own, which the browser does not know.
+  A server in the company gets a certificate from the company's authority, and the warning goes.
 * **Account:** your administrator gives you an account with one role (section 3) and a temporary password.
 * **Your password is yours:** never share it, never write it in a sheet, a chat or an e-mail, and never send
   a screenshot that shows it. Nobody from the project or IT will ever ask you for it.
@@ -156,7 +158,8 @@ The six RAN files of the month go through these steps. They are done through the
 RAN Guard checks a file **before it opens**: what it really is, macros, risky content, the links inside it and
 Windows Defender. It also checks every file that finishes downloading.
 
-**Install:** run `RAN-Guard-Setup-1.3.0.exe` and follow the steps; no administrator rights are needed. To scan
+**Install or update:** run `RAN-Guard-Setup-1.3.1.exe` and follow the steps; no administrator rights are needed.
+An update installs over the older version and stops it first. To scan
 on every double-click, open **Settings > Apps > Default apps > RAN Guard** and choose it for Office, PDF and ZIP
 files (Windows lets only you change this).
 

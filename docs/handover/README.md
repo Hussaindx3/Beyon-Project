@@ -13,7 +13,7 @@
 |---|---|---|
 | Source code | The private GitHub repository (this repository); `README.md` explains every feature | Done |
 | Deployment and operations runbook | [`runbook.md`](runbook.md): the lab, RAN Guard, the network checks | Draft 1.1 |
-| RAN Guard (staff computers) | Source in `backend/guard`; installer built with `packaging\build_installer.bat` (version 1.3.0) | Done |
+| RAN Guard (staff computers) | Source in `backend/guard`; installer built with `packaging\build_installer.bat` (version 1.3.1) | Done |
 | Network checks | `tools/exposure_check.py` (Nmap), `tools/ids_scan.py` and `infra/suricata/ran-lab.rules` (Suricata), `tools/lab_scenarios.py` | Done |
 | User manual | [`docs/user_manual.md`](../user_manual.md): every page by role, RAN Guard and Check a link | Draft 1.0 |
 | Rule catalogues | `backend/quality/rule_catalogue.yaml` (VR-01 to VR-14), `backend/quality/sheet_rules.yaml` (SH-01 to SH-15, SG-01 to SG-05), `backend/quality/link_blocklist.txt` (the link block list), `backend/quality/anomaly_catalogue.yaml` (AN-01 to AN-08), `backend/app/behaviour_rules.yaml` (SB-01 to SB-11), `infra/suricata/ran-lab.rules` (Suricata, SIDs 9100001 to 9100006) | Done |

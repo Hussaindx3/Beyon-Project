@@ -3,7 +3,7 @@
 ; Build RAN Guard.exe first (packaging\build_exe.bat): this script packs build\dist\RAN Guard.
 
 #define AppName "RAN Guard"
-#define AppVersion "1.3.0"
+#define AppVersion "1.3.1"
 #define AppExe "RAN Guard.exe"
 
 [Setup]
@@ -25,6 +25,7 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 ; An update replaces RAN Guard.exe while the Downloads watcher may be running: close it first
+; (and see PrepareToInstall below: on 25 Oct this alone did not stop the watcher, finding F-21)
 CloseApplications=force
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -50,6 +51,19 @@ Filename: "{app}\{#AppExe}"; Parameters: "--watch"; Description: "Start watching
 Filename: "{app}\{#AppExe}"; Parameters: "--uninstall"; RunOnceId: "RANGuardUninstall"; Flags: waituntilterminated
 ; Stops the running watcher (and any open RAN Guard window), so its files can be removed
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM ""{#AppExe}"""; RunOnceId: "RANGuardStop"; Flags: runhidden waituntilterminated
+
+[Code]
+// Before any file is copied, stop every RAN Guard of this user, the Downloads watcher included: Windows does not
+// let a running program be replaced. On 25 Oct the update from 1.2.0 to 1.3.0 stopped with "DeleteFile failed;
+// code 5. Access is denied" on RAN Guard.exe although CloseApplications=force was set (finding F-21). The last
+// step of the installer starts the watcher again.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM "{#AppExe}"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Result := '';
+end;
 
 [UninstallDelete]
 ; The log folder (%LOCALAPPDATA%\RANGuard)
