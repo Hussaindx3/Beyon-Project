@@ -114,8 +114,10 @@ class AuditChainHandler(logging.Handler):
             _inside.busy = False
 
 
-def verify_chain(conn: Connection) -> dict:
-    """Walk the chain from the first event and compare it with every anchor."""
+def verify_chain(conn: Connection, file_anchors: list | None = None) -> dict:
+    """Walk the chain from the first event and compare it with every anchor: those in the database and
+    those of the anchor file, or `file_anchors` instead of the file (a restored backup is checked against
+    the anchor file saved with it, app/restore_check.py)."""
     key = settings.audit_signing_key()
     prev, count, problem, bad_id, hashes = GENESIS, 0, None, None, {}
     for row in conn.execute(select(audit_event).order_by(audit_event.c.event_id)).mappings():
@@ -134,7 +136,7 @@ def verify_chain(conn: Connection) -> dict:
         prev = row["event_hash"]
 
     anchors = [dict(a) for a in conn.execute(select(chain_anchor.c.last_event_id, chain_anchor.c.last_hash)).mappings()]
-    anchors += read_anchor_file()
+    anchors += read_anchor_file() if file_anchors is None else file_anchors
     bad_line = None
     for anchor in anchors:
         if problem:
@@ -158,8 +160,13 @@ def read_anchor_file() -> list:
     path = Path(settings.audit_anchor_file)
     if not path.exists():
         return []
+    return parse_anchor_lines(path.read_text(encoding="utf-8", errors="replace").splitlines())
+
+
+def parse_anchor_lines(lines) -> list:
+    """Anchors from the lines of an anchor file; a line that cannot be read becomes {"damaged_line": n}."""
     anchors = []
-    for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), start=1):
+    for number, line in enumerate(lines, start=1):
         try:
             item = json.loads(line)
             anchors.append({"last_event_id": int(item["last_event_id"]), "last_hash": str(item["last_hash"])})

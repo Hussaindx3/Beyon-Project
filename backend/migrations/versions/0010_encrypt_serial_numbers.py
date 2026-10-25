@@ -28,6 +28,9 @@ down_revision = '0009'
 branch_labels = None
 depends_on = None
 
+# The sensitive fields at this revision, written out so the migration does not change with the schema module
+# (with the site fields of 0014 it failed on a new, empty database: F-22)
+FIELDS = {"equipment": ("serial_number",)}
 CORRECTION_RULE = ("NOT (table_name = 'equipment' AND field = 'serial_number') OR "
                    f"(({encrypted_only('old_value')}) AND ({encrypted_only('proposed_value')}))")
 
@@ -36,7 +39,7 @@ def upgrade() -> None:
     op.alter_column('equipment', 'serial_number', schema='core', type_=sa.Text(),
                     existing_type=sa.String(length=40), existing_nullable=False)
 
-    counts = convert_existing(op.get_bind(), encrypt=True)
+    counts = convert_existing(op.get_bind(), encrypt=True, fields=FIELDS)
     print("Encrypted existing serial numbers: " + ", ".join(f"{place}={n}" for place, n in counts.items()))
 
     op.create_check_constraint('ck_staging_equipment_serial_number_encrypted', 'equipment',
@@ -51,7 +54,7 @@ def downgrade() -> None:
     op.drop_constraint('ck_correction_sensitive_encrypted', 'correction_request', schema='app', type_='check')
     op.drop_constraint('ck_equipment_serial_encrypted', 'equipment', schema='core', type_='check')
     op.drop_constraint('ck_staging_equipment_serial_number_encrypted', 'equipment', schema='staging', type_='check')
-    counts = convert_existing(op.get_bind(), encrypt=False)
+    counts = convert_existing(op.get_bind(), encrypt=False, fields=FIELDS)
     print("Decrypted serial numbers: " + ", ".join(f"{place}={n}" for place, n in counts.items()))
     op.alter_column('equipment', 'serial_number', schema='core', type_=sa.String(length=40),
                     existing_type=sa.Text(), existing_nullable=False)
