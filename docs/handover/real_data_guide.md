@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Part of** | D12 Handover package (`docs/handover/README.md`) |
-| **Version** | 1.0 draft, 13 October 2026 |
+| **Version** | 1.1 draft, 25 October 2026 (RAN Guard, the network tools, the link block list) · 1.0, 13 October 2026 |
 | **For** | Batelco (Beyon) staff who may decide to try the prototype on real RAN data after the project |
 
 **Status.** This is a prototype. It was built and evaluated on **synthetic data only**, in a lab on one
@@ -17,7 +17,7 @@ before real data goes in. It is not an approval to do so.
 | Who | Approves |
 |---|---|
 | Owner of the RAN site data | Which data, which fields, for what purpose and for how long |
-| Information security | Hosting, the gaps in section 3, and a security test on the target environment |
+| Information security | Hosting, the gaps in section 3, a security test on the target environment, and any network scan, capture or intrusion detection on a company network |
 | Data protection (PDPL) | Landlord names and phones and any other personal data: purpose, minimisation, retention |
 | IT operations | The server, backups, monitoring and who operates it |
 
@@ -36,13 +36,16 @@ before real data goes in. It is not an approval to do so.
 | 2 | Keys and passwords made on a laptop | Generate new ones on the server; keep them in the company's secret store or a locked folder; offline backup held by two named people |
 | 3 | Accounts with passwords only | Personal accounts only, no shared ones; add single sign-on or a second factor (out of the project's scope) |
 | 4 | Alerts stay in the log (finding F-13) | Forward ERROR and WARNING security events to the company's monitoring or SIEM |
-| 5 | No antivirus on uploaded files | Scan every file with the company's antivirus before it reaches the upload or the sheet check |
+| 5 | The upload points check type, macros and size, not malware (ClamAV deferred, DC-27) | Scan every file with the company's antivirus before it reaches the upload or the sheet check; RAN Guard covers the staff computers |
 | 6 | Backup procedure written, restore not yet practised | Schedule backups (runbook, section 7) and test a restore before go-live |
 | 7 | Interactive `/docs` page | Keep `ENABLE_DOCS=false` (the default) on the server |
 | 8 | Synthetic data and demo tools in the repository | Do not run the generator, the drift tool or the importer's test folders on the server |
 | 9 | Rate limits and sizes tuned for a lab | Review them with real file sizes and user numbers |
 | 10 | Retention not defined | Decide how long uploads in `staging`, exports and audit events are kept |
 | 11 | Tested on synthetic data only | Repeat the security tests (`tools.security_scan`, ZAP) on the target environment and review the rules with the data owner |
+| 12 | RAN Guard is installed per user and not signed | Install it per machine through the company's software distribution and sign it with the company's code-signing certificate |
+| 13 | The link block list holds one test name | Fill it from the company's phishing reports, and keep the company's DNS or proxy filtering as well |
+| 14 | The Suricata sensor runs only when started, and sees Nginx as the client | A permanent sensor where TLS ends, approved by Information security, with its alerts sent to the SIEM |
 
 ## 4. A first real run, step by step
 
@@ -68,6 +71,7 @@ before real data goes in. It is not an approval to do so.
 * Turn off a control (four-eyes, masking, limits, logging) to make something pass.
 * Delete an account or an audit event; disable the account instead.
 * Run `docker compose down -v` on the server.
+* Scan, capture or monitor a company network without the written approval of Information security.
 
 ## 6. When the trial ends
 

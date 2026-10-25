@@ -49,6 +49,10 @@ RISKS = {0: "info", 1: "low", 2: "medium", 3: "high"}
 # ZAP alerts reviewed and accepted, by plugin id, each with its reason (first scan, 5 Oct)
 ZAP_ACCEPTED: dict = {
     "100001": "the /exports endpoints return CSV files on purpose (text/csv, step 29), not JSON",
+    "10024": "?username= on GET /audit/events and /security/events (Admins and Auditors) names an account, which is "
+             "not a secret; no password or token is ever sent in a URL (reviewed 25 Oct)",
+    "10015": "every API and dashboard answer carries Cache-Control: no-store (set at Nginx), which forbids storing "
+             "it at all (reviewed 25 Oct)",
 }
 CHECKS = ["bandit", "packages", "containers", "hardening", "gitleaks"]
 # Capabilities a service may keep: the official database and Nginx images start as root, prepare their

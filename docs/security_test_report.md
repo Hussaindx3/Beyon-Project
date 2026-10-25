@@ -5,7 +5,7 @@
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Deliverable** | #10 Security Test Report with evidence (proposal, deliverables table) |
 | **Author** | Husain Abdulla (202204456), Bahrain Polytechnic · CLP at Beyon (Batelco), RAN Radio Back-office |
-| **Version** | 1.8 draft, 25 October 2026 (links checked without opening them, phase 4: TC-38 and TC-39, section 7.13; F-20 found by pip-audit and fixed) · 1.7, 25 October 2026 (intrusion detection with Suricata, phase 3: F-19, TC-36 and TC-37, EM-14 in section 7.12) · 1.6, 22 October 2026 (network phase 1: Nmap and Wireshark, F-18, TC-34 and TC-35, EM-13 in section 7.11) · 1.5, 21 October 2026 (TC-33: RAN Guard on a new standard account, section 7.10) · 1.4, 20 October 2026 (RAN Guard, the file guard on the staff computers: F-15 to F-17, TC-30 to TC-32, EM-12 in section 7.10; figures of 20 Oct) · 1.3, 13 October 2026 (figures of the full evaluation run on the laptop, 13 Oct) · 1.2, 13 October 2026 (F-14: stress test of the sheet check, before release) · 1.1, 11 October 2026 (F-13 and the incident record, section 7.9) |
+| **Version** | 1.9 draft, 25 October 2026 (OWASP ZAP again, signed in as an Auditor: 27 read endpoints, 0 medium or high, section 7.5) · 1.8, 25 October 2026 (links checked without opening them, phase 4: TC-38 and TC-39, section 7.13; F-20 found by pip-audit and fixed) · 1.7, 25 October 2026 (intrusion detection with Suricata, phase 3: F-19, TC-36 and TC-37, EM-14 in section 7.12) · 1.6, 22 October 2026 (network phase 1: Nmap and Wireshark, F-18, TC-34 and TC-35, EM-13 in section 7.11) · 1.5, 21 October 2026 (TC-33: RAN Guard on a new standard account, section 7.10) · 1.4, 20 October 2026 (RAN Guard, the file guard on the staff computers: F-15 to F-17, TC-30 to TC-32, EM-12 in section 7.10; figures of 20 Oct) · 1.3, 13 October 2026 (figures of the full evaluation run on the laptop, 13 Oct) · 1.2, 13 October 2026 (F-14: stress test of the sheet check, before release) · 1.1, 11 October 2026 (F-13 and the incident record, section 7.9) |
 | **Test period** | 27 September – 25 October 2026 |
 | **Related documents** | `threat_model.md` (threats, findings, security requirements), `design_spec.md` (test plan, section 6), `evaluation.md` (measured results) |
 
@@ -30,7 +30,7 @@ Guard is now checked without being opened (section 7.13).
 | Security requirements met | **19 of 19** (SR-01 to SR-19; SR-17 on the staff computers) |
 | Unauthorised requests refused | **125 of 125**; authorised requests wrongly refused: **0 of 110** (evaluation run, 13 Oct) |
 | Injection requests | **1,260**: no server error, no echoed payload, no data returned, database unchanged |
-| OWASP ZAP (21 read endpoints, signed in) | **0 high, 0 medium**; 1 low (reviewed, by design); 2 informational |
+| OWASP ZAP (27 read endpoints, signed in as an Auditor, 25 Oct) | **0 high, 0 medium, 0 low**; 3 informational (reviewed). On 11 Oct, as a RAN Engineer (21 endpoints): 0 high, 0 medium, 1 low (by design) |
 | Bandit, pip-audit, gitleaks, container hardening | **All PASS** after F-20 was fixed (25 Oct; the evaluation run before the fix showed pip-audit and gitleaks FAIL, section 7.2 and 7.3) |
 | Network exposure (EM-13) | Only **8443 and 8080** open of the project; database, API, dashboard and Docker API **closed**; the word `password` in **none of 5,976** captured packets on 8443; on 8080 only a redirect, and one cookie in clear (F-18, fixed) |
 | Link check | Every link judged on its text and **never opened** (the tests fail if a check uses the network); in the sample sheet **4** links blocked and **5** to check; RAN Guard: **7 of 7** link samples with their expected verdict, a remote template blocked |
@@ -220,6 +220,16 @@ revoked when the scan ends.
 | Medium | 0 | |
 | Low | 1: unexpected content type on the `/exports` endpoints | **By design**: exports return CSV files (`text/csv`), not JSON. Recorded as reviewed in the scan tool |
 | Informational | 2 | 4,780 attack requests were answered with a client error (4xx), which is the intended refusal; a note on cache headers (the API answers already send `Cache-Control: no-store`) |
+
+**Again on 25 Oct**, after RAN Guard's reports, the security findings with SB-11, the Blocked files page and
+the link check had been added, the scan ran signed in as an **Auditor**, the role that may read the most
+endpoints: **27 read endpoints, 0 high, 0 medium, 0 low.**
+
+| Alert (informational) | URLs | Disposition |
+|---|---|---|
+| A client error response code was returned | 61 | The intended refusal of attack requests (4xx) |
+| Sensitive information in URL | 2 | The `?username=` filter of `GET /audit/events` and `GET /security/events`, for Admins and Auditors: an account name is not a secret, and no password or token is ever sent in a URL. Reviewed and recorded in the scan tool |
+| Re-examine cache-control directives | 11 | Every answer carries `Cache-Control: no-store`, set at Nginx, which forbids storing it at all. Reviewed and recorded in the scan tool |
 
 ### 7.6 Injection test
 
@@ -426,7 +436,7 @@ whatever its address. The Check a link window in the Start menu showed `javascri
 ## 8. Limitations of the testing
 
 * **One tester, own lab:** no independent penetration test was carried out.
-* **ZAP covered the read endpoints only.** Write endpoints were left out so the scan would not fill the
+* **ZAP covered the read endpoints only** (as a RAN Engineer on 11 Oct and as an Auditor on 25 Oct). Write endpoints were left out so the scan would not fill the
   database; they are covered by the input-validation, upload, correction and publication tests.
 * **The dashboard** was checked with tests of its script policy and in a browser, not with ZAP.
 * **Denial of service** was tested only through the rate and size limits, not with load tests.

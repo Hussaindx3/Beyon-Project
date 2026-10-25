@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Part of** | D12 Handover package (`docs/handover/README.md`) |
-| **Version** | 1.0 draft, 13 October 2026 |
+| **Version** | 1.1 draft, 25 October 2026 (RAN Guard on the staff computers, the network checks, the link block list) · 1.0, 13 October 2026 |
 | **For** | Whoever runs the lab: start it, keep it healthy, back it up and react when a check fails |
 
 The README explains every feature step by step; this runbook is the short operational view. Commands
@@ -21,6 +21,8 @@ are for Windows (Command Prompt) in the project folder unless marked otherwise. 
 | `jobs` | Hourly integrity check, behaviour analysis, chain anchor, clean-up | No port | Application account, seal, audit and data keys |
 | `db` (PostgreSQL 17) | `staging`, `core`, `app`, `audit` | No port: Docker network only | Administrator password |
 | `migrate` | Creates and updates tables, then exits (`Exited (0)` is normal) | — | Administrator and application passwords |
+| Suricata sensor (on demand) | Network intrusion detection after TLS, inside Nginx's network; started by `tools.ids_scan --live`, never by `docker compose up` | No port | Nothing secret; its results stay in `data/suricata` |
+| RAN Guard (staff computers) | Scans a file before it opens; checks links; reports blocked files to `POST /guard/reports` | Windows program, per user | A device token, encrypted with DPAPI |
 
 Volumes: `db_data` (the database) and `anchors` (copies of the audit-chain head, outside the database).
 Secrets: files in the `secrets` folder (ignored by Git), mounted at `/run/secrets`, each container only its own.
@@ -64,6 +66,9 @@ The first Admin's temporary password is shown once and must be changed at first 
 | Audit chain | Auditor: `POST /audit/verify-chain` or Security page | `valid: true` |
 | Warnings | Auditor: `GET /security/events` | Read and explain every new warning |
 | Code and dependencies | `.venv\Scripts\python -m tools.security_scan` | `Overall: PASS` |
+| Attack on the read endpoints | `.venv\Scripts\python -m tools.security_scan --skip bandit packages containers hardening gitleaks --zap` (an Auditor account, about 10 minutes) | `[PASS] ZAP`, 0 medium or high |
+| Open ports | `.venv\Scripts\python -m tools.exposure_check` | `Exposure check: PASS`; explain any port reported as NEW before saving it |
+| Network alerts | `.venv\Scripts\python -m tools.ids_scan --live`, then Enter | The alerts are imported as SB-11 findings; explain each one |
 
 ## 5. Routine
 
@@ -73,7 +78,9 @@ The first Admin's temporary password is shown once and must be changed at first 
 | Every week | Auditor | Triage open security findings (confirmed or false positive, with a note); verify the chain |
 | Every month | Engineer | Upload the new export, run validation and anomaly detection, triage findings, publish |
 | Every month | Admin | Review accounts: disable leavers and unused accounts, check roles (section 6) |
-| Every month | Admin | Backup (section 7) and `tools.security_scan` |
+| Every month | Admin | Backup (section 7), `tools.security_scan` and `tools.exposure_check` |
+| Every month | IT security | Review the link block list (section 10) and RAN Guard's Blocked files page |
+| Every quarter, and after a large change | Admin | ZAP scan (section 4); a live Suricata run with `tools.lab_scenarios` in the lab |
 | After every code update | Admin | Section 8, then the full test suite |
 
 ## 6. Accounts
@@ -138,7 +145,36 @@ docker compose ps
 Never use `python -m app.make_secrets --force` on an existing lab: it would replace keys that stored data
 depends on (a key is added with `--add-key NAME` only when the README says so).
 
-## 9. When something goes wrong
+## 9. RAN Guard on the staff computers
+
+| Task | How |
+|---|---|
+| Build the installer | `packaging\build_installer.bat` (needs Inno Setup): `build\installer\RAN-Guard-Setup-<version>.exe` |
+| Install or update | Run the installer as the user (no administrator rights); a newer version installs over the old one |
+| Connect a computer | Admin: `POST /guard/devices` gives a device token once; on the computer `"RAN Guard.exe" --connect https://<server>:8443 <token file> <certificate file>`, then delete the token file |
+| Stop a computer reporting | Admin: `POST /guard/devices/revoke` |
+| Check a link | Start menu, *Check a link (RAN Guard)*: the link is judged, never opened |
+| Log | `%LOCALAPPDATA%\RANGuard\guard.log` (verdicts and reports, never a token or a link) |
+| Remove | Settings > Apps > RAN Guard > Uninstall: no `Run` entry, program folder or log is left |
+
+In a company: install it per machine through the software distribution, sign `RAN Guard.exe` with the
+company's code-signing certificate, and turn it on for Office, PDF and ZIP files by policy
+(`security_test_report.md`, recommendation 7).
+
+## 10. Network checks and the link block list
+
+* **Only the lab's own address** (`127.0.0.1`) is ever scanned, captured or tested. A company network is
+  scanned or monitored only with the written approval of Information security.
+* **Exposure check:** `tools.exposure_check` compares every open port with the design. A port reported as
+  NEW is explained (which program, why) before it is saved as known.
+* **Suricata:** `tools.ids_scan --update` refreshes the ET Open rules (internet needed); `tools.ids_scan --live`
+  watches until Enter and imports the alerts; `docker compose exec api python -m app.ids_import live` imports
+  again by hand (a second import adds nothing). The lab's own rules are `infra/suricata/ran-lab.rules`.
+* **Link block list:** `backend/quality/link_blocklist.txt`, one name per line, its subdomains blocked too. Add
+  names from the phishing reports through a pull request (a change is reviewed and versioned like code); the
+  API and RAN Guard read it, so rebuild both after a change.
+
+## 11. When something goes wrong
 
 | Symptom | Likely cause | What to do |
 |---|---|---|
@@ -150,6 +186,10 @@ depends on (a key is added with `--add-key NAME` only when the README says so).
 | SB-10 | Many exports in a short time | Ask the user why; exports are masked, but bulk extraction must have a reason |
 | Sheet check shows SG-04 or SG-05 | A link that must not be opened, or one to check first (the system never opened it) | Do not click it; ask who put it in the sheet; for SG-04 remove the link and report it to IT security |
 | SB-11 | Suricata saw an attack pattern on the network (password guessing, documentation requested, path or port scan) | Compare with the audit log at the same time; the address shown is Nginx's, so find the client in Nginx's log (`docker compose logs proxy`); the Auditor triages with a note |
+| Blocked files page shows `Link that must not be opened` | RAN Guard found a dangerous link inside a file on a staff computer | Ask the user where the file came from; report the sender to IT security; never open the link to check it |
+| A computer's blocked files do not reach the dashboard | The server was not reachable, or the device token was revoked | `guard.log` shows `report sent=… waiting=…`; waiting reports are sent later by themselves; a revoked computer must be connected again |
+| `exposure_check` FAILS with a NEW port | A program opened a port, or a lab service is published by mistake | Find the program (`netstat -ano`, Task Manager); close or explain it; never publish 5432, 8000, 8501 or 2375 |
+| `ids_scan --live` says Suricata stopped before it started | A sensor of an earlier run still exists, or the lab is not running | The tool removes an old sensor by itself; start the lab (`docker compose up -d`) and try again |
 | Every page answers 502 or 503 | API or dashboard restarting after a rebuild | Wait 30 seconds; `docker compose ps`; if it stays, `docker compose restart proxy` |
 | Sign-in answers 429 | Rate limit (10 per minute) | Wait one minute |
 | Upload or sheet check answers 413, 415 or 422 | File too large, wrong type, macros, or too much work | The message says which; never weaken the limit to make a file pass |
