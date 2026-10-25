@@ -57,7 +57,9 @@ Reason = Literal["disguised_program", "program", "macros", "damaged_office", "ma
                  "antivirus_unavailable", "other",
                  # content rules (backend/guard/rules/workbook.yar)
                  "excel4_macros", "dde_link", "unc_link", "external_link", "embedded_object", "activex",
-                 "content_unchecked"]
+                 "content_unchecked",
+                 # links inside a file, judged without opening them (guard/officelinks.py, quality/links.py)
+                 "dangerous_link", "link_to_check"]
 
 
 class DeviceIn(BaseModel):

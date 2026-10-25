@@ -138,7 +138,9 @@ GUARD_REASONS = {"macros": "Macros (not allowed)", "disguised_program": "Program
                  "excel4_macros": "Excel 4.0 macro sheet", "dde_link": "DDE link",
                  "unc_link": "Link to a network share", "external_link": "Link to another workbook",
                  "embedded_object": "Embedded object", "activex": "ActiveX control",
-                 "content_unchecked": "Could not be fully checked"}
+                 "content_unchecked": "Could not be fully checked",
+                 # links inside the file (phase 4)
+                 "dangerous_link": "Link that must not be opened", "link_to_check": "Link to check before opening"}
 FINGERPRINT_SHOWN = 12                                      # characters of the SHA-256 shown in the table
 FIELD = re.compile(r"(?:^| )([a-z0-9_]+)=(\S*)")
 
