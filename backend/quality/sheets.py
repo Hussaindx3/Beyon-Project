@@ -12,12 +12,16 @@ Used by the command-line tools (tools/import_site_list.py, tools/check_site_shee
   report it (a formula hidden in a data cell is a finding, SG-01);
 * the work is bounded whatever the content: each row is reported at most once per distance rule,
   at most MAX_PAIRS distances are measured per rule, and a sheet with more than MAX_PROBLEMS
-  problems is refused (thousands of rows at one spot cannot keep the server busy or fill its memory).
+  problems is refused (thousands of rows at one spot cannot keep the server busy or fill its memory);
+* every link in the sheet is checked without being opened (quality/links.py): links written in a
+  cell, the target of a HYPERLINK formula and the links attached to cells (Insert > Link), read from
+  the workbook's own parts with defusedxml. A dangerous link is SG-04, a link to check first SG-05.
 """
 import csv
 import hashlib
 import io
 import math
+import posixpath
 import re
 import statistics
 import zipfile
@@ -27,12 +31,15 @@ from pathlib import Path
 
 import yaml
 
+from quality.links import check_link, find_links, hyperlink_target
+
 MAX_BYTES = 20 * 1024 * 1024
 MAX_ROWS = 50_000
 MAX_CELLS = 1_000_000           # rows x columns read (a 1,000-site sheet of 21 columns has about 21,000)
 MAX_UNZIPPED = 200 * 1024 * 1024
 MAX_PAIRS = 1_000_000           # distances measured per rule (a real sheet of 1,000 sites needs a few thousand)
 MAX_PROBLEMS = 200_000          # more than this and the sheet is not in this layout at all
+MAX_HYPERLINKS = 10_000         # links attached to cells that are read from one workbook
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -90,6 +97,11 @@ def kind_of(data: bytes, suffix: str) -> str:
     return "csv"
 
 
+class Rows(list):
+    """The rows of a sheet, and the links attached to its cells: (Excel row, column number from 0, target)."""
+    hyperlinks: list = []
+
+
 def read_bytes(data: bytes, suffix: str, keep_formulas: bool = False) -> list:
     if kind_of(data, suffix) == "csv":
         try:
@@ -119,7 +131,70 @@ def read_bytes(data: bytes, suffix: str, keep_formulas: bool = False) -> list:
             raise SheetError("The Excel workbook cannot be read") from None
         finally:
             book.close()
+        rows = Rows(rows)
+        rows.hyperlinks = cell_hyperlinks(data)
     return rows
+
+
+# --------------------------------------------------------------------------- links attached to cells
+
+_MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+_REL = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+_PKG = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+
+
+def _cell(ref: str) -> tuple[int, int] | None:
+    """'B6' (or the first cell of 'B6:C7') as (row 6, column 1)."""
+    found = re.match(r"([A-Za-z]{1,3})(\d{1,7})", ref or "")
+    if not found:
+        return None
+    column = 0
+    for letter in found.group(1).upper():
+        column = column * 26 + ord(letter) - 64
+    return int(found.group(2)), column - 1
+
+
+def _relationships(package: zipfile.ZipFile, part: str) -> dict:
+    """Id -> (target, external) of a part's relationships."""
+    from defusedxml.ElementTree import fromstring
+    folder, name = posixpath.split(part)
+    rels = posixpath.join(folder, "_rels", name + ".rels")
+    if rels not in package.namelist():
+        return {}
+    tree = fromstring(package.read(rels))
+    return {r.get("Id"): (r.get("Target", ""), r.get("TargetMode") == "External") for r in tree.iter(_PKG + "Relationship")}
+
+
+def cell_hyperlinks(data: bytes) -> list:
+    """The links attached to the cells of the first worksheet (Insert > Link). Openpyxl does not read
+    them in read-only mode, so they come from the workbook's own parts, parsed with defusedxml. A
+    workbook that cannot be read this way gives no links here; its cells are still checked."""
+    from defusedxml.ElementTree import fromstring, iterparse
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as package:
+            workbook = fromstring(package.read("xl/workbook.xml"))
+            first = next(workbook.iter(_MAIN + "sheet"), None)
+            target, _ = _relationships(package, "xl/workbook.xml").get(first.get(_REL + "id") if first is not None
+                                                                         else None, ("", False))
+            if not target:
+                return []
+            part = target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join("xl", target))
+            links = _relationships(package, part)
+            found = []
+            with package.open(part) as sheet_xml:
+                for _, element in iterparse(sheet_xml, events=("end",)):
+                    if element.tag == _MAIN + "hyperlink":
+                        where, (target, external) = _cell(element.get("ref")), links.get(element.get(_REL + "id"),
+                                                                                           ("", False))
+                        if where and external and target:
+                            found.append((where[0], where[1], target))
+                            if len(found) >= MAX_HYPERLINKS:
+                                break
+                    elif element.tag == _MAIN + "row":
+                        element.clear()                       # keep memory flat on a large sheet
+            return found
+    except Exception:                                           # damaged or hostile parts: nothing extra to report
+        return []
 
 
 def within_limits(rows) -> list:
@@ -452,6 +527,42 @@ def generic_issues(sheet: Sheet):
             seen[key] = i
 
 
+def _shown(link: str) -> str:
+    """A link as it is shown in the report: without the user name and password it may carry."""
+    return clean(re.sub(r"(?i)^([a-z][a-z0-9+.-]*://)[^/@\s]*@", r"\1***@", link))
+
+
+def link_issues(sheet: Sheet, hyperlinks: list):
+    """(rule id, Excel row, column number, the link as shown, message) for every cell with a dangerous
+    link (SG-04) or a link to check before opening it (SG-05); one issue per cell, the worst link."""
+    def judged(excel_row, c, links, built=False):
+        results = [(link, check_link(link)) for link in links]
+        worst = next((x for x in results if x[1].verdict == "BLOCK"), None) or \
+            next((x for x in results if x[1].verdict == "WARN"), None)
+        if worst:
+            link, result = worst
+            rule = "SG-04" if result.verdict == "BLOCK" else "SG-05"
+            what = "has a link that must not be opened" if rule == "SG-04" else "has a link to check before opening"
+            return rule, excel_row, c, _shown(link), f"{what}: {result.text}"
+        if built:
+            return ("SG-05", excel_row, c, "", "has a link built by a formula: it cannot be checked without running "
+                                               "the formula, which is never done")
+        return None
+
+    for i, row in enumerate(sheet.rows):
+        for c, value in enumerate(row):
+            if not isinstance(value, str) or not value:
+                continue
+            target = hyperlink_target(value)
+            found = judged(sheet.excel_row(i), c, [target] if target else find_links(value), built=target == "")
+            if found:
+                yield found
+    for excel_row, c, target in hyperlinks:
+        found = judged(excel_row, c, [target])
+        if found:
+            yield found
+
+
 def check_rows(raw: list, name: str, rules: dict | None = None) -> dict:
     """Run every rule on the rows of one sheet (header rows included)."""
     rules = rules or load_rules()
@@ -484,6 +595,12 @@ def check_rows(raw: list, name: str, rules: dict | None = None) -> dict:
         if rule_id in generic:
             add(Issue(rule_id, generic[rule_id]["severity"], sheet.excel_row(i), site(i),
                       sheet.headings[c], text(sheet.rows[i][c]), f"{sheet.headings[c]} {message}"))
+    rows_at = {row: i for i, row in enumerate(sheet.numbers)}
+    for rule_id, excel_row, c, shown, message in link_issues(sheet, getattr(raw, "hyperlinks", [])):
+        if rule_id in generic:
+            heading = sheet.headings[c] if c < len(sheet.headings) else f"Column {c + 1}"
+            add(Issue(rule_id, generic[rule_id]["severity"], excel_row,
+                      site(rows_at[excel_row]) if excel_row in rows_at else "", heading, shown, f"{heading} {message}"))
     ran += list(generic.values())
     return {"file": name, "rows": len(sheet.rows), "columns": len(sheet.headings),
             "matched": len(sheet.col), "rules": rules, "ran": ran, "skipped": skipped, "issues": issues,

@@ -1,0 +1,8 @@
+# Names that are always blocked by the link check (backend/quality/links.py), with their subdomains.
+#
+# One name per line; "#" starts a comment. Kept by hand and versioned in Git: the system never
+# downloads a list by itself (it never goes to the internet for a check). In a company the security
+# team fills it, for example from its phishing reports.
+#
+# The entry below is a reserved test name (RFC 2606 ".example"): it never belongs to anyone.
+phishing-test.example

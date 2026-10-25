@@ -28,11 +28,11 @@ def test_an_engineer_checks_a_sheet_with_any_name_and_nothing_is_stored(client, 
     body = response.json()
     assert (body["rows"], body["columns"], body["recognised"], body["issues_total"]) == (30, 21, 20, 0)
     assert body["by_severity"] == {"High": 0, "Medium": 0, "Low": 0, "Review": 0}
-    assert len(body["rules"]) == 18 and body["skipped"] == [] and body["rules_version"] == "1.0"
+    assert len(body["rules"]) == 20 and body["skipped"] == [] and body["rules_version"] == "1.1"   # 1.1: links
     with db.connect() as conn:
         assert conn.execute(select(func.count()).select_from(load_batch)).scalar_one() == batches   # not loaded
         logged = [m for (m,) in conn.execute(select(audit_event.c.message)) if m.startswith("sheet_checked")]
-    assert logged == ["sheet_checked rows=30 issues=0 high=0 username=eng1"]   # counts only, no file name
+    assert logged == ["sheet_checked rows=30 issues=0 high=0 links_blocked=0 links_to_check=0 username=eng1"]   # counts only
 
 
 def test_problems_come_back_with_their_excel_rows_and_formulas_are_not_run(client, people, tmp_path):
@@ -41,7 +41,7 @@ def test_problems_come_back_with_their_excel_rows_and_formulas_are_not_run(clien
     data = workbook(tmp_path, rows, formula_cells=[("E6", '=HYPERLINK("http://x","Saar")')])
     body = post(client, "analyst1", "sites.xlsx", data).json()
     found = {(p["rule_id"], p["row"]) for p in body["issues"]}
-    assert found == {("SH-01", 3), ("SG-01", 6)} and body["by_severity"]["High"] == 2
+    assert found == {("SH-01", 3), ("SG-01", 6), ("SG-05", 6)} and body["by_severity"]["High"] == 2   # and its link
     formula = next(p for p in body["issues"] if p["rule_id"] == "SG-01")
     assert formula["value"].startswith("=HYPERLINK") and formula["severity"] == "High"
 
