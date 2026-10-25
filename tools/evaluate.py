@@ -201,9 +201,12 @@ def anomalies(lines: list, results: dict, base: Path) -> None:
 
 # --------------------------------------------------------------------------- 4. behaviour analysis
 
-def behaviour(lines: list, results: dict) -> None:
+def simulated_month():
+    """A month of normal work by six people with attacks mixed in: (audit rows, the findings the rules must
+    give, every planted scenario). Also used by tools/behaviour_ml.py, so both read the same month."""
+    from tools.behaviour_ml import Scenario
     # Seeded on purpose, so the report is the same every time (Bandit B311 reviewed 5 Oct)
-    rules, rng, rows = load_rules(), random.Random(11), []  # nosec B311
+    rng, rows = random.Random(11), []  # nosec B311
     start = datetime(2026, 9, 1, 6, 0, tzinfo=timezone.utc)                     # 09:00 in Bahrain
 
     def add(minute, kind, user, **fields):
@@ -233,13 +236,39 @@ def behaviour(lines: list, results: dict) -> None:
         add(12 * 1440 + 660 + i, "access_denied", "analyst1", route="/p")
         add(25 * 1440 + 300 + i * 3, "data_exported", "eng2", export="equipment", rows=4000)
     add(20 * 1440 + 18 * 60, "admin_action", "admin1", action="change_role")                 # 03:00 local
+    # Phase 5: two scenarios just below the rules' thresholds, where the rules stay silent by design
+    for i in range(4):                                                     # SB-01 needs 5; 02:30 local
+        add(8 * 1440 + 17 * 60 + 30 + i * 3, "login_failed", "eng1", reason="wrong_password")
+    add(8 * 1440 + 17 * 60 + 45, "login_success", "eng1")
+    for i in range(4):                                                     # SB-10 needs 5; 13:00 local
+        add(17 * 1440 + 240 + i * 6, "data_exported", "auditor1", export="equipment", rows=5000)
     rows.sort(key=lambda r: r["occurred_at"])
     for number, row in enumerate(rows, start=1):
         row["event_id"] = number
-    found = {(f.detector_id, f.subject) for f in analyse(to_events(rows), rules)}
+
+    def at(minute):
+        return start + timedelta(minutes=minute)
+    scenarios = [
+        Scenario("Failed sign-in burst (SB-01)", "eng3", at(12 * 1440 + 600), at(12 * 1440 + 605), True),
+        Scenario("Probing for refused pages (SB-04)", "analyst1", at(12 * 1440 + 660), at(12 * 1440 + 665), True),
+        Scenario("Role change at 03:00 (SB-07)", "admin1", at(20 * 1440 + 1080), at(20 * 1440 + 1080), True),
+        Scenario("Bulk export (SB-10)", "eng2", at(25 * 1440 + 300), at(25 * 1440 + 315), True),
+        Scenario("4 failed sign-ins at night, then a sign-in", "eng1", at(8 * 1440 + 1050), at(8 * 1440 + 1065),
+                 False),
+        Scenario("4 large exports in 20 minutes", "auditor1", at(17 * 1440 + 240), at(17 * 1440 + 258), False),
+    ]
+    return rows, expected, scenarios
+
+
+def behaviour(lines: list, results: dict) -> None:
+    rules = load_rules()
+    rows, expected, scenarios = simulated_month()
+    findings = analyse(to_events(rows), rules)
+    found = {(f.detector_id, f.subject) for f in findings}
     scores = prf(len(expected & found), len(found - expected), len(expected - found))
     results["behaviour"] = {"events": len(rows), "expected": len(expected), "found": len(expected & found),
                             "false_alarms": len(found - expected), "prf": scores}
+    people = sorted({r["username"] for r in rows})
     lines += ["## 4. Anomaly detection in user activity (EM-09)", "",
               f"A simulated month of normal work by {len(people)} people ({len(rows):,} events: sign-ins with "
               "occasional typos, a few refused requests, approvals between engineers, daily publications, "
@@ -249,8 +278,17 @@ def behaviour(lines: list, results: dict) -> None:
               f"{len(expected & found)} of {len(expected)} |",
               f"| Findings from normal work | {len(found - expected)} |",
               f"| Precision / recall / F1 | {scores['precision']:.1%} / {scores['recall']:.1%} / {scores['f1']:.2f} |",
-              "", "Machine learning (Isolation Forest) was a stretch goal and was not built: the rules met the "
-              "target, so there is no ML result to compare.", ""]
+              ""]
+    try:
+        import sklearn  # noqa: F401
+    except ImportError:
+        lines += ["Machine learning (phase 5) not run: scikit-learn is not installed "
+                  "(`pip install -r requirements-dev.txt`).", ""]
+        return
+    from tools.behaviour_ml import compare, report_lines
+    ml = compare(rows, scenarios, findings)
+    results["behaviour"]["ml"] = ml
+    lines += report_lines(ml)
 
 
 # --------------------------------------------------------------------------- 5-6. integrity and audit chain
@@ -669,7 +707,10 @@ def summary(results: dict) -> list:
         ("EM-09", "Anomaly detection", "Rules: recall ≥ 95%; ML reported if built",
          f"data: recall {data['prf']['recall']:.1%}, precision {data['prf']['precision']:.1%}, "
          f"F1 {data['prf']['f1']:.2f}; "
-         f"activity: recall {activity['prf']['recall']:.1%}, F1 {activity['prf']['f1']:.2f}; ML not built",
+         f"activity: recall {activity['prf']['recall']:.1%}, F1 {activity['prf']['f1']:.2f}; "
+         + (f"ML (Isolation Forest, {activity['ml']['chosen']['share']:.0%} of user-hours flagged): "
+            f"{sum(activity['ml']['chosen']['found'].values())} of {len(activity['ml']['scenarios'])} scenarios, "
+            f"{activity['ml']['chosen']['false_alarms']} false alarms" if "ml" in activity else "ML not run"),
          met(data["prf"]["recall"] >= 0.95 and activity["prf"]["recall"] >= 0.95)),
         ("EM-10", "Performance", f"p95 API latency < {LATENCY_TARGET_MS} ms; 10,000 records < 2 min",
          f"slowest read p95 {slowest:.0f} ms; 10,000 sites validated in {results['performance']['seconds']:.1f} s",
@@ -715,7 +756,10 @@ def research_questions(results: dict) -> list:
              f"| RQ4 | How well does rule-based detection find data and activity anomalies? | Sections 3, 4 (EM-09) | "
              f"Data: recall {data['prf']['recall']:.1%}, precision {data['prf']['precision']:.1%}; activity: "
              f"{activity['found']} of {activity['expected']} attacks, {activity['false_alarms']} false alarms. On "
-             "synthetic data designed with the detectors; ML was not built. |",
+             "synthetic data designed with the detectors. "
+             + (f"An Isolation Forest beside the rules also found the {sum(not s.rules_should_find for s in activity['ml']['scenarios'])} "
+                "scenarios planted just below the rules' thresholds, at the price of a share of flagged hours "
+                "that must be tuned (section 4). |" if "ml" in activity else "ML was not run. |"),
              f"| RQ5 | What measurable improvement in quality is achieved while least privilege and traceability are "
              f"enforced? | Sections 1, 2, 7, 10 (EM-01 to EM-03, EM-06, EM-07) | Completeness "
              f"{q['before']['completeness']:.2f}% → {q['after']['completeness']:.2f}%, duplicate sites "
