@@ -5,8 +5,8 @@
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Deliverable** | #10 Security Test Report with evidence (proposal, deliverables table) |
 | **Author** | Husain Abdulla (202204456), Bahrain Polytechnic · CLP at Beyon (Batelco), RAN Radio Back-office |
-| **Version** | 1.6 draft, 22 October 2026 (network phase 1: Nmap and Wireshark, F-18, TC-34 and TC-35, EM-13 in section 7.11) · 1.5, 21 October 2026 (TC-33: RAN Guard on a new standard account, section 7.10) · 1.4, 20 October 2026 (RAN Guard, the file guard on the staff computers: F-15 to F-17, TC-30 to TC-32, EM-12 in section 7.10; figures of 20 Oct) · 1.3, 13 October 2026 (figures of the full evaluation run on the laptop, 13 Oct) · 1.2, 13 October 2026 (F-14: stress test of the sheet check, before release) · 1.1, 11 October 2026 (F-13 and the incident record, section 7.9) |
-| **Test period** | 27 September – 22 October 2026 |
+| **Version** | 1.7 draft, 25 October 2026 (intrusion detection with Suricata, phase 3: F-19, TC-36 and TC-37, EM-14 in section 7.12) · 1.6, 22 October 2026 (network phase 1: Nmap and Wireshark, F-18, TC-34 and TC-35, EM-13 in section 7.11) · 1.5, 21 October 2026 (TC-33: RAN Guard on a new standard account, section 7.10) · 1.4, 20 October 2026 (RAN Guard, the file guard on the staff computers: F-15 to F-17, TC-30 to TC-32, EM-12 in section 7.10; figures of 20 Oct) · 1.3, 13 October 2026 (figures of the full evaluation run on the laptop, 13 Oct) · 1.2, 13 October 2026 (F-14: stress test of the sheet check, before release) · 1.1, 11 October 2026 (F-13 and the incident record, section 7.9) |
+| **Test period** | 27 September – 25 October 2026 |
 | **Related documents** | `threat_model.md` (threats, findings, security requirements), `design_spec.md` (test plan, section 6), `evaluation.md` (measured results) |
 
 ## 1. Summary
@@ -14,25 +14,28 @@
 The prototype was tested against the security requirements SR-01 to SR-17 of the threat model with
 static analysis, dependency and secret scanning, an inspection of the running containers, a dynamic
 scan with OWASP ZAP, an injection test of every read parameter, a role-by-endpoint access-control
-test, database privilege checks, 32 abuse-case test cases and a hands-on walkthrough of the whole
+test, database privilege checks, 37 abuse-case test cases and a hands-on walkthrough of the whole
 workflow by role. RAN Guard, the file guard on the staff computers (added 19 and 20 October), was
 measured on every risky and clean test file and tested end to end on the author's laptop, from a
-download to the dashboard (section 7.10).
+download to the dashboard (section 7.10). The network around the lab was checked with Nmap and Wireshark
+(section 7.11) and watched with Suricata, a network intrusion detection system, whose alerts now reach the
+audit chain and the dashboard (section 7.12).
 
 | Result | Figure |
 |---|---|
-| Findings raised during testing | **18** (1 High, 9 Medium, 8 Low): F-01 to F-18 |
-| Findings fixed and retested | **18 of 18** (F-07 accepted with a short lock as residual; for F-13, alerting a person is a recommendation, section 9) |
-| Security test cases passed | **35 of 35** (TC-01 to TC-35) |
-| Security requirements met | **17 of 17** built so far (SR-01 to SR-17; SR-17 on the staff computers); SR-18 in part (links to network shares), SR-19 in part (exposure check done, network alerts planned) |
+| Findings raised during testing | **19** (1 High, 9 Medium, 9 Low): F-01 to F-19 |
+| Findings fixed and retested | **19 of 19** (F-07 accepted with a short lock as residual; for F-13, alerting a person is a recommendation, section 9; F-19 covered by the network view) |
+| Security test cases passed | **37 of 37** (TC-01 to TC-37) |
+| Security requirements met | **18 of 18** built so far (SR-01 to SR-17 and SR-19; SR-17 on the staff computers); SR-18 in part (links to network shares; web links in phase 4) |
 | Unauthorised requests refused | **125 of 125**; authorised requests wrongly refused: **0 of 110** (evaluation run, 13 Oct) |
 | Injection requests | **1,260**: no server error, no echoed payload, no data returned, database unchanged |
 | OWASP ZAP (21 read endpoints, signed in) | **0 high, 0 medium**; 1 low (reviewed, by design); 2 informational |
 | Bandit, pip-audit, gitleaks, container hardening | **All PASS** (20 Oct) |
 | Network exposure (EM-13) | Only **8443 and 8080** open of the project; database, API, dashboard and Docker API **closed**; the word `password` in **none of 5,976** captured packets on 8443; on 8080 only a redirect, and one cookie in clear (F-18, fixed) |
+| Intrusion detection (EM-14) | **3 of 3** scripted scenarios raised their own alert live, between Nginx and the API; in the captures, the cookie sent to 8080 and the port scan; alerts in the audit chain as findings SB-11, chain intact |
 | RAN Guard (EM-12) | **8 of 8** risky test files stopped (5 blocked, 3 warned); **0 of 3** clean files blocked or warned |
 | Database privilege checks (`db_checks`) | **47 of 47** |
-| Automated tests | **392**: 384 passed and 8 skipped on the laptop (they need Nginx or Streamlit installed there), 20 Oct |
+| Automated tests | **427**: 425 passed and 2 skipped in the development container, 25 Oct (on the laptop more are skipped where Nginx, Streamlit, Suricata or `sh` are not installed) |
 
 No high or medium finding is open. The exit criteria of milestone M6 (design spec, 6.3) were met on
 5 October 2026.
@@ -46,6 +49,8 @@ No high or medium finding is open. The exit criteria of milestone M6 (design spe
   part and nothing that runs), a workbook with the author's own harmless macro and a damaged file. No
   real malware; the EICAR test file is removed by Windows Defender's real-time protection as soon as it
   is saved, so RAN Guard never sees it.
+* **Network scenarios:** three scripted attacks (`tools/lab_scenarios.py`), sent only to
+  `https://127.0.0.1:8443` with a user name that does not exist, so no account was locked.
 * **Data:** synthetic only. No real Batelco record, site, landlord or phone number was used.
 * **Authorisation:** every test targeted the author's own lab on `127.0.0.1`. No Batelco system and no
   third-party system was scanned.
@@ -60,7 +65,7 @@ No high or medium finding is open. The exit criteria of milestone M6 (design spe
 | Containers | `python:3.12-slim`, `postgres:17-alpine`, `nginx:1.27-alpine`; Streamlit 1.65.0 |
 | Scanners | Bandit 1.9.4, pip-audit 2.10.1, gitleaks 8.18.4 (`zricethezav/gitleaks`), OWASP ZAP 2.16.1 (`zaproxy/zap-stable`) |
 | Test framework | pytest 9.1.1 with an in-memory database; the key tests were also run against PostgreSQL |
-| Network tools | Nmap 7.992 with Npcap 1.89 (loopback capture), Wireshark 4.6.9 |
+| Network tools | Nmap 7.992 with Npcap 1.89 (loopback capture), Wireshark 4.6.9, Suricata 8.0.7 (`jasonish/suricata:8.0.7`) with the ET Open rules (`suricata-update`) |
 | RAN Guard | Windows Defender (`MpCmdRun`), oletools 0.60.2, yara-python 4.5.4; built with PyInstaller 6.22.3 and Inno Setup 7.1.0; RAN Guard 1.2.0 |
 
 ## 4. Method
@@ -75,10 +80,11 @@ No high or medium finding is open. The exit criteria of milestone M6 (design spe
 | Injection test | `tests/test_injection.py` | 18 payloads in each of the 70 query and path parameters of every read endpoint | SR-10, SR-11 |
 | Access-control test | `tests/test_rbac.py` | Every role against every protected endpoint, compared with the RBAC matrix | SR-04, SR-05 |
 | Database privileges | `python -m app.db_checks` | What the application's database account can and cannot do | SR-05, SR-09, SR-16 |
-| Abuse cases | pytest, live checks | TC-01 to TC-35 (section 6) | all |
+| Abuse cases | pytest, live checks | TC-01 to TC-37 (section 6) | all |
 | File-guard measurement | `python -m tools.measure_guard` | Every RAN Guard check, Defender included, on harmless risky samples and real clean files; nothing reported | SR-17, SR-18 |
 | Port scan | Nmap through `python -m tools.exposure_check` | Every TCP port of 127.0.0.1 against the design | SR-08, SR-19 |
 | Packet capture | Wireshark on the loopback adapter | What crosses the network during a sign-in on 8443 and a request to 8080 | SR-08, SR-19 |
+| Intrusion detection (NIDS) | Suricata through `python -m tools.ids_scan`, with ET Open and the lab's own rules | The phase 1 captures offline; live, the traffic between Nginx and the API during three scripted scenarios; the alerts imported into the audit chain | SR-07, SR-19 |
 | End-to-end test | Installed RAN Guard, the Downloads folder, the dashboard | A blocked file from the download to the Blocked files page | SR-17 |
 | Hands-on walkthrough | Swagger UI on the live lab | The whole workflow on the demo dataset, signed in as each role in turn: upload, validation, corrections, approval, publication, masking, integrity and audit checks | all |
 
@@ -109,12 +115,13 @@ Each finding was fixed, covered by an automated test where possible, and reteste
 | F-16 | Medium | A report the framework refused for good (422) stayed first in RAN Guard's outbox, so no later report from that computer would have reached the dashboard | Code review before new reason codes were released | Reports refused with 400 or 422 dropped and counted; the API, RAN Guard and the dashboard share one list of codes, checked by a test | `tests/test_guard_outbox.py`; live `report sent=1 waiting=0 dropped=0` |
 | F-17 | Low | The security scan failed on `main` after RAN Guard was merged: three Bandit findings without a review, five review notes in the wrong format | `tests/test_security_scan.py` | Each finding reviewed and marked with its reason | Security scan PASS (Bandit 11,252 lines) |
 | F-18 | Low | The dashboard's `_streamlit_xsrf` cookie had no `Secure` flag, so the browser also sent it in clear text to port 8080 | Wireshark, request to 8080 | Nginx makes every cookie `Secure` and `SameSite=Strict` | Through Nginx: `SameSite=Strict; Secure`; test (section 7.11) |
+| F-19 | Low | Password guessing with a user name that does not exist raised no security finding: SB-01 counts failures per existing account, SB-02 needs five accounts | Lab scenario with Suricata (TC-36): the network rule fired, the behaviour analysis did not | The network alert is imported into the audit chain and raised as SB-11 | Live, 25 Oct: SB-11 finding for rule 9100003 (section 7.12) |
 
 Full descriptions: threat model, section 7.
 
 ## 6. Security test cases
 
-All 35 test cases pass. Detailed expected results and test names: design spec, section 6.2.
+All 37 test cases pass. Detailed expected results and test names: design spec, section 6.2.
 
 | ID | What was tried | Result |
 |---|---|---|
@@ -153,6 +160,8 @@ All 35 test cases pass. Detailed expected results and test names: design spec, s
 | TC-33 | A new standard Windows account installs, uses and removes RAN Guard | No administrator prompt, no Python needed, watcher started at sign-in, nothing left after uninstall |
 | TC-34 | Nmap on every TCP port of the laptop against the design; a test listener on 9999 | PASS after explaining the laptop's ports; the listener (and Discord, started later) reported as new |
 | TC-35 | Wireshark during a sign-in on 8443 and a request to 8080 | 8443: TLS 1.3, no `password` in 5,976 packets; 8080: a redirect, with one cookie in clear (F-18, fixed) |
+| TC-36 | Suricata live inside Nginx's network during three scripted scenarios; offline on the phase 1 captures | Each scenario raised its own rule; the cookie to 8080 and the port scan found in the captures; 8443 only TLS (EM-14) |
+| TC-37 | The live alerts imported into the framework twice; the chain verified; names that are paths and damaged files | One finding SB-11 per group, nothing added the second time, chain intact, no traffic content in the chain |
 
 ## 7. Scan results
 
@@ -315,6 +324,58 @@ address.
 **What the captures do not show.** Between Nginx and the API the traffic is plain HTTP inside Docker's
 internal network, which Wireshark on the laptop does not see; phase 3 (Suricata) watches it.
 
+### 7.12 Intrusion detection: Suricata (EM-14, phase 3)
+
+**Where a sensor can see anything.** On 8443 everything is encrypted (TLS 1.3, the certificate included),
+so a network sensor outside the lab sees only that a connection was made, exactly like an attacker.
+Inside the lab, Nginx speaks plain HTTP to the API over Docker's internal network. `tools/ids_scan.py`
+therefore runs Suricata in two ways: offline on the captures of phase 1, in a container with no network
+and read-only inputs, and live, on demand, inside Nginx's own network (`--network container:<proxy>`),
+after TLS, which is where a company places a sensor. Six rules were written for the lab
+(`infra/suricata/ran-lab.rules`) and run next to the ET Open rules of the field:
+
+| SID | Rule | Seen in |
+|---|---|---|
+| 9100001 | A sign-in sent to the plain HTTP port | Development test capture only (no such request on the laptop) |
+| 9100002 | A cookie sent in clear text on the plain HTTP port | The 8080 capture of phase 1 (F-18, before the fix) |
+| 9100003 | Five answers "Invalid username or password" to one client within a minute | Live scenario 1 |
+| 9100004 | The API's documentation requested (`/docs`, `/openapi.json`) | Live scenario 2 |
+| 9100005 | Twenty "not found" answers to one client within 30 seconds (path scan) | Live scenario 3 |
+| 9100006 | Fifty refused connections to one client within 10 seconds (port scan) | The Nmap capture of phase 1 |
+
+**Offline (22 Oct).** On the 8443 capture Suricata logged only TLS details and raised no alert. On the
+8080 capture it raised 9100002. On the Nmap capture it raised 9100006 four times, and three of its own
+stream events for a TCP connection from a port to itself. The first version of 9100006 counted
+connection attempts (SYN) and raised a false alarm where no scan had run: on the loopback adapter every
+program connects from 127.0.0.1, so the browser and the laptop's own programs added up to "fifty
+attempts from one source". Revision 2 counts refused connections (RST), which a scan of closed ports
+produces and normal programs do not; the false alarm was gone and the scan was still found.
+
+**Live (22 Oct, TC-36).** With the sensor running, `python -m tools.lab_scenarios` sent six sign-ins with a
+user name that does not exist, the two documentation requests and 25 paths that do not exist. Suricata
+read the 33 HTTP requests between Nginx and the API and raised 9100003 once (one alert for each five
+failures), 9100004 twice and 9100005 once, and nothing else of the lab's rules. In the same run it saw
+32 TLS 1.3 connections from the laptop to Nginx without being able to read them: the same traffic,
+encrypted outside and readable inside. In an earlier run the scenarios were sent twice within a minute;
+Nginx answered five of the second six sign-ins with 429 before they reached the API, which is the rate
+limit of F-05 at work. The behaviour analysis of the audit log raised nothing for these sign-ins
+(F-19): the network saw what the application's detectors leave out, and the application never logs
+documentation requests or 404 answers at all.
+
+**Into the audit chain and the dashboard (25 Oct, TC-37).** `docker compose exec api python -m
+app.ids_import live` read the live results inside the API container and wrote one `ids_alert` warning
+per group of alerts to the audit chain (`alerts=4 groups=3 imported=3`, written as `system:ids`); the
+behaviour analysis turned them into three findings of detector SB-11 (`new=3`), shown on the Security
+page with the source Network (Suricata). The audit chain was verified intact afterwards. The events
+hold the rule, the two addresses and the time only, never a payload, a cookie or a header.
+
+**Tool fixes during the test.** Suricata 8 writes its results to the current folder when it reads a
+file, so `-l` now names the output folder. In the first live test on Windows the window ignored Enter,
+because the Docker commands shared the window's keyboard with the script; Docker now gets no keyboard,
+and Ctrl+C also stops the sensor cleanly and still gives the report.
+
+**EM-14 (every scripted lab scenario raises its alert): met.**
+
 ## 8. Limitations of the testing
 
 * **One tester, own lab:** no independent penetration test was carried out.
@@ -329,6 +390,10 @@ internal network, which Wireshark on the laptop does not see; phase 3 (Suricata)
   account (TC-33); a fresh Windows installation (a virtual machine) was not tested. Harmless samples
   only, so no real attack was tried.
 * **A per-user install** can be changed or switched off by its own user (T-50); accepted for the lab.
+* **Intrusion detection on demand only:** the sensor runs while it is started, not all the time. Behind
+  the proxy every client has Nginx's address, so the rules count all users together, and the live
+  sensor keeps Docker's default capabilities (the lab's services drop them all). ET Open was run but
+  not tuned for the lab.
 * **Network tests on the loopback address only:** browsers treat 127.0.0.1 as trustworthy (F-18) and
   ignore HSTS for an IP address, so a deployment on a real host name must be tested again.
 
@@ -350,6 +415,9 @@ any production use, the following are recommended:
    and ZIP files by policy instead of by each user, and send its blocked-file events to the SIEM as well.
 8. Serve the system under a real host name with a company certificate, so HSTS and Secure cookies take
    full effect, and repeat the exposure check (`python -m tools.exposure_check`) after every change.
+9. Run the network sensor all the time where TLS ends, send its alerts to the company's SIEM, give it
+   only the capabilities it needs, and let it see the client's address (from `X-Forwarded-For`, or a
+   sensor in front of the proxy), so a rule can count one client instead of all of them together (F-19).
 
 ## 10. How to reproduce
 
@@ -362,6 +430,9 @@ docker compose exec api python -m app.db_checks          # 47 database privilege
 .venv\Scripts\python -m tools.evaluate                    # every figure, written to reports/evaluation.md
 .venv\Scripts\python -m tools.measure_guard --stop <risky files> --clean <clean files>   # EM-12 (Windows)
 .venv\Scripts\python -m tools.exposure_check              # EM-13: open ports against the design (Nmap)
+.venv\Scripts\python -m tools.ids_scan data\captures\<capture>.pcapng   # Suricata on a saved capture
+.venv\Scripts\python -m tools.ids_scan --live              # EM-14: the sensor; meanwhile, in a second window:
+.venv\Scripts\python -m tools.lab_scenarios                # the three scenarios (then Enter in the first window)
 ```
 
 ---

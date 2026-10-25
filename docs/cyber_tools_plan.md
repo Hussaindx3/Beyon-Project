@@ -3,10 +3,10 @@
 | | |
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
-| **Version** | 1.2, 22 October 2026 (phase 1 done; F-18 found with Wireshark) · 1.1, 20 October 2026 (phase 2 built as RAN Guard; status and dates updated) · 1.0, 18 October 2026 |
+| **Version** | 1.3, 25 October 2026 (phase 3 done: Suricata on the captures and live, alerts in the audit chain and on the dashboard; F-19 found; dates from phase 4 moved by one day) · 1.2, 22 October 2026 (phase 1 done; F-18 found with Wireshark) · 1.1, 20 October 2026 (phase 2 built as RAN Guard; status and dates updated) · 1.0, 18 October 2026 |
 | **Source** | Recommendation of the industry mentor, Mr Mohammed Shehzad (October 2026); tools approved by him on 18 October 2026 |
 | **Decision** | DC-25 in `design_spec.md` (section 9) |
-| **Status** | Phase 0 (set-up) done 18 Oct. **Phase 2 (file guard) done 20 Oct**, built as RAN Guard on the staff computers (section 4, "As built"; DC-27, DC-28), EM-12 met. **Phase 1 (network exposure) done 22 Oct** (EM-13; F-18 found and fixed). Phases 3 to 5 follow; the extensions until 12 November (section 6) |
+| **Status** | Phase 0 (set-up) done 18 Oct. **Phase 2 (file guard) done 20 Oct**, built as RAN Guard on the staff computers (section 4, "As built"; DC-27, DC-28), EM-12 met. **Phase 1 (network exposure) done 22 Oct** (EM-13; F-18 found and fixed). **Phase 3 (intrusion detection) done 22 and 25 Oct** (EM-14; DC-29; F-19 found). Phases 4 and 5 follow; the extensions until 12 November (section 6) |
 
 ## 1. What the mentor asked
 
@@ -122,7 +122,7 @@ files blocked (EM-12 met; `security_test_report.md`, section 7.10). On 21 Octobe
 account installed it without administrator rights, it started by itself at sign-in and the uninstaller left
 nothing behind (TC-33).
 
-### Phase 3: intrusion detection (Suricata), 23 to 24 October
+### Phase 3: intrusion detection (Suricata), 22 and 25 October
 
 **Goal:** alerts from the network appear next to the alerts from the audit log, so one page shows both (a small
 SIEM view).
@@ -135,6 +135,19 @@ SIEM view).
 3. **Own rules** for lab scenarios run by the student: a sign-in sent to port 8080, many failed sign-ins in a
    short time, requests to `/docs` or `/openapi.json`, scanning of many paths.
 4. **Into the dashboard:** Suricata's `eve.json` alerts are imported as security findings (source `ids`).
+
+**As built (22 and 25 October).** All four steps done (DC-29 in `design_spec.md`):
+
+| Planned | As built | Why |
+|---|---|---|
+| Suricata on the phase 1 captures | `python -m tools.ids_scan <capture>`: Suricata 8.0.7 in Docker with no network and read-only inputs, ET Open (`--update`) and the lab's rules | The analysis of a capture never needs the network |
+| A lab-only Compose profile, in the proxy's network | `python -m tools.ids_scan --live`: started on demand inside Nginx's network, `NET_ADMIN`, no published port; stopped with Enter or Ctrl+C, then the report | A command was enough, and it keeps the sensor out of `docker compose up` |
+| Own rules for four lab scenarios | Six rules (`infra/suricata/ran-lab.rules`): the four planned, plus a cookie in clear on 8080 (F-18) and a port scan; `python -m tools.lab_scenarios` runs three of them against the lab only | The scripted run uses HTTPS only, so the rule for a sign-in sent to 8080 was checked on a test capture; the cookie and the port scan were found in the phase 1 captures |
+| Alerts imported as findings (source `ids`) | `docker compose exec api python -m app.ids_import <name>` (automatic after `--live`): each group of alerts becomes an `ids_alert` event in the audit chain and a finding of the new detector SB-11; the Security page shows the source (Network or Audit log) | Evidence in the same tamper-evident chain, no new endpoint and no password |
+
+Every scripted scenario raised its own rule (EM-14 met; `security_test_report.md`, section 7.12). The network
+also caught what the application's detectors leave out: password guessing with a user name that does not
+exist (F-19), documentation requests and a path scan, which the audit log never records.
 
 ### Phase 4: link check, 25 October
 
@@ -173,10 +186,10 @@ New threats for `threat_model.md`, added as each phase is built: T-44 malicious 
 dangerous or look-alike link, T-46 unexpected exposed service, T-47 network attack not visible in the
 application logs.
 
-**Status on 22 October:** SR-17 done on the staff computers, SR-18 in part (links to network shares inside
-Office files), SR-19 in part (exposure check done, alerts on the dashboard with phase 3); EM-12 and EM-13 met. T-44, T-45 and, for RAN Guard itself, T-48 to T-51 (forged reports,
-scanner overload, RAN Guard switched off, privacy of reports) are in the threat model (version 0.27);
-T-46 and T-47 are added with phases 1 and 3.
+**Status on 25 October:** SR-17 done on the staff computers, SR-18 in part (links to network shares inside
+Office files; web links in phase 4), SR-19 done; EM-12, EM-13 and EM-14 met. T-44 to T-47 and, for RAN Guard
+itself, T-48 to T-51 (forged reports, scanner overload, RAN Guard switched off, privacy of reports) are in the
+threat model (version 0.29).
 
 ## 6. Timeline: the core in one week, the extensions after
 
@@ -199,11 +212,12 @@ first, because the rules remain the control of record.
 | 19 Oct | Phase 1 started (Nmap); phase 2: RAN Guard engine, window, right-click and double-click (done) |
 | 20 Oct | Phase 2 finished: RAN Guard.exe and installer, reports to the dashboard, Downloads watcher, content rules; EM-12 met (done) |
 | 21 Oct | Meeting with Ms Narjis (back end and RAN Guard; moved from 22 Oct); thesis Chapter 1 |
-| 22 Oct | Phase 1 finished: Wireshark captures (F-18 found and fixed) and the repeatable exposure check (done); phase 3 starts |
-| 23 to 24 Oct | Phase 3 (Friday and Saturday; a rest weekend moves the rest of the week by two days) |
-| 25 Oct | Phase 4 |
-| 26 Oct | Phase 5 |
-| 27 Oct to 12 Nov | Extensions |
+| 22 Oct | Phase 1 finished: Wireshark captures (F-18 found and fixed) and the repeatable exposure check (done); phase 3: Suricata on the captures and live, the three lab scenarios (done) |
+| 23 to 24 Oct | Weekend (rest) |
+| 25 Oct | Phase 3 finished: alerts in the audit chain and on the dashboard (done); documents |
+| 26 Oct | Phase 4 |
+| 27 Oct | Phase 5 |
+| 28 Oct to 12 Nov | Extensions |
 | 31 Oct | Reflection 3 |
 | about 1 Nov | Usability session (EM-11) |
 | 14 Nov | Reflection 4 |

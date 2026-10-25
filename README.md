@@ -424,7 +424,8 @@ administrator password.
 ## Security behaviour findings and user risk
 
 `POST /security/analyse` (Admin or Auditor; the jobs container also runs it every hour) reads the
-whole audit log and stores new findings (rules in `backend/app/behaviour_rules.yaml`, SB-01 to SB-10).
+whole audit log and stores new findings (rules in `backend/app/behaviour_rules.yaml`, SB-01 to SB-11;
+SB-11 is a network alert from Suricata, see below).
 `GET /security/findings` lists them and `GET /security/risk` ranks users by risk (Admin and
 Auditor only). Only an **Auditor** may triage a finding (`POST /security/findings/{id}/triage`,
 note required), and never one about themselves.
@@ -519,6 +520,13 @@ python -m venv .venv
 .venv\Scripts\python -m pytest
 ```
 
+Every change goes through a branch and a pull request. Turn on the project's Git hook once, and a commit
+on `main` is refused (`.githooks/pre-commit`):
+
+```powershell
+git config core.hooksPath .githooks
+```
+
 ## Security measures already in place
 
 - Passwords live only in `.env`, which Git ignores; `.env.example` holds placeholders.
@@ -580,6 +588,27 @@ packaging\build_installer.bat                       # builds RAN Guard.exe, then
 
 Its log is `%LOCALAPPDATA%\RANGuard\guard.log` (every start, verdict and report; never a token). Only
 harmless samples are used for testing; no real malware.
+
+## Network: exposure check and intrusion detection (Suricata)
+
+The exposure check runs Nmap on every TCP port of `127.0.0.1` and compares the result with the design (only
+8443 and 8080 open). Suricata, a network intrusion detection system, runs in Docker with the ET Open rules
+and the lab's own (`infra/suricata/ran-lab.rules`): on a saved capture with no network, or live inside
+Nginx's network, after TLS, where the traffic to the API is readable. After a live run its alerts go into
+the audit chain and appear on the dashboard's Security page as findings SB-11 (source *Network
+(Suricata)*). Only the lab's own address is ever scanned or tested. Design: DC-29 in `docs/design_spec.md`;
+threats T-46 and T-47; results in `docs/security_test_report.md`, sections 7.11 and 7.12.
+
+```powershell
+.venv\Scripts\python -m tools.exposure_check                  # open ports against the design (Nmap)
+.venv\Scripts\python -m tools.ids_scan --update                # download the ET Open rules (once)
+.venv\Scripts\python -m tools.ids_scan data\captures\<file>.pcapng   # Suricata on a saved capture
+.venv\Scripts\python -m tools.ids_scan --live                  # the sensor, until Enter; then the alerts go to the dashboard
+.venv\Scripts\python -m tools.lab_scenarios                    # in a second window: three scripted attacks on the lab
+docker compose exec api python -m app.ids_import live          # import again by hand (adds nothing twice)
+```
+
+Captures and Suricata's results stay in `data/` (outside Git): they can hold what crossed the network.
 
 ## Diagrams and the back end
 
