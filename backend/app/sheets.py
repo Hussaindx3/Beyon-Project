@@ -11,6 +11,8 @@ Trust boundary TB-2: the file is untrusted.
   workbook may not unpack to more than 200 MB (a zip bomb is refused before parsing, 413);
 * parsed only with defusedxml, read-only, formulas read as text and never evaluated: a formula
   hidden in a data cell is reported (SG-01), not run;
+* every link in it is checked without being opened (quality/links.py; SG-04 must not be opened,
+  SG-05 check before opening), and the counts of both go into the audit chain;
 * never written to disk; the log records who checked a sheet and the counts, never a value from
   it, and never the file name (text the uploader chose).
 """
@@ -179,8 +181,9 @@ def check_sheet(file: UploadFile = File(description="One Excel (.xlsx) or CSV fi
     per_rule = {}
     for issue in issues:
         per_rule[issue.rule_id] = per_rule.get(issue.rule_id, 0) + 1
-    security_log.info("sheet_checked rows=%s issues=%s high=%s username=%s",
-                      result["rows"], len(issues), counts["High"], current.username)
+    security_log.info("sheet_checked rows=%s issues=%s high=%s links_blocked=%s links_to_check=%s username=%s",
+                      result["rows"], len(issues), counts["High"], per_rule.get("SG-04", 0), per_rule.get("SG-05", 0),
+                      current.username)
     return SheetCheckOut(
         rows=result["rows"], columns=result["columns"], recognised=result["matched"],
         rules_version=str(rules["version"]), rules_sha256=rules["sha256"], by_severity=counts,

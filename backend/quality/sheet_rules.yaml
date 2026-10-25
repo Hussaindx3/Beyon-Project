@@ -10,8 +10,8 @@
 # confirmed with the data owner before it is called an error.
 # Changing this file changes its SHA-256 fingerprint, which every report shows.
 
-version: "1.0"
-updated: 2026-10-13
+version: "1.1"
+updated: 2026-10-25
 
 columns:
   id_3g: "site id (3g)"
@@ -197,3 +197,14 @@ generic:
     dimension: Uniqueness
     severity: Medium
     action: Delete the repeated row.
+  # Added 25 Oct (version 1.1, phase 4 of docs/cyber_tools_plan.md): links are checked, never opened
+  - id: SG-04
+    name: Link that must not be opened
+    dimension: Security
+    severity: High
+    action: "Remove the link: it opens a network share, a file or a program, runs a script, or its name is on the block list."
+  - id: SG-05
+    name: Link to check before opening it
+    dimension: Security
+    severity: Medium
+    action: "Check where the link really goes before anyone opens it (not encrypted, an IP address, a look-alike name, a shortener or a hidden user name)."

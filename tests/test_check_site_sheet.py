@@ -72,7 +72,7 @@ def test_every_planted_problem_is_found_on_its_excel_row(tmp_path):
         ("SH-01", 3), ("SH-04", 4), ("SH-03", 5), ("SH-02", 7), ("SH-04", 7), ("SH-05", 8), ("SH-07", 8),
         ("SH-06", 12),
         ("SH-08", 11), ("SH-09", 13), ("SH-09", 14), ("SH-10", 15), ("SH-11", 16), ("SG-02", 17),
-        ("SH-07", 18), ("SH-12", 19), ("SG-01", 21),                          # site 19's name is a formula
+        ("SH-07", 18), ("SH-12", 19), ("SG-01", 21), ("SG-05", 21),           # site 19's name: a formula, http
         ("SH-02", 33), ("SG-03", 33), ("SH-06", 33), ("SH-15", 33)}           # the repeated row
     issue = next(i for i in result["issues"] if i.rule_id == "SG-01")
     assert issue.value.startswith("=HYPERLINK")                     # read as text, never evaluated
@@ -112,7 +112,7 @@ def test_a_rule_file_with_an_unknown_check_is_refused(tmp_path):
 
 def test_the_shipped_rules_load_and_every_check_exists():
     rules = checker.load_rules()
-    assert rules["version"] == "1.0" and len(rules["sha256"]) == 64
+    assert rules["version"] == "1.1" and len(rules["sha256"]) == 64          # 1.1: link rules SG-04, SG-05 (25 Oct)
     assert {r["check"] for r in rules["rules"]} <= set(sheets.CHECKS)
 
 
