@@ -5,7 +5,7 @@
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Deliverable** | #10 Security Test Report with evidence (proposal, deliverables table) |
 | **Author** | Husain Abdulla (202204456), Bahrain Polytechnic · CLP at Beyon (Batelco), RAN Radio Back-office |
-| **Version** | 1.9 draft, 25 October 2026 (OWASP ZAP again, signed in as an Auditor: 27 read endpoints, 0 medium or high, section 7.5) · 1.8, 25 October 2026 (links checked without opening them, phase 4: TC-38 and TC-39, section 7.13; F-20 found by pip-audit and fixed) · 1.7, 25 October 2026 (intrusion detection with Suricata, phase 3: F-19, TC-36 and TC-37, EM-14 in section 7.12) · 1.6, 22 October 2026 (network phase 1: Nmap and Wireshark, F-18, TC-34 and TC-35, EM-13 in section 7.11) · 1.5, 21 October 2026 (TC-33: RAN Guard on a new standard account, section 7.10) · 1.4, 20 October 2026 (RAN Guard, the file guard on the staff computers: F-15 to F-17, TC-30 to TC-32, EM-12 in section 7.10; figures of 20 Oct) · 1.3, 13 October 2026 (figures of the full evaluation run on the laptop, 13 Oct) · 1.2, 13 October 2026 (F-14: stress test of the sheet check, before release) · 1.1, 11 October 2026 (F-13 and the incident record, section 7.9) |
+| **Version** | 1.10 draft, 25 October 2026 (F-21: a RAN Guard update stopped while its watcher was running; RAN Guard 1.3.1) · 1.9, 25 October 2026 (OWASP ZAP again, signed in as an Auditor: 27 read endpoints, 0 medium or high, section 7.5) · 1.8, 25 October 2026 (links checked without opening them, phase 4: TC-38 and TC-39, section 7.13; F-20 found by pip-audit and fixed) · 1.7, 25 October 2026 (intrusion detection with Suricata, phase 3: F-19, TC-36 and TC-37, EM-14 in section 7.12) · 1.6, 22 October 2026 (network phase 1: Nmap and Wireshark, F-18, TC-34 and TC-35, EM-13 in section 7.11) · 1.5, 21 October 2026 (TC-33: RAN Guard on a new standard account, section 7.10) · 1.4, 20 October 2026 (RAN Guard, the file guard on the staff computers: F-15 to F-17, TC-30 to TC-32, EM-12 in section 7.10; figures of 20 Oct) · 1.3, 13 October 2026 (figures of the full evaluation run on the laptop, 13 Oct) · 1.2, 13 October 2026 (F-14: stress test of the sheet check, before release) · 1.1, 11 October 2026 (F-13 and the incident record, section 7.9) |
 | **Test period** | 27 September – 25 October 2026 |
 | **Related documents** | `threat_model.md` (threats, findings, security requirements), `design_spec.md` (test plan, section 6), `evaluation.md` (measured results) |
 
@@ -24,8 +24,8 @@ Guard is now checked without being opened (section 7.13).
 
 | Result | Figure |
 |---|---|
-| Findings raised during testing | **20** (1 High, 10 Medium, 9 Low): F-01 to F-20 |
-| Findings fixed and retested | **20 of 20** (F-07 accepted with a short lock as residual; for F-13, alerting a person is a recommendation, section 9; F-19 covered by the network view) |
+| Findings raised during testing | **21** (1 High, 10 Medium, 10 Low): F-01 to F-21 |
+| Findings fixed and retested | **21 of 21** (F-07 accepted with a short lock as residual; for F-13, alerting a person is a recommendation, section 9; F-19 covered by the network view) |
 | Security test cases passed | **39 of 39** (TC-01 to TC-39) |
 | Security requirements met | **19 of 19** (SR-01 to SR-19; SR-17 on the staff computers) |
 | Unauthorised requests refused | **125 of 125**; authorised requests wrongly refused: **0 of 110** (evaluation run, 13 Oct) |
@@ -68,7 +68,7 @@ No high or medium finding is open. The exit criteria of milestone M6 (design spe
 | Scanners | Bandit 1.9.4, pip-audit 2.10.1, gitleaks 8.18.4 (`zricethezav/gitleaks`), OWASP ZAP 2.16.1 (`zaproxy/zap-stable`) |
 | Test framework | pytest 9.1.1 with an in-memory database; the key tests were also run against PostgreSQL |
 | Network tools | Nmap 7.992 with Npcap 1.89 (loopback capture), Wireshark 4.6.9, Suricata 8.0.7 (`jasonish/suricata:8.0.7`) with the ET Open rules (`suricata-update`) |
-| RAN Guard | Windows Defender (`MpCmdRun`), oletools 0.60.2, yara-python 4.5.4; built with PyInstaller 6.22.3 and Inno Setup 7.1.0; RAN Guard 1.2.0 |
+| RAN Guard | Windows Defender (`MpCmdRun`), oletools 0.60.2, yara-python 4.5.4; built with PyInstaller 6.22.3 and Inno Setup 7.1.0; RAN Guard 1.2.0 (20 and 21 Oct), 1.3.0 and 1.3.1 (25 Oct) |
 
 ## 4. Method
 
@@ -120,6 +120,7 @@ Each finding was fixed, covered by an automated test where possible, and reteste
 | F-18 | Low | The dashboard's `_streamlit_xsrf` cookie had no `Secure` flag, so the browser also sent it in clear text to port 8080 | Wireshark, request to 8080 | Nginx makes every cookie `Secure` and `SameSite=Strict` | Through Nginx: `SameSite=Strict; Secure`; test (section 7.11) |
 | F-19 | Low | Password guessing with a user name that does not exist raised no security finding: SB-01 counts failures per existing account, SB-02 needs five accounts | Lab scenario with Suricata (TC-36): the network rule fired, the behaviour analysis did not | The network alert is imported into the audit chain and raised as SB-11 | Live, 25 Oct: SB-11 finding for rule 9100003 (section 7.12) |
 | F-20 | Medium | The dashboard image carried Pillow 12.3.0 (a dependency of Streamlit, not pinned) with 37 published advisories, all fixed in 13.0.0 | pip-audit, evaluation run of 25 Oct (EM-08 No) | Streamlit 1.66.1 and Pillow 13.0.0 pinned | pip-audit: 0 known vulnerabilities; dashboard tests pass |
+| F-21 | Low | Updating RAN Guard stopped with "Access is denied" on `RAN Guard.exe` while the old version's Downloads watcher was running | Installing 1.3.0 over 1.2.0 on the laptop | The installer stops RAN Guard before copying and starts the watcher again; RAN Guard 1.3.1 | 1.3.1 installed over 1.3.0 with the watcher running, no error; installer test |
 
 Full descriptions: threat model, section 7.
 

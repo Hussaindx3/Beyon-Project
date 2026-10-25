@@ -102,7 +102,9 @@ def test_the_installer_offers_check_a_link_and_the_build_packs_the_block_list():
     from pathlib import Path
     root = Path(__file__).resolve().parent.parent
     iss = (root / "packaging" / "ran_guard.iss").read_text(encoding="utf-8")
-    assert '#define AppVersion "1.3.0"' in iss and 'Parameters: "--link"' in iss
+    assert '#define AppVersion "1.3.1"' in iss and 'Parameters: "--link"' in iss
+    prepare = iss.split("function PrepareToInstall", 1)[1].split("end;", 1)[0]    # F-21: the watcher is stopped
+    assert "taskkill.exe" in prepare and '/IM "{#AppExe}"' in prepare and "--watch" in iss.split("[Run]")[1]
     build = (root / "packaging" / "build_exe.bat").read_text(encoding="utf-8")
     assert "link_blocklist.txt;quality" in build
-    assert "1, 3, 0, 0" in (root / "packaging" / "version_info.txt").read_text(encoding="utf-8")
+    assert "1, 3, 1, 0" in (root / "packaging" / "version_info.txt").read_text(encoding="utf-8")
