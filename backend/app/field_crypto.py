@@ -159,13 +159,17 @@ def decrypt_correction(row) -> dict:
 
 # --------------------------------------------------------------------------- existing rows (migration 0010)
 
-def convert_existing(conn, encrypt: bool = True) -> dict:
+def convert_existing(conn, encrypt: bool = True, fields: dict | None = None) -> dict:
     """Encrypt (or, for a downgrade, decrypt) the sensitive values already stored.
 
     Used by migration 0010 to encrypt the serial numbers stored before encryption
     existed. Safe to run twice: values already in the wanted form are skipped.
     The key is only needed if there is something to convert. Returns how many
     values were converted per place (never the values themselves).
+
+    fields: {table: (field, ...)} to convert, ENCRYPTED_FIELDS by default. A migration passes the
+    fields that existed at its own revision: on a new, empty database, migration 0010 runs before
+    0014 adds the site columns, and reading them there stopped the first installation (F-22).
     """
     def todo(value) -> bool:
         return value is not None and looks_encrypted(value) != encrypt
@@ -175,9 +179,9 @@ def convert_existing(conn, encrypt: bool = True) -> dict:
         return c.encrypt(value, *where) if encrypt else c.decrypt(value, *where)
 
     counts = {}
-    for table, fields in ENCRYPTED_FIELDS.items():
+    for table, names in (ENCRYPTED_FIELDS if fields is None else fields).items():
         raw, trusted, key = staging_tables[table], core_tables[table], PRIMARY_KEY[table]
-        for field in fields:
+        for field in names:
             # Raw uploads
             rows = conn.execute(select(raw.c.row_id, raw.c.batch_id, raw.c[key], raw.c[field])
                                 .where(raw.c[field].is_not(None))).all()

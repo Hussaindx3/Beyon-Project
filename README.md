@@ -556,7 +556,7 @@ git config core.hooksPath .githooks
 ## Handover (D12)
 
 [`docs/handover/`](docs/handover/README.md) holds what the next owner needs: the operations runbook
-(start, health checks, backups, what to do when a check fails), the data-governance recommendations
+(start, health checks, backups and the restore drill, what to do when a check fails), the data-governance recommendations
 drawn from the findings, and the guide for running the prototype on real data inside Batelco (approvals
 and the gaps to close first). The prototype itself only ever holds synthetic data.
 
@@ -632,6 +632,19 @@ the Start menu. Design: DC-30; results: `docs/security_test_report.md`, section 
 `python -m tools.behaviour_ml` compares an Isolation Forest (scikit-learn) with the behaviour rules on the simulated
 month of the evaluation; the result is section 4 of `docs/evaluation.md`. It is an evaluation, not a control: the
 rules stay the control of record (DC-31).
+
+## Backup and restore drill
+
+```powershell
+.venv\Scripts\python -m tools.restore_drill     # once a month, with the lab running (Command Prompt or PowerShell)
+```
+
+It saves the audit-chain anchor file and makes a backup of the database in `backups\` (ignored by Git), then
+proves it can be used: restored into a scratch database, every table compared with the lab, the copy read
+with the lab's keys (audit chain, seals, encrypted fields), the runbook's restore command run over it, and an
+empty database built from zero as on a new laptop. The live database is only read. It ends with
+`Restore drill: PASS`. Keep the backup offline and encrypted, with a copy of the `secrets` folder
+(runbook, section 7; TC-40).
 
 ## Diagrams and the back end
 

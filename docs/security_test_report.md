@@ -5,7 +5,7 @@
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Deliverable** | #10 Security Test Report with evidence (proposal, deliverables table) |
 | **Author** | Husain Abdulla (202204456), Bahrain Polytechnic · CLP at Beyon (Batelco), RAN Radio Back-office |
-| **Version** | 1.10 draft, 25 October 2026 (F-21: a RAN Guard update stopped while its watcher was running; RAN Guard 1.3.1) · 1.9, 25 October 2026 (OWASP ZAP again, signed in as an Auditor: 27 read endpoints, 0 medium or high, section 7.5) · 1.8, 25 October 2026 (links checked without opening them, phase 4: TC-38 and TC-39, section 7.13; F-20 found by pip-audit and fixed) · 1.7, 25 October 2026 (intrusion detection with Suricata, phase 3: F-19, TC-36 and TC-37, EM-14 in section 7.12) · 1.6, 22 October 2026 (network phase 1: Nmap and Wireshark, F-18, TC-34 and TC-35, EM-13 in section 7.11) · 1.5, 21 October 2026 (TC-33: RAN Guard on a new standard account, section 7.10) · 1.4, 20 October 2026 (RAN Guard, the file guard on the staff computers: F-15 to F-17, TC-30 to TC-32, EM-12 in section 7.10; figures of 20 Oct) · 1.3, 13 October 2026 (figures of the full evaluation run on the laptop, 13 Oct) · 1.2, 13 October 2026 (F-14: stress test of the sheet check, before release) · 1.1, 11 October 2026 (F-13 and the incident record, section 7.9) |
+| **Version** | 1.11 draft, 25 October 2026 (backup and restore practised, TC-40, section 7.14; F-22: a first installation stopped at migration 0010; F-23: backups not ignored by Git) · 1.10, 25 October 2026 (F-21: a RAN Guard update stopped while its watcher was running; RAN Guard 1.3.1) · 1.9, 25 October 2026 (OWASP ZAP again, signed in as an Auditor: 27 read endpoints, 0 medium or high, section 7.5) · 1.8, 25 October 2026 (links checked without opening them, phase 4: TC-38 and TC-39, section 7.13; F-20 found by pip-audit and fixed) · 1.7, 25 October 2026 (intrusion detection with Suricata, phase 3: F-19, TC-36 and TC-37, EM-14 in section 7.12) · 1.6, 22 October 2026 (network phase 1: Nmap and Wireshark, F-18, TC-34 and TC-35, EM-13 in section 7.11) · 1.5, 21 October 2026 (TC-33: RAN Guard on a new standard account, section 7.10) · 1.4, 20 October 2026 (RAN Guard, the file guard on the staff computers: F-15 to F-17, TC-30 to TC-32, EM-12 in section 7.10; figures of 20 Oct) · 1.3, 13 October 2026 (figures of the full evaluation run on the laptop, 13 Oct) · 1.2, 13 October 2026 (F-14: stress test of the sheet check, before release) · 1.1, 11 October 2026 (F-13 and the incident record, section 7.9) |
 | **Test period** | 27 September – 25 October 2026 |
 | **Related documents** | `threat_model.md` (threats, findings, security requirements), `design_spec.md` (test plan, section 6), `evaluation.md` (measured results) |
 
@@ -14,19 +14,20 @@
 The prototype was tested against the security requirements SR-01 to SR-17 of the threat model with
 static analysis, dependency and secret scanning, an inspection of the running containers, a dynamic
 scan with OWASP ZAP, an injection test of every read parameter, a role-by-endpoint access-control
-test, database privilege checks, 39 abuse-case test cases and a hands-on walkthrough of the whole
+test, database privilege checks, 40 abuse-case test cases and a hands-on walkthrough of the whole
 workflow by role. RAN Guard, the file guard on the staff computers (added 19 and 20 October), was
 measured on every risky and clean test file and tested end to end on the author's laptop, from a
 download to the dashboard (section 7.10). The network around the lab was checked with Nmap and Wireshark
 (section 7.11) and watched with Suricata, a network intrusion detection system, whose alerts now reach the
 audit chain and the dashboard (section 7.12). Every link in a sheet, in an Office file or pasted into RAN
-Guard is now checked without being opened (section 7.13).
+Guard is now checked without being opened (section 7.13). A backup of the lab was restored into a scratch
+database and read back with the lab's keys, and a new database was built from zero (section 7.14).
 
 | Result | Figure |
 |---|---|
-| Findings raised during testing | **21** (1 High, 10 Medium, 10 Low): F-01 to F-21 |
-| Findings fixed and retested | **21 of 21** (F-07 accepted with a short lock as residual; for F-13, alerting a person is a recommendation, section 9; F-19 covered by the network view) |
-| Security test cases passed | **39 of 39** (TC-01 to TC-39) |
+| Findings raised during testing | **23** (1 High, 11 Medium, 11 Low): F-01 to F-23 |
+| Findings fixed and retested | **23 of 23** (F-07 accepted with a short lock as residual; for F-13, alerting a person is a recommendation, section 9; F-19 covered by the network view) |
+| Security test cases passed | **40 of 40** (TC-01 to TC-40) |
 | Security requirements met | **19 of 19** (SR-01 to SR-19; SR-17 on the staff computers) |
 | Unauthorised requests refused | **125 of 125**; authorised requests wrongly refused: **0 of 110** (evaluation run, 13 Oct) |
 | Injection requests | **1,260**: no server error, no echoed payload, no data returned, database unchanged |
@@ -36,8 +37,9 @@ Guard is now checked without being opened (section 7.13).
 | Link check | Every link judged on its text and **never opened** (the tests fail if a check uses the network); in the sample sheet **4** links blocked and **5** to check; RAN Guard: **7 of 7** link samples with their expected verdict, a remote template blocked |
 | Intrusion detection (EM-14) | **3 of 3** scripted scenarios raised their own alert live, between Nginx and the API; in the captures, the cookie sent to 8080 and the port scan; alerts in the audit chain as findings SB-11, chain intact |
 | RAN Guard (EM-12) | **8 of 8** risky test files stopped (5 blocked, 3 warned); **0 of 3** clean files blocked or warned |
+| Backup and restore (TC-40) | Backup restored twice into a scratch database: **29 of 29** tables equal (201,984 rows), chain intact (6,684 events), **33,654 of 33,654** records verified with the lab's keys; a new database built from zero |
 | Database privilege checks (`db_checks`) | **47 of 47** |
-| Automated tests | **485**: 473 passed and 12 skipped on the laptop (they need Nginx, Streamlit, Suricata or `sh` installed there), 0 failed, 25 Oct |
+| Automated tests | **497**: in the full run of 25 Oct, 473 passed and 12 skipped on the laptop (they need Nginx, Streamlit, Suricata or `sh` installed there), 0 failed; the 12 restore-drill tests added later passed on the laptop the same day |
 
 No high or medium finding is open. The exit criteria of milestone M6 (design spec, 6.3) were met on
 5 October 2026.
@@ -82,7 +84,7 @@ No high or medium finding is open. The exit criteria of milestone M6 (design spe
 | Injection test | `tests/test_injection.py` | 18 payloads in each of the 70 query and path parameters of every read endpoint | SR-10, SR-11 |
 | Access-control test | `tests/test_rbac.py` | Every role against every protected endpoint, compared with the RBAC matrix | SR-04, SR-05 |
 | Database privileges | `python -m app.db_checks` | What the application's database account can and cannot do | SR-05, SR-09, SR-16 |
-| Abuse cases | pytest, live checks | TC-01 to TC-39 (section 6) | all |
+| Abuse cases | pytest, live checks | TC-01 to TC-40 (section 6) | all |
 | File-guard measurement | `python -m tools.measure_guard` | Every RAN Guard check, Defender included, on harmless risky samples and real clean files; nothing reported | SR-17, SR-18 |
 | Port scan | Nmap through `python -m tools.exposure_check` | Every TCP port of 127.0.0.1 against the design | SR-08, SR-19 |
 | Packet capture | Wireshark on the loopback adapter | What crosses the network during a sign-in on 8443 and a request to 8080 | SR-08, SR-19 |
@@ -121,12 +123,14 @@ Each finding was fixed, covered by an automated test where possible, and reteste
 | F-19 | Low | Password guessing with a user name that does not exist raised no security finding: SB-01 counts failures per existing account, SB-02 needs five accounts | Lab scenario with Suricata (TC-36): the network rule fired, the behaviour analysis did not | The network alert is imported into the audit chain and raised as SB-11 | Live, 25 Oct: SB-11 finding for rule 9100003 (section 7.12) |
 | F-20 | Medium | The dashboard image carried Pillow 12.3.0 (a dependency of Streamlit, not pinned) with 37 published advisories, all fixed in 13.0.0 | pip-audit, evaluation run of 25 Oct (EM-08 No) | Streamlit 1.66.1 and Pillow 13.0.0 pinned | pip-audit: 0 known vulnerabilities; dashboard tests pass |
 | F-21 | Low | Updating RAN Guard stopped with "Access is denied" on `RAN Guard.exe` while the old version's Downloads watcher was running | Installing 1.3.0 over 1.2.0 on the laptop | The installer stops RAN Guard before copying and starts the watcher again; RAN Guard 1.3.1 | 1.3.1 installed over 1.3.0 with the watcher running, no error; installer test |
+| F-22 | Medium | A first installation on an empty database stopped at migration `0010` ("column sites.access_info does not exist"): a new laptop, or a restore onto one, would not have started | A first installation from an empty database while the restore drill was prepared | Migration `0010` names the fields of its own revision; the drill builds an empty database from zero every month | On the laptop: migrations ran to the end on an empty database, 29 tables and the same schema version; `tests/test_restore_drill.py` |
+| F-23 | Low | The `backups` folder of the runbook was not ignored by Git, so `git add .` would have committed a database backup with password hashes and encrypted values | Review of the backup procedure | `backups/` and `*.dump` in `.gitignore`; the drill refuses to run otherwise | `git status` after the drill: no backup listed; test |
 
 Full descriptions: threat model, section 7.
 
 ## 6. Security test cases
 
-All 39 test cases pass. Detailed expected results and test names: design spec, section 6.2.
+All 40 test cases pass. Detailed expected results and test names: design spec, section 6.2.
 
 | ID | What was tried | Result |
 |---|---|---|
@@ -169,6 +173,7 @@ All 39 test cases pass. Detailed expected results and test names: design spec, s
 | TC-37 | The live alerts imported into the framework twice; the chain verified; names that are paths and damaged files | One finding SB-11 per group, nothing added the second time, chain intact, no traffic content in the chain |
 | TC-38 | Links checked without opening them: four links on the command line, a sample sheet with ten kinds of link, a CSV, a damaged link part | ALLOW, WARN, BLOCK, BLOCK; SG-04 ×4 and SG-05 ×5 at their rows; counts only in the audit chain; no network used |
 | TC-39 | RAN Guard 1.3.0 on seven link samples and the Check a link window | CLEAN, WARNING and BLOCKED as expected; a remote template blocked; the window never opens the link |
+| TC-40 | Back up the lab, restore it into a scratch database twice (the second time with the runbook's `--clean --if-exists`), read the copy with the lab's keys; build an empty database from zero | Every table equal; chain intact; every record verified; the migrations run to the end (section 7.14) |
 
 ## 7. Scan results
 
@@ -434,6 +439,33 @@ when the file opens needs no click and no macro (template injection, MITRE ATT&C
 whatever its address. The Check a link window in the Start menu showed `javascript:alert(1)` in red, a
 `bit.ly` link in yellow and `https://www.batelco.com` in green, with its reasons, and has no Open button.
 
+### 7.14 Backup and restore (TC-40, runbook section 7)
+
+A backup is only worth something if it can be restored, and read back with the keys kept in the
+`secrets` folder. The drill (`python -m tools.restore_drill`) saves the anchor file, makes the backup
+(`pg_dump`), restores it into a scratch database next to the live one, compares every table, checks the
+copy inside the API container with the lab's keys (`backend/app/restore_check.py`, which only reads),
+restores it again with the runbook's own command, and builds an empty database from zero with the
+migrations. The live database is only read, nothing is stopped, and both scratch databases are removed.
+
+| Step (laptop, 25 Oct, 13:29) | Result |
+|---|---|
+| Backup | 6.7 MB, SHA-256 saved next to it and checked again before the restore; the anchor file saved first |
+| Restore into `ran_restore_check` | No error; **29 of 29** tables equal to the lab (201,984 rows), by row count and a fingerprint of the content |
+| Audit chain of the copy | Intact: 6,684 events, 357 anchors (178 from the anchor file saved with the backup) |
+| Trusted records of the copy | **33,654 of 33,654** verified: every seal recomputed with the record key, every encrypted field decrypted with the data key |
+| The runbook's restore (`--clean --if-exists`) over the copy | No error; 29 tables equal again |
+| A new laptop: the migrations on an empty database | Ran to the end; the same 29 tables and schema version as the lab (F-22 fixed) |
+| `git status` afterwards | No backup file listed (F-23 fixed) |
+
+Preparing the drill found two problems. A first installation from an empty database (a test on PostgreSQL 16,
+outside the lab) stopped at migration `0010`, because it encrypted the fields of today's list and the site fields
+only come with `0014`; the laptop's database had been built step by step, so only a new laptop, or a
+restore onto one, would have failed (F-22). The runbook's `backups` folder was not ignored by Git (F-23).
+In the tests, a copy read with other keys fails on both the chain (`hash_mismatch` at the first event) and
+every record (`tests/test_restore_drill.py`, 12 tests; also tried once against PostgreSQL 16 before the
+laptop run).
+
 ## 8. Limitations of the testing
 
 * **One tester, own lab:** no independent penetration test was carried out.
@@ -456,6 +488,9 @@ whatever its address. The Check a link window in the Start menu showed `javascri
   phishing name is bad until it is on the block list, which is kept by hand. Links written as plain
   text in an Office file are checked by the sheet check but not by RAN Guard (it checks what can be
   clicked).
+* **Restore into a scratch database on the same PostgreSQL:** not onto a second laptop, and not over the
+  running lab, on purpose (a restore replaces every table). The drill proves the backup, the keys, the
+  restore command and a first installation; the stop and start around a real restore follow the runbook.
 * **Network tests on the loopback address only:** browsers treat 127.0.0.1 as trustworthy (F-18) and
   ignore HSTS for an IP address, so a deployment on a real host name must be tested again.
 
@@ -482,6 +517,8 @@ any production use, the following are recommended:
    sensor in front of the proxy), so a rule can count one client instead of all of them together (F-19).
 10. Fill the link block list from the company's phishing reports and threat intelligence, and keep a
     DNS or proxy filter on the network as well: the text check is the first look, not the only one.
+11. Back up the server automatically, encrypted and to another place, keep the keys of every backup still
+    kept, and run the restore drill there before go-live and after every update.
 
 ## 10. How to reproduce
 
@@ -500,6 +537,7 @@ docker compose exec api python -m app.db_checks          # 47 database privilege
 .venv\Scripts\python -m quality.links "<link>"              # one link's verdict, never opened
 .venv\Scripts\python -m tools.make_link_samples            # link test files in data\samples\links (outside Git)
 .venv\Scripts\python -m tools.behaviour_ml                 # Isolation Forest beside the rules (phase 5)
+.venv\Scripts\python -m tools.restore_drill               # TC-40: backup, restore into a scratch database, read back
 ```
 
 ---

@@ -3,6 +3,9 @@
 secrets/
 *.key
 *.pem
+# Database backups: password hashes and encrypted values (runbook section 7, tools/restore_drill.py)
+backups/
+*.dump
 
 # --- Generated data (synthetic datasets are rebuilt by the generator) ---
 data/
