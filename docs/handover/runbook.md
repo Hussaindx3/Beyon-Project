@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Part of** | D12 Handover package (`docs/handover/README.md`) |
-| **Version** | 1.1 draft, 25 October 2026 (RAN Guard on the staff computers, the network checks, the link block list) · 1.0, 13 October 2026 |
+| **Version** | 1.2 draft, 25 October 2026 (the backup and restore drill, section 7; F-22 and F-23) · 1.1, 25 October 2026 (RAN Guard on the staff computers, the network checks, the link block list) · 1.0, 13 October 2026 |
 | **For** | Whoever runs the lab: start it, keep it healthy, back it up and react when a check fails |
 
 The README explains every feature step by step; this runbook is the short operational view. Commands
@@ -69,6 +69,7 @@ The first Admin's temporary password is shown once and must be changed at first 
 | Attack on the read endpoints | `.venv\Scripts\python -m tools.security_scan --skip bandit packages containers hardening gitleaks --zap` (an Auditor account, about 10 minutes) | `[PASS] ZAP`, 0 medium or high |
 | Open ports | `.venv\Scripts\python -m tools.exposure_check` | `Exposure check: PASS`; explain any port reported as NEW before saving it |
 | Network alerts | `.venv\Scripts\python -m tools.ids_scan --live`, then Enter | The alerts are imported as SB-11 findings; explain each one |
+| Backup can be restored | `.venv\Scripts\python -m tools.restore_drill` (section 7) | `Restore drill: PASS` |
 
 ## 5. Routine
 
@@ -78,7 +79,7 @@ The first Admin's temporary password is shown once and must be changed at first 
 | Every week | Auditor | Triage open security findings (confirmed or false positive, with a note); verify the chain |
 | Every month | Engineer | Upload the new export, run validation and anomaly detection, triage findings, publish |
 | Every month | Admin | Review accounts: disable leavers and unused accounts, check roles (section 6) |
-| Every month | Admin | Backup (section 7), `tools.security_scan` and `tools.exposure_check` |
+| Every month | Admin | Backup and restore drill (section 7), `tools.security_scan` and `tools.exposure_check` |
 | Every month | IT security | Review the link block list (section 10) and RAN Guard's Blocked files page |
 | Every quarter, and after a large change | Admin | ZAP scan (section 4); a live Suricata run with `tools.lab_scenarios` in the lab |
 | After every code update | Admin | Section 8, then the full test suite |
@@ -98,35 +99,58 @@ What must be backed up, and where:
 
 | Item | Why | How | Where |
 |---|---|---|---|
-| `secrets` folder | Without `data_encryption_key` encrypted values can never be read; without the chain key the log cannot be verified | Copy the folder | Offline (USB), never cloud sync, never Git |
-| Database | All data, users, seals and the audit chain | `pg_dump` below | Encrypted, offline |
-| `anchors` volume | Proves the chain was not cut off | Copy the file below | Next to the database backup |
+| `secrets` folder | Without `data_encryption_key` encrypted values can never be read; without the chain and seal keys the log and the records cannot be verified | Copy the folder | Offline (USB), never cloud sync, never Git |
+| Database | All data, users, seals and the audit chain | The drill below, or `pg_dump` | Encrypted, offline |
+| `anchors` volume | Proves the chain was not cut off | Saved by the drill, or copied by hand | Next to the database backup |
 
-Database backup (Command Prompt, not PowerShell: PowerShell changes binary output):
+**Every month: the backup and restore drill** (Command Prompt, the lab running):
+
+```
+.venv\Scripts\python -m tools.restore_drill
+```
+
+It saves the anchor file and then makes the backup in `backups\` (`randb_<date>_<time>.dump`, its
+`.sha256` and `chain_anchors_<date>_<time>.jsonl`), and proves it can be used: it restores it into a scratch
+database (`ran_restore_check`), compares every table with the lab, reads the copy with the lab's keys
+inside the API container (audit chain against the saved anchors, every seal, every encrypted field),
+runs the restore command below over the copy, and builds an empty database from zero with the migrations,
+as on a new laptop (F-22). Both scratch databases are removed at the end. The live database is only read
+and nothing is stopped. It must end with `Restore drill: PASS`; any `[FAIL]` is an incident (section 11).
+After a code update, run `docker compose up --build -d` first: the check runs in the new images.
+
+First practised on 25 October 2026 (TC-40): 6.7 MB, 29 tables equal (201,984 rows), 6,684 events and
+357 anchors verified, 33,654 of 33,654 trusted records verified, a new database built from zero.
+
+Then copy the three files with a copy of the `secrets` folder to an encrypted offline medium. The dump
+holds password hashes and encrypted values: treat it as confidential. `backups/` and `*.dump` are ignored
+by Git (F-23); the drill refuses to run if they are not.
+
+By hand, without the drill (Command Prompt, not PowerShell: PowerShell changes binary output). The anchor
+file is copied **first**, so no anchor can point at an event the backup does not hold:
 
 ```
 mkdir backups
-docker compose exec -T db sh -c "pg_dump -U $POSTGRES_USER -d $POSTGRES_DB -Fc" > backups\randb_YYYY-MM-DD.dump
 docker compose cp api:/anchors/chain_anchors.jsonl backups\chain_anchors_YYYY-MM-DD.jsonl
+docker compose exec -T db sh -c "pg_dump -U $POSTGRES_USER -d $POSTGRES_DB -Fc" > backups\randb_YYYY-MM-DD.dump
 certutil -hashfile backups\randb_YYYY-MM-DD.dump SHA256
 ```
 
-Keep the SHA-256 with the backup. The dump holds password hashes and encrypted values: treat it as
-confidential. `backups\` must stay out of Git (check `git status`).
-
-Restore (into a lab whose `secrets` folder holds the **same keys** as when the backup was made):
+Restore, only in an incident (into a lab whose `secrets` folder holds the **same keys** as when the
+backup was made; on a new laptop, do the first installation of section 2 with those keys first):
 
 ```
+certutil -hashfile backups\randb_YYYY-MM-DD.dump SHA256
 docker compose stop api jobs dashboard
 docker compose exec -T db sh -c "pg_restore -U $POSTGRES_USER -d $POSTGRES_DB --clean --if-exists" < backups\randb_YYYY-MM-DD.dump
 docker compose start api jobs dashboard
 ```
 
-Then run the health checks of section 4. After restoring an older backup, the anchor file is newer
-than the restored chain, so `verify-chain` reports the newest events as missing: that is correct (they
-were lost with the restore). Record it as an incident, keep the current anchor file as evidence, and
-continue with the anchor file saved with the backup. **Practise a restore once in a spare lab before
-relying on it.**
+The hash must equal the one saved with the backup. Then run the health checks of section 4. After
+restoring an older backup, the anchor file is newer than the restored chain, so `verify-chain` reports
+the newest events as missing: that is correct (they were lost with the restore). Record it as an
+incident, keep the current anchor file as evidence, and continue with the anchor file saved with the
+backup. The drill practises this command on a copy; it was not run on the live lab on purpose, because a
+restore replaces every table.
 
 ## 8. Updating the code
 
@@ -189,6 +213,7 @@ company's code-signing certificate, and turn it on for Office, PDF and ZIP files
 | Blocked files page shows `Link that must not be opened` | RAN Guard found a dangerous link inside a file on a staff computer | Ask the user where the file came from; report the sender to IT security; never open the link to check it |
 | A computer's blocked files do not reach the dashboard | The server was not reachable, or the device token was revoked | `guard.log` shows `report sent=… waiting=…`; waiting reports are sent later by themselves; a revoked computer must be connected again |
 | `exposure_check` FAILS with a NEW port | A program opened a port, or a lab service is published by mistake | Find the program (`netstat -ano`, Task Manager); close or explain it; never publish 5432, 8000, 8501 or 2375 |
+| `restore_drill` ends with `Restore drill: FAIL` | The backup, the keys or the migrations do not work; the `[FAIL]` line says which | Keep the files and the output; keep the older backups. A `[FAIL]` on the audit chain or the records means this `secrets` folder does not hold the keys the data was written with: find the right copy before anything else. A failed migration means a new laptop could not be installed (F-22). The scratch databases are removed even after a failure |
 | `ids_scan --live` says Suricata stopped before it started | A sensor of an earlier run still exists, or the lab is not running | The tool removes an old sensor by itself; start the lab (`docker compose up -d`) and try again |
 | Every page answers 502 or 503 | API or dashboard restarting after a rebuild | Wait 30 seconds; `docker compose ps`; if it stays, `docker compose restart proxy` |
 | Sign-in answers 429 | Rate limit (10 per minute) | Wait one minute |

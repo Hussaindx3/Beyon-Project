@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Part of** | D12 Handover package (`docs/handover/README.md`) |
-| **Version** | 1.1 draft, 25 October 2026 (RAN Guard, the network tools, the link block list) · 1.0, 13 October 2026 |
+| **Version** | 1.2 draft, 25 October 2026 (gap 6: backup and restore practised in the lab) · 1.1, 25 October 2026 (RAN Guard, the network tools, the link block list) · 1.0, 13 October 2026 |
 | **For** | Batelco (Beyon) staff who may decide to try the prototype on real RAN data after the project |
 
 **Status.** This is a prototype. It was built and evaluated on **synthetic data only**, in a lab on one
@@ -37,7 +37,7 @@ before real data goes in. It is not an approval to do so.
 | 3 | Accounts with passwords only | Personal accounts only, no shared ones; add single sign-on or a second factor (out of the project's scope) |
 | 4 | Alerts stay in the log (finding F-13) | Forward ERROR and WARNING security events to the company's monitoring or SIEM |
 | 5 | The upload points check type, macros and size, not malware (ClamAV deferred, DC-27) | Scan every file with the company's antivirus before it reaches the upload or the sheet check; RAN Guard covers the staff computers |
-| 6 | Backup procedure written, restore not yet practised | Schedule backups (runbook, section 7) and test a restore before go-live |
+| 6 | Backup and restore practised in the lab only, by hand once a month (`tools.restore_drill`, TC-40) | Schedule backups on the server, encrypted and off the server; run the drill there before go-live and after every update; keep the keys of every backup still kept |
 | 7 | Interactive `/docs` page | Keep `ENABLE_DOCS=false` (the default) on the server |
 | 8 | Synthetic data and demo tools in the repository | Do not run the generator, the drift tool or the importer's test folders on the server |
 | 9 | Rate limits and sizes tuned for a lab | Review them with real file sizes and user numbers |
