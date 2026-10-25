@@ -17,4 +17,6 @@ regexes = [
   '''a-brand-new-long-password''',                        # tests/test_login_hardening.py
   '''Summer2026-Summer2026''',                            # tests/test_login_hardening.py: password spraying test
   '''CHANGE_ME[A-Za-z0-9_]*''',                           # .env.example placeholders
+  '''0123456789abcdef''',                                 # tests/test_ids_import.py: an invented import key (the
+                                                          # digits counting up), a fingerprint, never a credential
 ]

@@ -148,6 +148,7 @@ depends on (a key is added with `--add-key NAME` only when the README says so).
 | Security finding SB-01, SB-02 or SB-03 | Password guessing, spraying or repeated lockouts | Check the source; reset the account if it may be compromised; Auditor triages with a note |
 | SB-05 or SB-06 | Someone tried to approve their own change, or two people approve each other | Talk to both; Auditor triages; review the corrections involved |
 | SB-10 | Many exports in a short time | Ask the user why; exports are masked, but bulk extraction must have a reason |
+| Sheet check shows SG-04 or SG-05 | A link that must not be opened, or one to check first (the system never opened it) | Do not click it; ask who put it in the sheet; for SG-04 remove the link and report it to IT security |
 | SB-11 | Suricata saw an attack pattern on the network (password guessing, documentation requested, path or port scan) | Compare with the audit log at the same time; the address shown is Nginx's, so find the client in Nginx's log (`docker compose logs proxy`); the Auditor triages with a note |
 | Every page answers 502 or 503 | API or dashboard restarting after a rebuild | Wait 30 seconds; `docker compose ps`; if it stays, `docker compose restart proxy` |
 | Sign-in answers 429 | Rate limit (10 per minute) | Wait one minute |

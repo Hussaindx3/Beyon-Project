@@ -1,3 +1,6 @@
 # Dashboard image only (the API image does not include Streamlit)
-streamlit==1.65.0
+streamlit==1.66.1
 requests==2.33.1
+# Streamlit's image library, pinned on purpose: 12.3.0 had 37 published advisories, all fixed in 13.0.0
+# (pip-audit, 25 Oct, finding F-20). Streamlit 1.66.1 is the first version that accepts Pillow 13.
+pillow==13.0.0

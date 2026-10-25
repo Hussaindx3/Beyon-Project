@@ -610,6 +610,27 @@ docker compose exec api python -m app.ids_import live          # import again by
 
 Captures and Suricata's results stay in `data/` (outside Git): they can hold what crossed the network.
 
+## Links: checked without opening them
+
+Every link is judged on its text alone and never opened (`backend/quality/links.py`): BLOCK for anything that runs
+something or reaches a network share (`javascript:`, `file:`, `\\server\share`, `ms-msdt:`, every scheme other than
+https, http and mailto) and for names on `backend/quality/link_blocklist.txt`; WARN for http, IP addresses, look-alike
+names, `@` before the name, shorteners, unusual ports and very long links. The sheet check reports them as SG-04 and
+SG-05; RAN Guard 1.3.0 checks the links inside Office files and Internet shortcuts, and has a *Check a link* window in
+the Start menu. Design: DC-30; results: `docs/security_test_report.md`, section 7.13.
+
+```powershell
+.venv\Scripts\python -m quality.links "https://www.example.com" "javascript:alert(1)"   # verdicts, never opened
+.venv\Scripts\python -m tools.make_link_samples           # test files in data\samples\links (outside Git)
+.venv\Scripts\python -m guard data\samples\links\remote_template.docx   # RAN Guard on one of them
+```
+
+## Machine learning beside the rules
+
+`python -m tools.behaviour_ml` compares an Isolation Forest (scikit-learn) with the behaviour rules on the simulated
+month of the evaluation; the result is section 4 of `docs/evaluation.md`. It is an evaluation, not a control: the
+rules stay the control of record (DC-31).
+
 ## Diagrams and the back end
 
 * [`docs/img/system_flow.png`](docs/img/system_flow.png): the whole system on one page: a sheet check,
