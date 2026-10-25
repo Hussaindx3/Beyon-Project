@@ -16,6 +16,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from guard.entry import resource
+from guard.officelinks import MAX_LINKS, links_in_part
 
 MAX_PART = 50 * 1024 ** 2          # bytes unpacked from one part
 MAX_TOTAL = 200 * 1024 ** 2        # bytes unpacked from the whole file
@@ -36,6 +37,7 @@ class ContentResult:
     hits: list[Hit] = field(default_factory=list)
     unchecked: bool = False        # not fully checked: beyond the limits, damaged or password-protected
     rule_count: int = 0
+    links: list = field(default_factory=list)      # guard/officelinks.py: every link found in the parts
 
 
 def rules_folder() -> Path:
@@ -91,6 +93,8 @@ def check_content(path: Path) -> ContentResult:
                 budget -= len(data)
                 for hit in _hits(rules.match(data=data)):
                     found.setdefault(hit.rule, hit)
+                if len(result.links) < MAX_LINKS:
+                    result.links += links_in_part(info.filename, data)[:MAX_LINKS - len(result.links)]
     except (zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError, EOFError, ValueError):
         result.unchecked = True     # damaged, unknown compression, or a part protected by a password
     result.hits = sorted(found.values(), key=lambda hit: (hit.severity != "block", hit.rule))

@@ -3,7 +3,7 @@
 ; Build RAN Guard.exe first (packaging\build_exe.bat): this script packs build\dist\RAN Guard.
 
 #define AppName "RAN Guard"
-#define AppVersion "1.2.0"
+#define AppVersion "1.3.0"
 #define AppExe "RAN Guard.exe"
 
 [Setup]
@@ -34,6 +34,7 @@ Source: "..\build\dist\RAN Guard\*"; DestDir: "{app}"; Flags: recursesubdirs ign
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
+Name: "{autoprograms}\Check a link (RAN Guard)"; Filename: "{app}\{#AppExe}"; Parameters: "--link"
 
 [Run]
 ; Adds "Scan with RAN Guard" to the right-click menu, registers the Office, PDF and ZIP types and

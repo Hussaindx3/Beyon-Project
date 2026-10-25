@@ -6,6 +6,7 @@ installer runs.
                                   watcher at sign-in (installer)
     RAN Guard.exe --uninstall     remove everything again (uninstaller)
     RAN Guard.exe --watch         watch the Downloads folder (started at sign-in, guard/watch.py)
+    RAN Guard.exe --link [<link>] check a link without opening it (Start menu: "Check a link")
     RAN Guard.exe --connect <server> <token-file> <certificate-file>
                                   send blocked files to the framework's dashboard (guard/report.py)
     RAN Guard.exe                 short help, with a button to the Default apps settings
@@ -83,6 +84,11 @@ def main() -> None:
             use_our_icon()
             from guard import watch
             watch.run()                          # returns at once when a watcher already runs
+        elif args[:1] == ["--link"] and len(args) <= 2:
+            use_our_icon()
+            from guard.window import link_main
+            link_main(args[1] if len(args) == 2 else "")
+            log("link_checked")                     # never the link itself: it can hold names or tokens
         elif len(args) == 4 and args[0] == "--connect":
             from guard.report import connect
             try:

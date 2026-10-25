@@ -1,5 +1,8 @@
 """python -m guard.window <file>: the RAN Guard window. Scans the file, shows every check and the
 verdict, and opens the file only when it is safe to.
+
+python -m guard.window --link [<link>]: the "Check a link" window. The link is judged on its text
+alone (quality/links.py) and is never opened: the window has no Open button.
 """
 import ctypes
 import os
@@ -12,6 +15,7 @@ from tkinter import messagebox, ttk
 from guard.identify import sha256_of
 from guard.scan import ScanReport, scan_file
 from guard.launch import open_file
+from quality.links import check_link
 
 
 FONT = "Segoe UI"
@@ -23,6 +27,13 @@ STATUS = {   # status: (text, background, accent). Accents are too light for tex
     "block": ("#9b2a21", "#fbeceb", "#c2362b"),
 }
 ICONS = {"ok": "✓", "warn": "!", "block": "✕"}
+LINK_VERDICTS = {  # link verdict: (status, title, what the user should do next)
+    "ALLOW": ("ok", "Nothing risky found", "It is an encrypted web link to a normal name. Open it only if you "
+                                          "expected it."),
+    "WARN": ("warn", "Check it before opening", "Ask the sender, or type the address you know yourself."),
+    "BLOCK": ("block", "Do not open it", "This link can run something on your computer or leak your sign-in. "
+                                         "Report it to IT security."),
+}
 VERDICTS = {  # verdict: (status, title, what the user should do next)
     "CLEAN": ("ok", "Clean", "No problem found. You can open it."),
     "WARNING": ("warn", "Be careful", "Open it only if you trust where it came from."),
@@ -162,14 +173,82 @@ class GuardWindow:
         self.root.destroy()
 
 
-def main():
-    if len(sys.argv) != 2:
-        print("Usage: python -m guard.window <file>")
-        sys.exit(2)
+class LinkWindow:
+    """Paste a link, see the verdict. The link is never opened, fetched or stored."""
+
+    def __init__(self, root: tk.Tk, link: str = ""):
+        self.root = root
+        root.title("RAN Guard · check a link")
+        root.configure(bg="white", padx=20, pady=16)
+        root.resizable(False, False)
+        root.bind("<Escape>", lambda e: root.destroy())
+        tk.Label(root, text="RAN Guard · checked without opening it", font=(FONT, 9), fg=MUTED,
+                 bg="white").pack(anchor="w")
+        tk.Label(root, text="Paste the link you were sent", font=(FONT, 13, "bold"), fg=INK,
+                 bg="white").pack(anchor="w", pady=(4, 8))
+        self.entry = tk.Entry(root, font=("Consolas", 10), width=60, relief="solid", bd=1)
+        self.entry.pack(fill="x", ipady=4)
+        self.entry.insert(0, link)
+        self.result = tk.Frame(root, bg="white")
+        self.result.pack(fill="x", pady=12)
+        buttons = tk.Frame(root, bg="white")
+        buttons.pack(fill="x")
+        check = button(buttons, "Check", self.check, primary=True)
+        button(buttons, "Close", root.destroy, primary=False)
+        root.bind("<Return>", lambda e: check.invoke())
+        self.entry.focus_set()
+        if link:
+            self.check()
+
+    def check(self):
+        for widget in self.result.winfo_children():
+            widget.destroy()
+        link = self.entry.get().strip()
+        if not link:
+            return
+        result = check_link(link)
+        status, title, advice = LINK_VERDICTS[result.verdict]
+        text, background, accent = STATUS[status]
+        banner = tk.Frame(self.result, bg=background)
+        banner.pack(fill="x")
+        tk.Frame(banner, bg=accent, width=4).pack(side="left", fill="y")
+        words = tk.Frame(banner, bg=background, padx=12, pady=8)
+        words.pack(side="left", fill="x")
+        tk.Label(words, text=f"{ICONS[status]}  {title}", font=(FONT, 11, "bold"), fg=text,
+                 bg=background).pack(anchor="w")
+        if result.host:
+            tk.Label(words, text=f"Goes to: {result.host}", font=("Consolas", 9), fg=text,
+                     bg=background).pack(anchor="w")
+        for reason in result.reasons:
+            tk.Label(words, text=f"• {reason.message}", font=(FONT, 10), fg=text, bg=background, wraplength=440,
+                     justify="left").pack(anchor="w")
+        tk.Label(words, text=advice, font=(FONT, 10, "bold"), fg=text, bg=background, wraplength=440,
+                 justify="left").pack(anchor="w", pady=(4, 0))
+
+
+def _sharp_text():
     try:   # sharp text on scaled screens: tell Windows the window handles DPI scaling itself
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
     except (AttributeError, OSError):
         pass                                           # not Windows, or an old Windows
+
+
+def link_main(link: str = ""):
+    _sharp_text()
+    root = tk.Tk()
+    LinkWindow(root, link)
+    centre(root)
+    root.mainloop()
+
+
+def main():
+    if len(sys.argv) >= 2 and sys.argv[1] == "--link":
+        link_main(sys.argv[2] if len(sys.argv) > 2 else "")
+        return
+    if len(sys.argv) != 2:
+        print("Usage: python -m guard.window <file>   or   python -m guard.window --link [<link>]")
+        sys.exit(2)
+    _sharp_text()
     root = tk.Tk()
     GuardWindow(root, Path(sys.argv[1]))
     centre(root)
