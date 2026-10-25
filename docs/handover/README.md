@@ -31,7 +31,7 @@
 | `docs/security_test_report.md` | Every security test, scan and finding, with the incident record of F-13 |
 | `docs/evaluation.md` | EM-01 to EM-11 against their targets, the machine-learning comparison and the answers to RQ1 to RQ5 (EM-12 to EM-14: `security_test_report.md`) |
 | `docs/cyber_tools_plan.md` | The mentor's recommendation and how each phase was built |
-| `docs/uat_plan.md` | How RAN engineers rate the findings (EM-11) |
+| `docs/uat_plan.md` | How RAN engineers rate the findings (EM-11); its printable pack `docs/uat_pack.html` and `tools/make_uat_files.py` |
 | `docs/worklog.md` | What was done each day, the problems met and the AI assistance used |
 
 ## Still to do before the final submission

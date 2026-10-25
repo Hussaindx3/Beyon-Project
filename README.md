@@ -511,7 +511,10 @@ report is written to `reports/evaluation.md`; `--quick` leaves out the tests and
 `docs/evaluation.md` keeps the latest full run.
 
 Usability (EM-11) is measured with RAN engineers: the session is planned in `docs/uat_plan.md` and
-their ratings go into `docs/uat_results.csv` (participants as P1, P2, never by name).
+their ratings go into `docs/uat_results.csv` (participants as P1, P2, never by name). Before the session,
+`python -m tools.make_uat_files "<the dummy sheet>"` writes the edited copy for task T2 and its answer key to
+`data\uat\` (outside Git), and `docs/uat_pack.html` prints the task card, the feedback form and the
+observation sheet.
 
 ## Run the tests
 
