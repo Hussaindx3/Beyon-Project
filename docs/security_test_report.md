@@ -5,7 +5,7 @@
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Deliverable** | #10 Security Test Report with evidence (proposal, deliverables table) |
 | **Author** | Husain Abdulla (202204456), Bahrain Polytechnic · CLP at Beyon (Batelco), RAN Radio Back-office |
-| **Version** | 1.7 draft, 25 October 2026 (intrusion detection with Suricata, phase 3: F-19, TC-36 and TC-37, EM-14 in section 7.12) · 1.6, 22 October 2026 (network phase 1: Nmap and Wireshark, F-18, TC-34 and TC-35, EM-13 in section 7.11) · 1.5, 21 October 2026 (TC-33: RAN Guard on a new standard account, section 7.10) · 1.4, 20 October 2026 (RAN Guard, the file guard on the staff computers: F-15 to F-17, TC-30 to TC-32, EM-12 in section 7.10; figures of 20 Oct) · 1.3, 13 October 2026 (figures of the full evaluation run on the laptop, 13 Oct) · 1.2, 13 October 2026 (F-14: stress test of the sheet check, before release) · 1.1, 11 October 2026 (F-13 and the incident record, section 7.9) |
+| **Version** | 1.8 draft, 25 October 2026 (links checked without opening them, phase 4: TC-38 and TC-39, section 7.13; F-20 found by pip-audit and fixed) · 1.7, 25 October 2026 (intrusion detection with Suricata, phase 3: F-19, TC-36 and TC-37, EM-14 in section 7.12) · 1.6, 22 October 2026 (network phase 1: Nmap and Wireshark, F-18, TC-34 and TC-35, EM-13 in section 7.11) · 1.5, 21 October 2026 (TC-33: RAN Guard on a new standard account, section 7.10) · 1.4, 20 October 2026 (RAN Guard, the file guard on the staff computers: F-15 to F-17, TC-30 to TC-32, EM-12 in section 7.10; figures of 20 Oct) · 1.3, 13 October 2026 (figures of the full evaluation run on the laptop, 13 Oct) · 1.2, 13 October 2026 (F-14: stress test of the sheet check, before release) · 1.1, 11 October 2026 (F-13 and the incident record, section 7.9) |
 | **Test period** | 27 September – 25 October 2026 |
 | **Related documents** | `threat_model.md` (threats, findings, security requirements), `design_spec.md` (test plan, section 6), `evaluation.md` (measured results) |
 
@@ -14,28 +14,30 @@
 The prototype was tested against the security requirements SR-01 to SR-17 of the threat model with
 static analysis, dependency and secret scanning, an inspection of the running containers, a dynamic
 scan with OWASP ZAP, an injection test of every read parameter, a role-by-endpoint access-control
-test, database privilege checks, 37 abuse-case test cases and a hands-on walkthrough of the whole
+test, database privilege checks, 39 abuse-case test cases and a hands-on walkthrough of the whole
 workflow by role. RAN Guard, the file guard on the staff computers (added 19 and 20 October), was
 measured on every risky and clean test file and tested end to end on the author's laptop, from a
 download to the dashboard (section 7.10). The network around the lab was checked with Nmap and Wireshark
 (section 7.11) and watched with Suricata, a network intrusion detection system, whose alerts now reach the
-audit chain and the dashboard (section 7.12).
+audit chain and the dashboard (section 7.12). Every link in a sheet, in an Office file or pasted into RAN
+Guard is now checked without being opened (section 7.13).
 
 | Result | Figure |
 |---|---|
-| Findings raised during testing | **19** (1 High, 9 Medium, 9 Low): F-01 to F-19 |
-| Findings fixed and retested | **19 of 19** (F-07 accepted with a short lock as residual; for F-13, alerting a person is a recommendation, section 9; F-19 covered by the network view) |
-| Security test cases passed | **37 of 37** (TC-01 to TC-37) |
-| Security requirements met | **18 of 18** built so far (SR-01 to SR-17 and SR-19; SR-17 on the staff computers); SR-18 in part (links to network shares; web links in phase 4) |
+| Findings raised during testing | **20** (1 High, 10 Medium, 9 Low): F-01 to F-20 |
+| Findings fixed and retested | **20 of 20** (F-07 accepted with a short lock as residual; for F-13, alerting a person is a recommendation, section 9; F-19 covered by the network view) |
+| Security test cases passed | **39 of 39** (TC-01 to TC-39) |
+| Security requirements met | **19 of 19** (SR-01 to SR-19; SR-17 on the staff computers) |
 | Unauthorised requests refused | **125 of 125**; authorised requests wrongly refused: **0 of 110** (evaluation run, 13 Oct) |
 | Injection requests | **1,260**: no server error, no echoed payload, no data returned, database unchanged |
 | OWASP ZAP (21 read endpoints, signed in) | **0 high, 0 medium**; 1 low (reviewed, by design); 2 informational |
-| Bandit, pip-audit, gitleaks, container hardening | **All PASS** (20 Oct) |
+| Bandit, pip-audit, gitleaks, container hardening | **All PASS** after F-20 was fixed (25 Oct; the evaluation run before the fix showed pip-audit and gitleaks FAIL, section 7.2 and 7.3) |
 | Network exposure (EM-13) | Only **8443 and 8080** open of the project; database, API, dashboard and Docker API **closed**; the word `password` in **none of 5,976** captured packets on 8443; on 8080 only a redirect, and one cookie in clear (F-18, fixed) |
+| Link check | Every link judged on its text and **never opened** (the tests fail if a check uses the network); in the sample sheet **4** links blocked and **5** to check; RAN Guard: **7 of 7** link samples with their expected verdict, a remote template blocked |
 | Intrusion detection (EM-14) | **3 of 3** scripted scenarios raised their own alert live, between Nginx and the API; in the captures, the cookie sent to 8080 and the port scan; alerts in the audit chain as findings SB-11, chain intact |
 | RAN Guard (EM-12) | **8 of 8** risky test files stopped (5 blocked, 3 warned); **0 of 3** clean files blocked or warned |
 | Database privilege checks (`db_checks`) | **47 of 47** |
-| Automated tests | **427**: 425 passed and 2 skipped in the development container, 25 Oct (on the laptop more are skipped where Nginx, Streamlit, Suricata or `sh` are not installed) |
+| Automated tests | **485**: 473 passed and 12 skipped on the laptop (they need Nginx, Streamlit, Suricata or `sh` installed there), 0 failed, 25 Oct |
 
 No high or medium finding is open. The exit criteria of milestone M6 (design spec, 6.3) were met on
 5 October 2026.
@@ -62,7 +64,7 @@ No high or medium finding is open. The exit criteria of milestone M6 (design spe
 | Item | Version |
 |---|---|
 | Laptop | Windows, Docker Desktop, Python 3.12.10 (the same version as the containers) |
-| Containers | `python:3.12-slim`, `postgres:17-alpine`, `nginx:1.27-alpine`; Streamlit 1.65.0 |
+| Containers | `python:3.12-slim`, `postgres:17-alpine`, `nginx:1.27-alpine`; Streamlit 1.66.1 with Pillow 13.0.0 (F-20) |
 | Scanners | Bandit 1.9.4, pip-audit 2.10.1, gitleaks 8.18.4 (`zricethezav/gitleaks`), OWASP ZAP 2.16.1 (`zaproxy/zap-stable`) |
 | Test framework | pytest 9.1.1 with an in-memory database; the key tests were also run against PostgreSQL |
 | Network tools | Nmap 7.992 with Npcap 1.89 (loopback capture), Wireshark 4.6.9, Suricata 8.0.7 (`jasonish/suricata:8.0.7`) with the ET Open rules (`suricata-update`) |
@@ -80,10 +82,11 @@ No high or medium finding is open. The exit criteria of milestone M6 (design spe
 | Injection test | `tests/test_injection.py` | 18 payloads in each of the 70 query and path parameters of every read endpoint | SR-10, SR-11 |
 | Access-control test | `tests/test_rbac.py` | Every role against every protected endpoint, compared with the RBAC matrix | SR-04, SR-05 |
 | Database privileges | `python -m app.db_checks` | What the application's database account can and cannot do | SR-05, SR-09, SR-16 |
-| Abuse cases | pytest, live checks | TC-01 to TC-37 (section 6) | all |
+| Abuse cases | pytest, live checks | TC-01 to TC-39 (section 6) | all |
 | File-guard measurement | `python -m tools.measure_guard` | Every RAN Guard check, Defender included, on harmless risky samples and real clean files; nothing reported | SR-17, SR-18 |
 | Port scan | Nmap through `python -m tools.exposure_check` | Every TCP port of 127.0.0.1 against the design | SR-08, SR-19 |
 | Packet capture | Wireshark on the loopback adapter | What crosses the network during a sign-in on 8443 and a request to 8080 | SR-08, SR-19 |
+| Link check | `python -m quality.links`, the sheet check, `python -m guard` on harmless link samples | Verdicts on dangerous and suspicious links, with the network switched off in the tests | SR-18 |
 | Intrusion detection (NIDS) | Suricata through `python -m tools.ids_scan`, with ET Open and the lab's own rules | The phase 1 captures offline; live, the traffic between Nginx and the API during three scripted scenarios; the alerts imported into the audit chain | SR-07, SR-19 |
 | End-to-end test | Installed RAN Guard, the Downloads folder, the dashboard | A blocked file from the download to the Blocked files page | SR-17 |
 | Hands-on walkthrough | Swagger UI on the live lab | The whole workflow on the demo dataset, signed in as each role in turn: upload, validation, corrections, approval, publication, masking, integrity and audit checks | all |
@@ -116,12 +119,13 @@ Each finding was fixed, covered by an automated test where possible, and reteste
 | F-17 | Low | The security scan failed on `main` after RAN Guard was merged: three Bandit findings without a review, five review notes in the wrong format | `tests/test_security_scan.py` | Each finding reviewed and marked with its reason | Security scan PASS (Bandit 11,252 lines) |
 | F-18 | Low | The dashboard's `_streamlit_xsrf` cookie had no `Secure` flag, so the browser also sent it in clear text to port 8080 | Wireshark, request to 8080 | Nginx makes every cookie `Secure` and `SameSite=Strict` | Through Nginx: `SameSite=Strict; Secure`; test (section 7.11) |
 | F-19 | Low | Password guessing with a user name that does not exist raised no security finding: SB-01 counts failures per existing account, SB-02 needs five accounts | Lab scenario with Suricata (TC-36): the network rule fired, the behaviour analysis did not | The network alert is imported into the audit chain and raised as SB-11 | Live, 25 Oct: SB-11 finding for rule 9100003 (section 7.12) |
+| F-20 | Medium | The dashboard image carried Pillow 12.3.0 (a dependency of Streamlit, not pinned) with 37 published advisories, all fixed in 13.0.0 | pip-audit, evaluation run of 25 Oct (EM-08 No) | Streamlit 1.66.1 and Pillow 13.0.0 pinned | pip-audit: 0 known vulnerabilities; dashboard tests pass |
 
 Full descriptions: threat model, section 7.
 
 ## 6. Security test cases
 
-All 37 test cases pass. Detailed expected results and test names: design spec, section 6.2.
+All 39 test cases pass. Detailed expected results and test names: design spec, section 6.2.
 
 | ID | What was tried | Result |
 |---|---|---|
@@ -162,13 +166,15 @@ All 37 test cases pass. Detailed expected results and test names: design spec, s
 | TC-35 | Wireshark during a sign-in on 8443 and a request to 8080 | 8443: TLS 1.3, no `password` in 5,976 packets; 8080: a redirect, with one cookie in clear (F-18, fixed) |
 | TC-36 | Suricata live inside Nginx's network during three scripted scenarios; offline on the phase 1 captures | Each scenario raised its own rule; the cookie to 8080 and the port scan found in the captures; 8443 only TLS (EM-14) |
 | TC-37 | The live alerts imported into the framework twice; the chain verified; names that are paths and damaged files | One finding SB-11 per group, nothing added the second time, chain intact, no traffic content in the chain |
+| TC-38 | Links checked without opening them: four links on the command line, a sample sheet with ten kinds of link, a CSV, a damaged link part | ALLOW, WARN, BLOCK, BLOCK; SG-04 ×4 and SG-05 ×5 at their rows; counts only in the audit chain; no network used |
+| TC-39 | RAN Guard 1.3.0 on seven link samples and the Check a link window | CLEAN, WARNING and BLOCKED as expected; a remote template blocked; the window never opens the link |
 
 ## 7. Scan results
 
 ### 7.1 Static analysis: Bandit
 
-11,252 lines of the project's own code (20 Oct, RAN Guard included): **0 medium or high, 0 low**. 32
-findings were reviewed and marked on their line with the reason (for example the seeded random generator
+12,667 lines of the project's own code (25 Oct, RAN Guard, Suricata tools and the link check included): **0 medium or
+high, 0 low**. 39 findings were reviewed and marked on their line with the reason (for example the seeded random generator
 of the synthetic data, file names that look like passwords, RAN Guard starting Windows Defender by its
 full path). A test fails if a new finding appears without a reviewed reason; it did so on 20 Oct (F-17).
 
@@ -180,9 +186,18 @@ The first scan found **F-10** (`cryptography` 46.0.7). After the upgrade: **0 kn
 installed in the running `api` (37) and `dashboard` (36) containers (20 Oct). The containers
 are audited too because they can hold sub-dependency versions the files do not pin.
 
+On 25 Oct the evaluation run found **F-20**: Pillow 12.3.0, which Streamlit brings into the dashboard image, had
+37 published advisories, all fixed in 13.0.0, in the requirement file and in the running container alike.
+Streamlit 1.65.0 did not accept Pillow 13, so the fix was Streamlit 1.66.1 (the first version that does) with
+Pillow 13.0.0 pinned; pip-audit then found 0 known vulnerabilities and the dashboard tests passed. New
+advisories appear every week, which is why the scan runs on every change (recommendation 5).
+
 ### 7.3 Secrets: gitleaks
 
-The whole Git history (109 commits on 20 Oct) was scanned offline and redacted: **no secret found**. The allowlist
+The whole Git history (109 commits on 20 Oct) was scanned offline and redacted: **no secret found**. On 25 Oct
+(122 commits) it reported two possible secrets: both were the same invented 16-digit import key
+(`0123456789abcdef`) in `tests/test_ids_import.py`, a fingerprint used by the test, never a credential. It was
+added to the allowlist with its reason, and the scan passed again. The allowlist
 names only invented test values, and a test fails if an allowlist entry no longer matches anything.
 
 ### 7.4 Container hardening
@@ -376,6 +391,38 @@ and Ctrl+C also stops the sensor cleanly and still gives the report.
 
 **EM-14 (every scripted lab scenario raises its alert): met.**
 
+### 7.13 Links: checked without opening them (SR-18, phase 4)
+
+The mentor's first point was that any link is checked before anyone opens it. The check
+(`backend/quality/links.py`) reads the text of the link only; the system never fetches it, so it cannot be
+used to reach internal addresses (server-side request forgery) or to tell an attacker that a link was
+opened. Every test of the link check replaces the network functions with ones that fail the test.
+
+| Link | Verdict | Why |
+|---|---|---|
+| `https://www.batelco.com` | ALLOW | Encrypted, a plain name |
+| `http://192.0.2.10/admin` | WARN | Not encrypted, and an IP address instead of a name |
+| `javascript:alert(1)` | BLOCK | Runs code instead of opening a page |
+| `\\fileserver.lab.invalid\share\a.xlsx` | BLOCK | A network share: opening it can send the Windows sign-in hash |
+
+(`python -m quality.links` on the laptop, 25 Oct.) Unknown schemes are blocked too (deny by default),
+because attackers use the Windows program handlers most people have never heard of (`ms-msdt:`,
+`search-ms:`). Look-alike names, `@` before the name, shorteners, numeric IP addresses, unusual ports and
+very long links are warnings; the text is cleaned first as a browser cleans it.
+
+**In a sheet (TC-38).** A sample sheet of ten sites, each with one kind of link (written in a cell, in a
+`HYPERLINK` formula, attached to a cell), gave SG-04 for the four dangerous links and SG-05 for the five to
+check, at their Excel rows, and nothing for the plain https link. The audit chain records only the counts
+(`links_blocked=4 links_to_check=5`); a password inside a link is shown as `***`.
+
+**In RAN Guard 1.3.0 (TC-39).** On the laptop, `python -m guard` gave CLEAN for a workbook with an https link
+and an Internet shortcut to https, WARNING for a shortener, and BLOCKED for a `javascript:` link, a Word
+document that loads its template from the internet when it opens ("loads content from
+templates.lab.invalid as soon as it opens"), and an Internet shortcut to `search-ms:`. A template loaded
+when the file opens needs no click and no macro (template injection, MITRE ATT&CK T1221), so it is blocked
+whatever its address. The Check a link window in the Start menu showed `javascript:alert(1)` in red, a
+`bit.ly` link in yellow and `https://www.batelco.com` in green, with its reasons, and has no Open button.
+
 ## 8. Limitations of the testing
 
 * **One tester, own lab:** no independent penetration test was carried out.
@@ -394,6 +441,10 @@ and Ctrl+C also stops the sensor cleanly and still gives the report.
   the proxy every client has Nginx's address, so the rules count all users together, and the live
   sensor keeps Docker's default capabilities (the lab's services drop them all). ET Open was run but
   not tuned for the lab.
+* **The link check reads text only:** it cannot know where a shortener really leads, or that a new
+  phishing name is bad until it is on the block list, which is kept by hand. Links written as plain
+  text in an Office file are checked by the sheet check but not by RAN Guard (it checks what can be
+  clicked).
 * **Network tests on the loopback address only:** browsers treat 127.0.0.1 as trustworthy (F-18) and
   ignore HSTS for an IP address, so a deployment on a real host name must be tested again.
 
@@ -418,6 +469,8 @@ any production use, the following are recommended:
 9. Run the network sensor all the time where TLS ends, send its alerts to the company's SIEM, give it
    only the capabilities it needs, and let it see the client's address (from `X-Forwarded-For`, or a
    sensor in front of the proxy), so a rule can count one client instead of all of them together (F-19).
+10. Fill the link block list from the company's phishing reports and threat intelligence, and keep a
+    DNS or proxy filter on the network as well: the text check is the first look, not the only one.
 
 ## 10. How to reproduce
 
@@ -433,6 +486,9 @@ docker compose exec api python -m app.db_checks          # 47 database privilege
 .venv\Scripts\python -m tools.ids_scan data\captures\<capture>.pcapng   # Suricata on a saved capture
 .venv\Scripts\python -m tools.ids_scan --live              # EM-14: the sensor; meanwhile, in a second window:
 .venv\Scripts\python -m tools.lab_scenarios                # the three scenarios (then Enter in the first window)
+.venv\Scripts\python -m quality.links "<link>"              # one link's verdict, never opened
+.venv\Scripts\python -m tools.make_link_samples            # link test files in data\samples\links (outside Git)
+.venv\Scripts\python -m tools.behaviour_ml                 # Isolation Forest beside the rules (phase 5)
 ```
 
 ---

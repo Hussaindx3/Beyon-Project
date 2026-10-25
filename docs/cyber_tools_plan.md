@@ -3,10 +3,10 @@
 | | |
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
-| **Version** | 1.3, 25 October 2026 (phase 3 done: Suricata on the captures and live, alerts in the audit chain and on the dashboard; F-19 found; dates from phase 4 moved by one day) · 1.2, 22 October 2026 (phase 1 done; F-18 found with Wireshark) · 1.1, 20 October 2026 (phase 2 built as RAN Guard; status and dates updated) · 1.0, 18 October 2026 |
+| **Version** | 1.4, 25 October 2026 (phases 4 and 5 done: the link check and machine learning beside the rules; every phase of the core done) · 1.3, 25 October 2026 (phase 3 done: Suricata on the captures and live, alerts in the audit chain and on the dashboard; F-19 found; dates from phase 4 moved by one day) · 1.2, 22 October 2026 (phase 1 done; F-18 found with Wireshark) · 1.1, 20 October 2026 (phase 2 built as RAN Guard; status and dates updated) · 1.0, 18 October 2026 |
 | **Source** | Recommendation of the industry mentor, Mr Mohammed Shehzad (October 2026); tools approved by him on 18 October 2026 |
 | **Decision** | DC-25 in `design_spec.md` (section 9) |
-| **Status** | Phase 0 (set-up) done 18 Oct. **Phase 2 (file guard) done 20 Oct**, built as RAN Guard on the staff computers (section 4, "As built"; DC-27, DC-28), EM-12 met. **Phase 1 (network exposure) done 22 Oct** (EM-13; F-18 found and fixed). **Phase 3 (intrusion detection) done 22 and 25 Oct** (EM-14; DC-29; F-19 found). Phases 4 and 5 follow; the extensions until 12 November (section 6) |
+| **Status** | Phase 0 (set-up) done 18 Oct. **Phase 2 (file guard) done 20 Oct**, built as RAN Guard on the staff computers (section 4, "As built"; DC-27, DC-28), EM-12 met. **Phase 1 (network exposure) done 22 Oct** (EM-13; F-18 found and fixed). **Phase 3 (intrusion detection) done 22 and 25 Oct** (EM-14; DC-29; F-19 found). **Phases 4 (link check) and 5 (machine learning) done 25 Oct** (DC-30, DC-31; SR-18 done). The core of every phase is done; the extensions until 12 November (section 6) |
 
 ## 1. What the mentor asked
 
@@ -149,7 +149,7 @@ Every scripted scenario raised its own rule (EM-14 met; `security_test_report.md
 also caught what the application's detectors leave out: password guessing with a user name that does not
 exist (F-19), documentation requests and a path scan, which the audit log never records.
 
-### Phase 4: link check, 25 October
+### Phase 4: link check, 25 October (done)
 
 **Goal:** a link found in the data is checked before anyone opens it (mentor's point 1).
 
@@ -162,7 +162,21 @@ exist (F-19), documentation requests and a path scan, which the audit log never 
   downloaded by hand and versioned.
 * **Verdict:** allow, warn or block; logged in the audit chain; shown in the sheet report.
 
-### Phase 5: machine learning (scikit-learn), 26 October
+**As built (25 October).** `backend/quality/links.py` (DC-30), used in three places:
+
+| Planned | As built |
+|---|---|
+| Links in uploaded workbooks | The sheet check (`POST /sheets/check`, the dashboard's Check a sheet): links written in cells, `HYPERLINK` targets and links attached to cells; rules SG-04 (must not be opened) and SG-05 (check before opening); the counts in the audit chain |
+| The laptop helper ("check this link") | RAN Guard 1.3.0: the links in every part of an Office file and in Internet shortcuts, with a remote template blocked because it loads by itself (T1221); and a Check a link window in the Start menu |
+| Only https; `file:`, `javascript:`, `data:` and shares refused | Deny by default: only https, http (warned) and mailto; every other scheme blocked, the Windows program handlers included |
+| A local block list | `backend/quality/link_blocklist.txt`, kept by hand and versioned (one reserved test name today) |
+| Links in free-text fields of the RAN data | Not built: the six RAN files hold no free text that is opened as a link |
+
+Measured on 25 October (TC-38, TC-39): four command-line verdicts as expected; in the sample sheet four links
+blocked and five to check; seven of seven RAN Guard samples with their expected verdict (`security_test_report.md`,
+section 7.13).
+
+### Phase 5: machine learning (scikit-learn), 25 October (done)
 
 **Goal:** compare a learned detector with the hand-written rules (AN-01..08, SB-01..10).
 
@@ -170,6 +184,13 @@ exist (F-19), documentation requests and a path scan, which the audit log never 
   sites read, out-of-hours activity), with a fixed random seed.
 * Measured on the seeded scenarios: what it finds that the rules miss, and its false alarms.
 * Result in `docs/evaluation.md`; the rules stay the control of record.
+
+**As built (25 October).** `tools/behaviour_ml.py` (DC-31): an Isolation Forest (300 trees, fixed seed) on
+312 user-hours of the simulated month, seven counts each (sites read are not in the audit log, so they are not a
+feature). Two scenarios were planted just below the rules' thresholds. At 2% of user-hours flagged the forest found
+all six scenarios, the two the rules miss by design included, with no false alarm, and the same with five seeds; at
+1% it missed two attacks, at 3% it raised three false alarms. The 2% was chosen knowing the answer, so the
+result is the forest at its best; the rules stay the control of record (`docs/evaluation.md`, section 4, EM-09).
 
 ## 5. Proposed requirements and metrics
 
@@ -186,10 +207,9 @@ New threats for `threat_model.md`, added as each phase is built: T-44 malicious 
 dangerous or look-alike link, T-46 unexpected exposed service, T-47 network attack not visible in the
 application logs.
 
-**Status on 25 October:** SR-17 done on the staff computers, SR-18 in part (links to network shares inside
-Office files; web links in phase 4), SR-19 done; EM-12, EM-13 and EM-14 met. T-44 to T-47 and, for RAN Guard
-itself, T-48 to T-51 (forged reports, scanner overload, RAN Guard switched off, privacy of reports) are in the
-threat model (version 0.29).
+**Status on 25 October:** SR-17 done on the staff computers, SR-18 done (links checked without opening them,
+in sheets, Office files, Internet shortcuts and the Check a link window), SR-19 done; EM-12, EM-13 and EM-14 met,
+and the machine-learning result reported under EM-09. T-44 to T-51 are in the threat model (version 0.30).
 
 ## 6. Timeline: the core in one week, the extensions after
 
@@ -214,10 +234,8 @@ first, because the rules remain the control of record.
 | 21 Oct | Meeting with Ms Narjis (back end and RAN Guard; moved from 22 Oct); thesis Chapter 1 |
 | 22 Oct | Phase 1 finished: Wireshark captures (F-18 found and fixed) and the repeatable exposure check (done); phase 3: Suricata on the captures and live, the three lab scenarios (done) |
 | 23 to 24 Oct | Weekend (rest) |
-| 25 Oct | Phase 3 finished: alerts in the audit chain and on the dashboard (done); documents |
-| 26 Oct | Phase 4 |
-| 27 Oct | Phase 5 |
-| 28 Oct to 12 Nov | Extensions |
+| 25 Oct | Phase 3 finished: alerts in the audit chain and on the dashboard; phase 4, the link check; phase 5, machine learning beside the rules; the dependency scan found F-20, fixed (all done) |
+| 26 Oct to 12 Nov | Extensions |
 | 31 Oct | Reflection 3 |
 | about 1 Nov | Usability session (EM-11) |
 | 14 Nov | Reflection 4 |
