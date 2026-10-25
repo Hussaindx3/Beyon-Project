@@ -11,3 +11,5 @@ pip-audit==2.10.1
 oletools==0.60.2
 yara-python==4.5.4
 pyinstaller==6.22.3
+# Machine learning beside the behaviour rules (python -m tools.behaviour_ml; phase 5)
+scikit-learn==1.9.1
