@@ -6,6 +6,8 @@ Senior Project (CLP), Bahrain Polytechnic, with Batelco (Beyon).
 > **Data policy:** this project uses **synthetic data only**. Never add real Batelco
 > records, IP addresses, credentials or site locations to this repository.
 
+**Using the system** (every page by role, RAN Guard, Check a link): [`docs/user_manual.md`](docs/user_manual.md).
+
 ## Project structure
 
 ```
