@@ -166,19 +166,33 @@ def risk_chart(data: list, label: str) -> alt.Chart:
     return _style((bars + labels).properties(height=_height(len(frame), legend=True)))
 
 
-def score_chart(score: float, grade: str) -> alt.Chart:
-    """The quality score as a ring: the coloured part is the score out of 100, the grade under the number."""
+def score_chart(score: float, grade: str, decimals: int = 0) -> alt.Chart:
+    """The quality score as a ring: the coloured part is the score out of 100, the grade under the number.
+    A run's score is shown with one decimal: 99.6 must not read as 100 next to a "Fair" grade."""
     ring = pd.DataFrame({"part": ["score", "rest"], "value": [score, max(0.0, 100 - score)], "order": [0, 1]})
     arc = alt.Chart(ring).mark_arc(innerRadius=68, outerRadius=88, cornerRadius=4).encode(
         theta=alt.Theta("value:Q", stack=True), order=alt.Order("order:Q"),
         color=alt.Color("part:N", legend=None, scale=alt.Scale(domain=["score", "rest"],
                                                                range=[GRADE_COLOURS.get(grade, SERIES), TRACK])),
         tooltip=alt.value(None))
-    number = alt.Chart(pd.DataFrame({"t": [f"{score:.0f}"]})).mark_text(
-        fontSize=44, fontWeight=700, color=INK, dy=-8, font=FONT).encode(text="t:N")
+    number = alt.Chart(pd.DataFrame({"t": [f"{score:.{decimals}f}"]})).mark_text(
+        fontSize=44 if decimals == 0 else 38, fontWeight=700, color=INK, dy=-8, font=FONT).encode(text="t:N")
     word = alt.Chart(pd.DataFrame({"t": [grade]})).mark_text(
         fontSize=15, fontWeight=600, color=GRADE_COLOURS.get(grade, INK_SECONDARY), dy=26, font=FONT).encode(text="t:N")
     return _style((arc + number + word).properties(width=200, height=200))
+
+
+def line_chart(rows: list, x: str, y: str, axis_title: str, floor: int, tooltip: list) -> alt.Chart:
+    """One series over time: a 2 px line, a point per value (hover for the details), the newest value written."""
+    frame = pd.DataFrame(rows)
+    base = alt.Chart(frame).encode(
+        x=alt.X(f"{x}:N", sort=None, title=None, axis=alt.Axis(labelAngle=0, labelLimit=90)),
+        y=alt.Y(f"{y}:Q", title=axis_title, scale=alt.Scale(domain=[floor, 100]), axis=alt.Axis(tickCount=5)),
+        tooltip=tooltip)
+    line = base.mark_line(color=SERIES, strokeWidth=2)
+    points = base.mark_point(color=SERIES, filled=True, size=80, opacity=1)
+    labels = base.mark_text(dy=-14, color=INK, fontWeight=600, font=FONT).encode(text="label:N")
+    return _style((line + points + labels).properties(height=260))
 
 
 def spread_chart(rows: list, label: str, title: str, sort=None) -> alt.Chart:
@@ -273,6 +287,8 @@ def quality_page() -> None:
     if publication:
         st.subheader(f"Latest publication (#{publication['publication_id']}): before and after cleaning")
         publication_figures(publication)
+    if data["runs"]:
+        run_quality_section(data["runs"])
     st.subheader("Latest validation runs")
     table(data["runs"], ["run_id", "batch_id", "kind", "issue_count", "corrections_applied", "started_by", "as_of"],
           empty_text="No validation run yet. An engineer starts one after an upload.")
@@ -286,6 +302,58 @@ def quality_page() -> None:
                     run_id = data["runs"][0]["run_id"]
                     export_button(f"issues of run {run_id}", "/exports/validation-issues",
                                   f"validation_issues_run{run_id}", run_id=run_id)
+
+
+def run_quality_section(runs: list) -> None:
+    """How clean a checked upload is (GET /validation/runs/{id}/quality): the score and its parts, the score over
+    time, issues by region and clean records by table. Counts only."""
+    st.subheader("Quality of a check")
+    labels = {r["run_id"]: logic.run_label(r) for r in runs}
+    run_id = st.selectbox("Check", list(labels), format_func=labels.get, key="quality-run",
+                          help="A validation run: the newest is first.")
+    try:
+        with st.spinner("Scoring the check…"):
+            quality = api().get(f"/validation/runs/{run_id}/quality")
+    except ApiError as error:
+        return handle(error)
+    run_score_panel(quality)
+    figures([("Records checked", f"{quality['records']:,}"), ("Issues", f"{quality['issues']:,}"),
+             ("Records with no issue", f"{quality['clean_pct']:.2f}%"), ("High issues", f"{quality['high']:,}")],
+            helps={"Records checked": "Rows of the six tables in this upload.",
+                   "Records with no issue": "Rows that no rule found anything wrong with."})
+    left, right = st.columns(2)
+    with left, panel("Quality over time", "The score of each check up to this one, oldest first. Hover a point "
+                                          "for its upload, its kind (as uploaded or with corrections) and grade."):
+        rows = logic.history_rows(quality)
+        st.altair_chart(line_chart(rows, "check", "score", "Score", logic.score_floor(rows),
+                                   ["check", "upload", "kind", "score", "grade", "issues", "as_of"]), width="stretch")
+    with right, panel("Issues by region", "Each issue placed at its site (cells, sectors, equipment and links "
+                                          "through their site). Hover for the sites with an issue."):
+        st.altair_chart(bar_chart(quality["regions"], "region", "issues", "Issues",
+                                  ["region", "issues", "high", "sites_affected", "sites", "clean_pct"]),
+                        width="stretch")
+    with panel("Clean records by table"):
+        table(quality["tables"], ["table", "records", "issues", "records_affected", "clean_pct"],
+              column_config={"records_affected": "Records with an issue", "clean_pct": st.column_config.ProgressColumn(
+                  "Clean", min_value=0, max_value=100, format="%.2f%%")})
+
+
+def run_score_panel(quality: dict) -> None:
+    kind = "with corrections" if quality["kind"] == "corrected" else "as uploaded"
+    with st.container(border=True):
+        st.subheader("Quality score")
+        ring, parts = st.columns([1, 2], vertical_alignment="center")
+        ring.altair_chart(score_chart(quality["score"], quality["grade"], decimals=1), width="content")
+        with parts:
+            st.text(f"Run {quality['run_id']} ({kind}) of upload {quality['batch_id']}: "
+                    f"{quality['records']:,} records, {quality['issues']:,} issues")
+            for part in quality["parts"]:
+                st.progress(min(1.0, part["value"] / 100), text=logic.part_line(part))
+            st.caption("Each part is the share of records with no issue of that kind (ISO/IEC 25012 dimensions). "
+                       "Good is 90 or more, Fair 75 or more; never Good while a High issue is left.")
+        if quality["capped"]:
+            st.warning(f"Graded Fair, not Good: {quality['high']:,} High issue(s) left. Correct them, then check "
+                       "again.", icon=":material/warning:")
 
 
 def publication_figures(publication: dict) -> None:

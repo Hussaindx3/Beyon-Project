@@ -96,6 +96,30 @@ def quality_overview(api) -> dict:
     return data
 
 
+def history_rows(quality: dict) -> list:
+    """The score of each check up to this one, oldest first, for a line chart (GET /validation/runs/{id}/quality).
+    Only the newest point carries its number on the chart; every point has it on hover."""
+    rows = [{"check": f"Run {h['run_id']}", "score": h["score"], "grade": h["grade"],
+             "kind": "with corrections" if h["kind"] == "corrected" else "as uploaded", "issues": h["issues"],
+             "upload": h["batch_id"], "as_of": h["as_of"], "label": ""} for h in quality["history"]]
+    if rows:
+        rows[-1]["label"] = f"{rows[-1]['score']:.1f}"
+    return rows
+
+
+def score_floor(rows: list) -> int:
+    """Where the score axis starts: just under the lowest score, so small changes near 100 can be seen."""
+    lowest = min((r["score"] for r in rows), default=100.0)
+    return max(0, min(99, int(lowest) - 1))
+
+
+def part_line(part: dict) -> str:
+    """One quality dimension in words: how much is clean, how many records have such an issue, its weight."""
+    affected = part["records_affected"]
+    return (f"{part['name']}: {part['value']:.2f}% clean ({affected:,} record{'' if affected == 1 else 's'} with "
+            f"such an issue; weight {part['weight']:.0%})")
+
+
 def anomaly_view(api, run_id: int) -> dict:
     run = api.get(f"/anomalies/runs/{run_id}")
     findings = all_pages(api, "/anomalies", run_id=run_id)
