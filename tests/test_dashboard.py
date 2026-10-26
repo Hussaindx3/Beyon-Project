@@ -32,9 +32,9 @@ def signed_in(db, username: str) -> Api:
 # --------------------------------------------------------------------------- what each role is offered
 
 @pytest.mark.parametrize("role, pages", [
-    ("Admin", ["quality", "security", "guard"]), ("RAN Engineer", ["quality", "anomalies", "sheets"]),
-    ("Data Analyst", ["quality", "anomalies", "sheets"]), ("Auditor", ["quality", "anomalies", "security", "guard"]),
-    ("Intern", ["quality"]),
+    ("Admin", ["quality", "security", "guard"]), ("RAN Engineer", ["quality", "workflow", "anomalies", "sheets"]),
+    ("Data Analyst", ["quality", "workflow", "anomalies", "sheets"]),
+    ("Auditor", ["quality", "workflow", "anomalies", "security", "guard"]), ("Intern", ["quality"]),
 ])
 def test_pages_follow_the_permission_matrix(role, pages):
     assert logic.pages_for(permissions_of(role)) == pages

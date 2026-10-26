@@ -7,7 +7,7 @@ address = "0.0.0.0"
 port = 8501
 enableCORS = true               # only this site may call the dashboard
 enableXsrfProtection = true     # forms and uploads need a matching XSRF cookie
-maxUploadSize = 20              # MB, only "Check a sheet": the file goes straight to the API, which checks it
+maxUploadSize = 20              # MB per file ("Check a sheet", and each of the month's six files): it goes straight to the API, which checks it
 enableStaticServing = true      # serves only dashboard/static/: the heading font (see static/README.md)
 showEmailPrompt = false
 

@@ -13,12 +13,14 @@ SITE_STATUSES = ("Active", "Planned", "Decommissioned")
 LEVELS = ("High", "Medium", "Low")
 FORMULA_START = ("=", "+", "-", "@", "\uff1d", "\uff0b", "\uff0d", "\uff20")   # also full-width
 CONTROL_START = ("\t", "\r", "\n")
-TIME_COLUMNS = {"occurred_at", "checked_at", "started_at", "triaged_at", "found_at", "published_at", "detected_at"}
+TIME_COLUMNS = {"occurred_at", "checked_at", "started_at", "triaged_at", "found_at", "published_at", "detected_at",
+                "proposed_at", "decided_at"}
 BAHRAIN = timezone(timedelta(hours=3))
 
 # page key -> (title, permission needed)
 PAGES = {
     "quality": ("Data quality", "dashboard:quality"),
+    "workflow": ("Monthly data", "validation:read"),
     "anomalies": ("Anomalies and site risk", "anomalies:read"),
     "security": ("Security", "dashboard:security"),
     "sheets": ("Check a sheet", "datasets:upload"),
@@ -192,6 +194,105 @@ def sheet_view(result: dict) -> dict:
             "skipped": [{**s, "missing_columns": ", ".join(s["missing_columns"])} for s in result["skipped"]],
             "severities": [s for s in SEVERITIES if result["by_severity"].get(s)],
             "not_shown": result["issues_total"] - len(result["issues"])}
+
+
+# --------------------------------------------------------------------------- monthly data: upload to publication
+
+# The month's six files, in the order the API reads them (app/loader.py, EXPECTED_FILES)
+MONTH_FILES = ("controllers.csv", "sites.csv", "sectors.csv", "cells.csv", "equipment.csv", "transmission.csv")
+ISSUES_SHOWN = 2000                              # issues of one run read for the page (100 per request)
+
+
+def upload_problem(names: list) -> str | None:
+    """A first look at the chosen file names, before anything is sent; the API checks the files themselves."""
+    if not names:
+        return "Choose the month's six files."
+    if len(set(names)) != len(names):
+        return "The same file was chosen twice."
+    unexpected = [n for n in names if n not in MONTH_FILES]
+    if unexpected:
+        return f"Not one of the six files: {', '.join(sorted(unexpected))}."
+    missing = [n for n in MONTH_FILES if n not in names]
+    if missing:
+        return f"Still missing: {', '.join(missing)}."
+    return None
+
+
+def batch_label(batch: dict) -> str:
+    return f"Upload {batch['batch_id']}: {batch['row_count']:,} records, by {batch['loaded_by']} ({batch['source']})"
+
+
+def workflow_view(api, batch_id: int) -> dict:
+    """Everything the "Monthly data" page shows for one upload: its validation runs, its corrections, its
+    anomaly runs and its publication, and where it stands in the six steps."""
+    runs = [r for r in api.get("/validation/runs", limit=100) if r["batch_id"] == batch_id]
+    corrections = api.get("/corrections", batch_id=batch_id, limit=100) if api.can("corrections:read") else []
+    anomaly_runs = [r for r in api.get("/anomalies/runs", limit=100) if r["batch_id"] == batch_id] \
+        if api.can("anomalies:read") else []
+    publications = [p for p in api.get("/publications", limit=100) if p["batch_id"] == batch_id]
+    return {"runs": runs, "raw_runs": [r for r in runs if r["kind"] == "raw"],
+            "corrected_runs": [r for r in runs if r["kind"] == "corrected"],
+            "corrections": corrections, "anomaly_runs": anomaly_runs, "publications": publications,
+            "steps": workflow_steps(runs, corrections, anomaly_runs, publications)}
+
+
+def workflow_steps(runs: list, corrections: list, anomaly_runs: list, publications: list) -> list:
+    """The six steps of the monthly workflow for one upload (newest first in every list): what is done, and the
+    first one still to do. A corrected run that applied fewer corrections than are approved now is out of date:
+    the API would refuse to publish it."""
+    raw = [r for r in runs if r["kind"] == "raw"]
+    corrected = [r for r in runs if r["kind"] == "corrected"]
+    pending = sum(1 for c in corrections if c["status"] == "pending")
+    approved = sum(1 for c in corrections if c["status"] == "approved")
+    current = bool(corrected) and corrected[0]["corrections_applied"] >= approved
+    published = publications[0] if publications else None
+    steps = [
+        ("Upload", True, "The six files are stored as they came, in staging."),
+        ("Check", bool(raw), f"Run {raw[0]['run_id']}: {raw[0]['issue_count']:,} issues" if raw
+         else "Check the upload against the rules."),
+        ("Anomalies", bool(anomaly_runs), f"Run {anomaly_runs[0]['run_id']}: {anomaly_runs[0]['anomaly_count']:,} "
+         "findings" if anomaly_runs else "Compare the upload with the trusted data."),
+        ("Correct", bool(corrections) and not pending,
+         f"{approved} approved, {pending} waiting for a second engineer" if corrections
+         else "Propose corrections for the issues; another engineer approves them."),
+        ("Check again", current, f"Run {corrected[0]['run_id']}: {corrected[0]['issue_count']:,} issues left"
+         if current else "Check again with the approved corrections applied."),
+        ("Publish", published is not None, f"Publication {published['publication_id']}: "
+         f"{published['records_published']:,} records" if published else "Publish the checked records into the "
+                                                                         "trusted data; they are sealed."),
+    ]
+    first_open = next((i for i, (_, done, _) in enumerate(steps) if not done), None)
+    return [{"step": name, "done": done, "next": i == first_open, "detail": detail}
+            for i, (name, done, detail) in enumerate(steps)]
+
+
+def run_label(run: dict) -> str:
+    kind = "with corrections" if run["kind"] == "corrected" else "as uploaded"
+    return f"Run {run['run_id']} ({kind}): {run['issue_count']:,} issues, {run['as_of']}"
+
+
+def correction_body(batch_id: int, issue: dict | None, table: str, record_id: str, action: str, field: str,
+                    value: str, source: str, justification: str) -> dict:
+    """The body of POST /corrections. The API checks every part (fields, values, the four-eyes rule)."""
+    body = {"batch_id": batch_id, "table": table, "record_id": record_id.strip(), "action": action,
+            "source_reference": source.strip(), "justification": justification.strip()}
+    if action == "update":
+        body.update(field=field.strip(), proposed_value=value.strip())
+    elif action == "rename":
+        body["proposed_value"] = value.strip()
+    if issue is not None:
+        body["issue_id"] = issue["issue_id"]
+    return body
+
+
+def issue_fields(issue: dict) -> list:
+    """The fields an issue names ("latitude,longitude" names two); a correction changes one at a time."""
+    return [f.strip() for f in (issue.get("field") or "").split(",") if f.strip()]
+
+
+def may_decide(correction: dict, username: str) -> bool:
+    """Shown only for a pending correction proposed by someone else; the API refuses the rest anyway (SoD-1)."""
+    return correction["status"] == "pending" and correction["proposed_by"] != username
 
 
 # --------------------------------------------------------------------------- analysis of a sheet

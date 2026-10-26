@@ -12,7 +12,7 @@ Display rules:
 
 Shared components (one look everywhere): header() for every page title, figures() for every row of
 numbers, panel() for every chart, table() for every table, empty() for every "nothing yet" message.
-Buttons: one primary action per page (type="primary"), the others secondary, Sign out tertiary.
+Buttons: one primary action per panel or form (type="primary"), the others secondary, Sign out tertiary.
 """
 from datetime import date
 
@@ -21,7 +21,7 @@ import pandas as pd
 import streamlit as st
 
 from dashboard import logic
-from dashboard.client import ApiError, NotAllowed, SessionExpired
+from dashboard.client import WORK_TIMEOUT_SECONDS, ApiError, NotAllowed, SessionExpired
 
 SERIES = "#0b7a8c"                                                  # categorical slot 1 (teal)
 INK = "#12293b"
@@ -213,18 +213,7 @@ def quality_page() -> None:
     publication = data["publication"]
     if publication:
         st.subheader(f"Latest publication (#{publication['publication_id']}): before and after cleaning")
-        m = publication["metrics"]
-        figures([("Completeness", f"{m['completeness_after_pct']:.2f}%",
-                  f"{m['completeness_after_pct'] - m['completeness_before_pct']:+.2f} pts"),
-                 ("Duplicate sites", m["duplicate_sites_after"],
-                  m["duplicate_sites_after"] - m["duplicate_sites_before"], "inverse"),
-                 ("Issues left after corrections", m["issues_after_corrections"],
-                  m["issues_after_corrections"] - m["issues_before"], "inverse"),
-                 ("Records published", f"{publication['records_published']:,}")],
-                helps={"Completeness": "Share of mandatory fields filled; the change is against the upload before cleaning.",
-                       "Records published": "Records that passed the quality gate and were sealed."})
-        st.caption(f"{publication['records_held_back']:,} records held back: a blocking issue, or linked to a "
-                   "record that had one.")
+        publication_figures(publication)
     st.subheader("Latest validation runs")
     table(data["runs"], ["run_id", "batch_id", "kind", "issue_count", "corrections_applied", "started_by", "as_of"],
           empty_text="No validation run yet. An engineer starts one after an upload.")
@@ -240,6 +229,21 @@ def quality_page() -> None:
                                   f"validation_issues_run{run_id}", run_id=run_id)
 
 
+def publication_figures(publication: dict) -> None:
+    m = publication["metrics"]
+    figures([("Completeness", f"{m['completeness_after_pct']:.2f}%",
+              f"{m['completeness_after_pct'] - m['completeness_before_pct']:+.2f} pts"),
+             ("Duplicate sites", m["duplicate_sites_after"],
+              m["duplicate_sites_after"] - m["duplicate_sites_before"], "inverse"),
+             ("Issues left after corrections", m["issues_after_corrections"],
+              m["issues_after_corrections"] - m["issues_before"], "inverse"),
+             ("Records published", f"{publication['records_published']:,}")],
+            helps={"Completeness": "Share of mandatory fields filled; the change is against the upload before cleaning.",
+                   "Records published": "Records that passed the quality gate and were sealed."})
+    st.caption(f"{publication['records_held_back']:,} records held back: a blocking issue, or linked to a "
+               "record that had one.")
+
+
 def anomalies_page() -> None:
     header("Anomalies and site risk", "Valid-looking but suspicious changes between an upload and the trusted data. "
                                       "A finding is a lead to check, not proof of a mistake or of misconduct.")
@@ -249,7 +253,7 @@ def anomalies_page() -> None:
     except ApiError as error:
         return handle(error)
     if not runs:
-        empty("No anomaly run yet. An engineer starts one after an upload (POST /anomalies/runs).")
+        empty("No anomaly run yet. An engineer or analyst starts one on the Monthly data page (Look for anomalies).")
         return
     labels = {r["run_id"]: f"Run {r['run_id']}, upload {r['batch_id']}: {r['anomaly_count']} findings, "
                            f"{logic.local_time(r['started_at'])}" for r in runs}
@@ -393,6 +397,280 @@ def verify_chain() -> None:
                  icon=":material/error:")
     else:
         st.error(f"Chain broken ({result['problem']}) at event {result['first_bad_event_id']}.", icon=":material/error:")
+
+
+# --------------------------------------------------------------------------- monthly data
+
+NOTICE = "workflow-notice"
+ACTIONS = {"update": "Change a value", "exclude": "Leave the record out", "rename": "Give the site a new ID"}
+
+
+def notice(kind: str, text: str) -> None:
+    """Keep a message across the reload that follows an action, so the page shows the new state from the API."""
+    st.session_state[NOTICE] = (kind, text)
+    st.rerun()
+
+
+def show_notice() -> None:
+    saved = st.session_state.pop(NOTICE, None)
+    if saved:
+        kind, text = saved
+        if kind == "success":
+            st.success(text, icon=":material/check_circle:")
+        else:
+            st.warning(text, icon=":material/warning:")
+
+
+def workflow_page() -> None:
+    header("Monthly data", "The month's six RAN files from upload to the trusted data: check them against the rules, "
+                           "correct them with a second engineer's approval, and publish. Every step is done by the "
+                           "API, as you, and logged.")
+    show_notice()
+    if api().can("datasets:upload"):
+        upload_panel()
+    try:
+        batches = api().get("/datasets", limit=50)
+    except ApiError as error:
+        return handle(error)
+    if not batches:
+        empty("No upload yet. An engineer or analyst uploads the month's six files above.")
+        return
+    labels = {b["batch_id"]: logic.batch_label(b) for b in batches}
+    batch_id = st.selectbox("Upload", list(labels), format_func=labels.get, help="The newest upload is first.")
+    try:
+        with st.spinner("Loading the upload's runs and corrections…"):
+            data = logic.workflow_view(api(), batch_id)
+    except ApiError as error:
+        return handle(error)
+    figures([(f"{n}. {s['step']}", "Done" if s["done"] else "Next" if s["next"] else "To do")
+             for n, s in enumerate(data["steps"], start=1)],
+            helps={f"{n}. {s['step']}": s["detail"] for n, s in enumerate(data["steps"], start=1)})
+    upcoming = next((s for s in data["steps"] if s["next"]), None)
+    if upcoming:
+        st.info(f"Next: {upcoming['step']}. {upcoming['detail']}", icon=":material/arrow_forward:")
+    check, corrections, publish = st.tabs(["Check", f"Corrections ({len(data['corrections'])})", "Publish"])
+    with check:
+        check_tab(batch_id, data)
+    with corrections:
+        corrections_tab(data)
+    with publish:
+        publish_tab(data)
+
+
+def upload_panel() -> None:
+    with st.expander("Upload the month's files", icon=":material/upload_file:"):
+        st.caption("Exactly these six CSV files: " + ", ".join(logic.MONTH_FILES) + ". At most 20 MB each here. "
+                   "The API checks every file and stores all six or none; nothing is changed in the trusted data.")
+        files = st.file_uploader("The six files", type=["csv"], accept_multiple_files=True, key="month-files")
+        problem = logic.upload_problem([f.name for f in files or []])
+        if files and problem:
+            st.warning(problem, icon=":material/warning:")
+        if st.button("Upload the six files", type="primary", icon=":material/upload:", disabled=problem is not None):
+            try:
+                with st.spinner("Sending and checking the six files…"):
+                    result = api().post_files("/datasets/upload", [(f.name, f.getvalue()) for f in files])
+            except ApiError as error:
+                return handle(error)
+            notice("success", f"Upload {result['batch_id']} stored: {result['row_count']:,} records. Check it next.")
+
+
+def start_run(batch_id: int, corrected: bool) -> None:
+    try:
+        with st.spinner("Checking the upload against every rule…"):
+            run = api().post("/validation/runs", {"batch_id": batch_id, "apply_corrections": corrected},
+                             timeout=WORK_TIMEOUT_SECONDS)
+    except ApiError as error:
+        return handle(error)
+    notice("success", f"Run {run['run_id']}: {run['issue_count']:,} issues found.")
+
+
+def start_anomaly_run(batch_id: int) -> None:
+    try:
+        with st.spinner("Comparing the upload with the trusted data…"):
+            run = api().post("/anomalies/runs", {"batch_id": batch_id}, timeout=WORK_TIMEOUT_SECONDS)
+    except ApiError as error:
+        return handle(error)
+    notice("success", f"Anomaly run {run['run_id']}: {run['anomaly_count']:,} findings. Review them on the "
+                      "Anomalies and site risk page.")
+
+
+def check_tab(batch_id: int, data: dict) -> None:
+    actions = st.container(horizontal=True, wrap=True, gap="small")
+    if api().can("validation:run"):
+        if actions.button("Check the upload", icon=":material/fact_check:", key="run-raw",
+                          help="Every rule on the upload as it came (a raw run)."):
+            start_run(batch_id, corrected=False)
+        if actions.button("Check again with the approved corrections", icon=":material/published_with_changes:",
+                          key="run-corrected", help="Every rule on the upload with its approved corrections applied. "
+                                                    "Publication starts from this run."):
+            start_run(batch_id, corrected=True)
+    if api().can("anomalies:run") and actions.button(
+            "Look for anomalies", icon=":material/troubleshoot:", key="run-anomalies",
+            help="Compares the upload with the trusted data; review the findings on the Anomalies page."):
+        start_anomaly_run(batch_id)
+    if not data["runs"]:
+        empty("This upload has not been checked yet.")
+        return
+    labels = {r["run_id"]: logic.run_label(r) for r in data["runs"]}
+    run_id = st.selectbox("Run", list(labels), format_func=labels.get, key=f"run-of-{batch_id}",
+                          help="The newest run is first.")
+    try:
+        with st.spinner("Loading the run's issues…"):
+            run = api().get(f"/validation/runs/{run_id}")
+            issues = logic.all_pages(api(), "/validation/issues", maximum=logic.ISSUES_SHOWN, run_id=run_id)
+    except ApiError as error:
+        return handle(error)
+    figures([("Issues", f"{run['issue_count']:,}")]
+            + [(level, f"{run['by_severity'].get(level, 0):,}") for level in logic.LEVELS],
+            helps={"High": "A blocking problem: the record is held back at publication until it is corrected."})
+    left, right = st.columns(2)
+    levels = [level for level in logic.LEVELS if run["by_severity"].get(level)]
+    chosen = left.multiselect("Severity", levels, default=levels, key=f"levels-{run_id}")
+    tables = sorted({i["table_name"] for i in issues})
+    where = right.selectbox("Table", ["all", *tables], key=f"table-{run_id}",
+                            format_func=lambda t: "Every table" if t == "all" else t)
+    shown = [i for i in issues if i["severity"] in chosen and where in ("all", i["table_name"])]
+    picked = table(shown, ["issue_id", "severity", "rule_id", "table_name", "record_id", "field", "message", "status"],
+                   empty_text="No issue with these filters.", key=f"issues-{run_id}", on_select="rerun",
+                   selection_mode="single-row")
+    if run["issue_count"] > len(issues):
+        st.caption(f"The first {len(issues):,} of {run['issue_count']:,} issues are listed; the export on the Data "
+                   "quality page has them all.")
+    rows = picked.selection.rows if picked else []
+    if not rows:
+        st.caption("Select an issue to see what to do about it" + (" and to propose a correction." if
+                                                                    api().can("corrections:propose") else "."))
+        return
+    issue = shown[rows[0]]
+    with panel(f"Issue {issue['issue_id']}: {issue['rule_id']} {issue['rule_name']}"):
+        st.text(logic.neutralise(issue["message"]))
+        st.text("What to do: " + logic.neutralise(issue["action"]))
+        if api().can("corrections:propose") and issue["status"] != "Resolved":
+            proposal_form(batch_id, issue)
+
+
+def proposal_form(batch_id: int, issue: dict) -> None:
+    with st.form(f"propose-{issue['issue_id']}", border=False):
+        st.subheader("Propose a correction")
+        st.caption(f"{issue['table_name']} record {logic.neutralise(issue['record_id'])}. Nothing changes until "
+                   "another engineer approves it.")
+        action = st.selectbox("Change", list(ACTIONS), format_func=ACTIONS.get)
+        fields = logic.issue_fields(issue)
+        if len(fields) > 1:                                  # "latitude,longitude": one correction per field
+            field = st.selectbox("Field", fields, help="One correction changes one field: propose one for each.")
+        else:
+            field = st.text_input("Field", value=fields[0] if fields else "", max_chars=40,
+                                  help="For a changed value: the field to change.")
+        value = st.text_input("Correct value", max_chars=200,
+                              help="For a changed value: the new value. For a new ID: the new site ID.")
+        source = st.text_input("Where the correct value comes from", max_chars=200,
+                               placeholder="for example Site survey, October 2026")
+        why = st.text_area("Why", max_chars=1000, placeholder="What you checked (at least 10 characters).")
+        if st.form_submit_button("Propose", type="primary", icon=":material/edit_note:"):
+            body = logic.correction_body(batch_id, issue, issue["table_name"], issue["record_id"], action, field,
+                                         value, source, why)
+            try:
+                result = api().post("/corrections", body)
+            except ApiError as error:
+                return handle(error)
+            notice("success", f"Correction {result['request_id']} proposed. Another engineer must approve it.")
+
+
+def corrections_tab(data: dict) -> None:
+    if not api().can("corrections:read"):
+        st.caption("Corrections are shown to engineers, analysts and auditors.")
+        return
+    if not data["corrections"]:
+        empty("No correction for this upload yet. Select an issue on the Check tab to propose one.")
+        return
+    status = st.selectbox("Status", ["all", "pending", "approved", "rejected"],
+                          format_func=lambda s: "Every status" if s == "all" else s.capitalize())
+    shown = [c for c in data["corrections"] if status in ("all", c["status"])]
+    picked = table(shown, ["request_id", "status", "table_name", "record_id", "action", "field", "old_value",
+                           "proposed_value", "proposed_by", "proposed_at", "decided_by"],
+                   empty_text="No correction with this status.", key="corrections", on_select="rerun",
+                   selection_mode="single-row")
+    rows = picked.selection.rows if picked else []
+    if not rows:
+        st.caption("Select a correction to see its source and reason" + (", and to approve or reject it."
+                                                                          if api().can("corrections:approve") else "."))
+        return
+    correction = shown[rows[0]]
+    with panel(f"Correction {correction['request_id']} ({correction['status']})"):
+        st.text("Source: " + logic.neutralise(correction["source_reference"]))
+        st.text("Why: " + logic.neutralise(correction["justification"]))
+        if correction["decision_note"]:
+            st.text("Decision note: " + logic.neutralise(correction["decision_note"]))
+        if not api().can("corrections:approve") or correction["status"] != "pending":
+            return
+        if not logic.may_decide(correction, api().me.get("username", "")):
+            st.info("You proposed this correction: another engineer must approve it (four-eyes rule).",
+                    icon=":material/group:")
+            return
+        decision_form(correction)
+
+
+def decision_form(correction: dict) -> None:
+    with st.form(f"decide-{correction['request_id']}", border=False):
+        note = st.text_area("Note", max_chars=1000, help="Required to reject: say why.",
+                            placeholder="What you checked before deciding.")
+        buttons = st.container(horizontal=True, gap="small")
+        approve = buttons.form_submit_button("Approve", type="primary", icon=":material/check:")
+        reject = buttons.form_submit_button("Reject", icon=":material/close:")
+    if approve or reject:
+        decision = "approve" if approve else "reject"
+        try:
+            api().post(f"/corrections/{correction['request_id']}/{decision}", {"note": note})
+        except ApiError as error:
+            return handle(error)
+        notice("success", f"Correction {correction['request_id']} {decision}d. Check again with the approved "
+                          "corrections before publishing.")
+
+
+def publish_tab(data: dict) -> None:
+    if data["publications"]:
+        published = data["publications"][0]
+        st.success(f"Published as publication {published['publication_id']}: "
+                   f"{published['records_published']:,} records sealed in the trusted data.",
+                   icon=":material/verified:")
+        publication_figures(published)
+        try:
+            held = api().get(f"/publications/{published['publication_id']}/held-back", limit=100)
+        except ApiError as error:
+            return handle(error)
+        if held["total"]:
+            with panel("Held back", "Records with a blocking issue, and every record that depends on them."):
+                table(held["items"], ["table_name", "record_id", "reasons"])
+                if held["total"] > len(held["items"]):
+                    st.caption(f"The first {len(held['items'])} of {held['total']:,} are listed.")
+        return
+    if not data["corrected_runs"]:
+        empty("Publication starts from a run with the approved corrections applied: on the Check tab, choose "
+              "Check again with the approved corrections.")
+        return
+    run = data["corrected_runs"][0]
+    current = next(s for s in data["steps"] if s["step"] == "Check again")["done"]
+    st.text(logic.run_label(run))
+    if not current:
+        st.warning("Corrections were approved after this run: check again first, or the API refuses to publish.",
+                   icon=":material/warning:")
+    if not api().can("core:publish"):
+        st.caption("Only a RAN Engineer publishes.")
+        return
+    with st.form("publish", border=False):
+        reviewed = st.checkbox(f"I reviewed the issues of run {run['run_id']}. Records with a blocking issue will be "
+                               "held back, with every record that depends on them.")
+        submitted = st.form_submit_button("Publish into the trusted data", type="primary", icon=":material/verified:")
+    if submitted and not reviewed:
+        st.warning("Tick the box first: publication cannot be undone.", icon=":material/warning:")
+    elif submitted:
+        try:
+            with st.spinner("Publishing and sealing the records…"):
+                result = api().post("/publications", {"run_id": run["run_id"]}, timeout=WORK_TIMEOUT_SECONDS)
+        except ApiError as error:
+            return handle(error)
+        notice("success", f"Publication {result['publication_id']}: {result['records_published']:,} records "
+                          f"published and sealed, {result['records_held_back']:,} held back.")
 
 
 # --------------------------------------------------------------------------- check a sheet

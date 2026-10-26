@@ -1,0 +1,170 @@
+"""The dashboard's "Monthly data" page: the month's upload, its checks, corrections and publication, done through
+the API as the signed-in user (frontend/dashboard: logic.workflow_view, views.workflow_page)."""
+import pytest
+
+from dashboard import logic
+from dashboard.client import NotAllowed
+from tests.test_auth import PASSWORD, client, db  # noqa: F401  (shared fixtures)
+from tests.test_corrections import NAMES, dataset  # noqa: F401
+from tests.test_dashboard import permissions_of, signed_in
+from tests.test_rbac import people  # noqa: F401
+from app.users import create_user
+
+
+# --------------------------------------------------------------------------- without the API
+
+def test_the_six_files_are_looked_at_before_anything_is_sent():
+    assert logic.upload_problem([]) == "Choose the month's six files."
+    assert logic.upload_problem(["sites.csv", "sites.csv"]) == "The same file was chosen twice."
+    assert logic.upload_problem(["sites.csv", "report.pdf"]) == "Not one of the six files: report.pdf."
+    assert logic.upload_problem(["sites.csv", "cells.csv"]) == \
+        "Still missing: controllers.csv, sectors.csv, equipment.csv, transmission.csv."
+    assert logic.upload_problem(list(reversed(logic.MONTH_FILES))) is None
+    assert set(logic.MONTH_FILES) == {f"{name}.csv" for name in NAMES}          # the API's own list
+
+
+def run(run_id, kind="raw", issues=10, applied=0):
+    return {"run_id": run_id, "batch_id": 7, "kind": kind, "issue_count": issues, "corrections_applied": applied,
+            "as_of": "2026-10-25"}
+
+
+def test_the_steps_say_what_is_done_and_what_comes_next():
+    def state(runs=(), corrections=(), anomalies=(), publications=()):
+        steps = logic.workflow_steps(list(runs), list(corrections), list(anomalies), list(publications))
+        return [("next" if s["next"] else "done" if s["done"] else "-") for s in steps]
+
+    assert state() == ["done", "next", "-", "-", "-", "-"]
+    assert state([run(1)]) == ["done", "done", "next", "-", "-", "-"]
+    anomalies = [{"run_id": 3, "anomaly_count": 4}]
+    pending, approved = {"status": "pending"}, {"status": "approved"}
+    assert state([run(1)], [pending], anomalies) == ["done", "done", "done", "next", "-", "-"]
+    assert state([run(1)], [approved], anomalies) == ["done", "done", "done", "done", "next", "-"]
+    assert state([run(2, "corrected", 2, applied=1), run(1)], [approved], anomalies) == \
+        ["done", "done", "done", "done", "done", "next"]
+    # a correction approved after the corrected run: that run is out of date, as the API would say
+    assert state([run(2, "corrected", 2, applied=1), run(1)], [approved, approved], anomalies)[4] == "next"
+    published = {"publication_id": 5, "records_published": 900}
+    assert state([run(2, "corrected", applied=1), run(1)], [approved], anomalies, [published]) == ["done"] * 6
+
+
+def test_a_correction_is_asked_of_the_api_as_typed_and_only_others_may_decide():
+    issue = {"issue_id": 31, "table_name": "sites", "record_id": "BH-CAP-0001", "field": "latitude"}
+    body = logic.correction_body(7, issue, "sites", " BH-CAP-0001 ", "update", "latitude", " 26.2 ",
+                                 " Site survey ", " Measured again on site. ")
+    assert body == {"batch_id": 7, "table": "sites", "record_id": "BH-CAP-0001", "action": "update",
+                    "field": "latitude", "proposed_value": "26.2", "source_reference": "Site survey",
+                    "justification": "Measured again on site.", "issue_id": 31}
+    excluded = logic.correction_body(7, None, "cells", "C1", "exclude", "band", "x", "Survey", "Not on air any more.")
+    assert "field" not in excluded and "proposed_value" not in excluded and "issue_id" not in excluded
+    assert logic.correction_body(7, None, "sites", "S1", "rename", "", "BH-CAP-0002", "Plan", "New naming plan.")[
+        "proposed_value"] == "BH-CAP-0002"
+    assert logic.issue_fields({"field": "latitude,longitude"}) == ["latitude", "longitude"]
+    assert logic.issue_fields({"field": ""}) == [] and logic.issue_fields({"field": "band"}) == ["band"]
+    assert logic.may_decide({"status": "pending", "proposed_by": "eng1"}, "eng2")
+    assert not logic.may_decide({"status": "pending", "proposed_by": "eng1"}, "eng1")
+    assert not logic.may_decide({"status": "approved", "proposed_by": "eng1"}, "eng2")
+
+
+# --------------------------------------------------------------------------- through the real API
+
+def test_a_month_goes_from_upload_to_publication_through_the_api_as_each_user(client, db, people, dataset):
+    with db.connect() as conn:
+        create_user(conn, "eng2", "RAN Engineer", PASSWORD)
+    eng1, eng2, auditor = signed_in(db, "eng1"), signed_in(db, "eng2"), signed_in(db, "auditor1")
+    files = [(f"{name}.csv", (dataset / f"{name}.csv").read_bytes()) for name in NAMES]
+    with pytest.raises(NotAllowed):
+        auditor.post_files("/datasets/upload", files)                             # the API decides, not the page
+    batch = eng1.post_files("/datasets/upload", files)
+    batch_id = batch["batch_id"]
+    assert logic.batch_label(batch).startswith(f"Upload {batch_id}: ")
+
+    raw = eng1.post("/validation/runs", {"batch_id": batch_id, "apply_corrections": False})
+    view = logic.workflow_view(eng1, batch_id)
+    assert [r["run_id"] for r in view["raw_runs"]] == [raw["run_id"]] and view["steps"][1]["done"]
+    issues = logic.all_pages(eng1, "/validation/issues", maximum=logic.ISSUES_SHOWN, run_id=raw["run_id"])
+    issue = next(i for i in issues if i["rule_id"] == "VR-10")
+    body = logic.correction_body(batch_id, issue, "sites", issue["record_id"], "update", "last_updated",
+                                 "2026-10-25", "Site survey 2026-10", "Date checked against the site survey.")
+    proposed = eng1.post("/corrections", body)
+    view = logic.workflow_view(eng2, batch_id)
+    [shown] = [c for c in view["corrections"] if c["request_id"] == proposed["request_id"]]
+    assert logic.may_decide(shown, "eng2") and not logic.may_decide(shown, "eng1")
+    with pytest.raises(NotAllowed):
+        eng1.post(f"/corrections/{proposed['request_id']}/approve", {"note": ""})   # never one's own (SoD-1)
+    eng2.post(f"/corrections/{proposed['request_id']}/approve", {"note": "Checked the survey."})
+
+    corrected = eng1.post("/validation/runs", {"batch_id": batch_id, "apply_corrections": True})
+    assert logic.workflow_view(eng1, batch_id)["steps"][4]["done"]                # check again: up to date
+    with pytest.raises(NotAllowed):
+        auditor.post("/publications", {"run_id": corrected["run_id"]})              # only engineers publish
+    published = eng1.post("/publications", {"run_id": corrected["run_id"]})
+    view = logic.workflow_view(auditor, batch_id)                                # an auditor reads it all
+    assert view["publications"][0]["publication_id"] == published["publication_id"]
+    assert view["steps"][5]["done"] and view["corrections"][0]["status"] == "approved"
+
+
+# --------------------------------------------------------------------------- the page (Streamlit installed)
+
+ISSUE = {"issue_id": 31, "rule_id": "VR-02", "rule_name": "Coordinates inside Bahrain", "severity": "High",
+         "dimension": "Validity", "table_name": "sites", "record_id": "BH-CAP-0001", "field": "latitude",
+         "message": "=latitude 62.1 is outside Bahrain", "action": "Correct the position.", "related_id": "",
+         "status": "Open"}
+
+
+class MonthApi:
+    """One upload with a raw run and one issue; records what the page asks the API to do."""
+
+    def __init__(self, role: str):
+        self.me = {"username": "eng1", "role": role, "permissions": permissions_of(role)}
+        self.posts = []
+
+    def can(self, permission: str) -> bool:
+        return permission in self.me["permissions"]
+
+    def get(self, path: str, **params):
+        answers = {"/datasets": [{"batch_id": 7, "source": "api-upload", "loaded_by": "eng1", "row_count": 1200,
+                                  "rows": {}}],
+                   "/validation/runs": [run(9)], "/corrections": [], "/anomalies/runs": [], "/publications": [],
+                   "/validation/runs/9": {**run(9), "issues": 1, "by_severity": {"High": 1}},
+                   "/validation/issues": {"total": 1, "items": [ISSUE]}}
+        return answers[path]
+
+    def post(self, path: str, body=None, timeout=None):
+        self.posts.append((path, body))
+        return {"run_id": 10, "issue_count": 0}
+
+
+def month_page():
+    from dashboard import views
+    views.workflow_page()
+
+
+@pytest.mark.parametrize("role, actions", [
+    ("RAN Engineer", ["Check the upload", "Check again with the approved corrections", "Look for anomalies",
+                      "Upload the six files"]),
+    ("Auditor", []),                                                     # reads every step, changes nothing
+])
+def test_the_page_shows_the_steps_and_offers_only_what_the_role_may_do(role, actions):
+    testing = pytest.importorskip("streamlit.testing.v1")
+    page = testing.AppTest.from_function(month_page, default_timeout=30)
+    page.session_state["api"] = MonthApi(role)
+    page.run()
+    assert not page.exception and [t.value for t in page.title] == ["Monthly data"]
+    assert [m.label for m in page.metric][:6] == ["1. Upload", "2. Check", "3. Anomalies", "4. Correct",
+                                                  "5. Check again", "6. Publish"]
+    assert [m.value for m in page.metric][:3] == ["Done", "Done", "Next"]
+    assert sorted(b.label for b in page.button) == sorted(actions)
+    issues = page.dataframe[0].value
+    assert issues["message"][0] == "'" + ISSUE["message"]                        # formula text shown, never run
+
+
+def test_starting_a_check_asks_the_api_and_says_what_it_found():
+    testing = pytest.importorskip("streamlit.testing.v1")
+    page = testing.AppTest.from_function(month_page, default_timeout=30)
+    fake = MonthApi("RAN Engineer")
+    page.session_state["api"] = fake
+    page.run()
+    page.button(key="run-raw").click().run()
+    assert not page.exception
+    assert fake.posts == [("/validation/runs", {"batch_id": 7, "apply_corrections": False})]
+    assert any("Run 10: 0 issues found." in s.value for s in page.success)
