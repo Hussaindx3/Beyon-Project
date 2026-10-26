@@ -13,6 +13,7 @@ Runs are append-only for the API (INSERT and SELECT only). Issues can later
 change only their status, through the correction workflow.
 """
 import logging
+import time
 from collections import Counter
 from datetime import datetime, timezone
 from typing import Literal
@@ -34,6 +35,7 @@ from app.permissions import ANALYST
 from app.schema import (RAN_COLUMNS, core_tables, correction_request, load_batch, staging_tables, validation_issue,
                         validation_run)
 from quality.corrections import apply_corrections
+from quality.publish import plan_publication
 from quality.engine import PRIMARY_KEY, CatalogueError, load_catalogue, validate
 from quality.score import by_region, clean_pct, run_score
 
@@ -178,6 +180,64 @@ def approved_corrections(conn: Connection, batch_id: int) -> list:
         except DecryptionError:
             raise unreadable("correction", row["table_name"], row["request_id"], batch_id) from None
     return found
+
+
+class QuickCheckRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    batch_id: int = Field(gt=0, le=MAX_ID, description="The upload to check quickly")
+
+
+class QuickTable(BaseModel):
+    table: str
+    would_publish: int
+    would_hold_back: int
+
+
+class QuickCheck(BaseModel):
+    batch_id: int
+    corrections_applied: int
+    rules: list[str]                 # the rules that ran: only those that block publication
+    blocking_issues: int
+    by_rule: dict[str, int]
+    would_publish: int
+    would_hold_back: int
+    tables: list[QuickTable]
+    reasons: dict[str, int]          # why records would be held back (a record may have several reasons)
+    seconds: float
+
+
+@router.post("/quick-check", response_model=QuickCheck, responses={**NOT_FOUND, **TAMPERED, **UNAVAILABLE})
+def quick_check(body: QuickCheckRequest, current: AuthContext = Depends(require("validation:run")),
+                conn: Connection = Depends(get_connection)) -> QuickCheck:
+    """A quick answer, nothing stored (DC-39): with the approved corrections applied, only the rules that block
+    publication run, and the quality gate says how many records would be published and held back now, and why.
+    The same gate as publishing (quality/publish.py), so the answer is what publishing would do with that data."""
+    started = time.perf_counter()
+    if conn.execute(select(load_batch.c.batch_id).where(load_batch.c.batch_id == body.batch_id)).first() is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Dataset not found")
+    try:
+        catalogue = load_catalogue()
+    except CatalogueError:
+        logger.exception("Rule catalogue could not be loaded")          # details in the server log only
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Rule catalogue unavailable")
+    blocking = catalogue.model_copy(update={"rules": [r for r in catalogue.rules
+                                                      if r.enabled and r.blocks_publication]})
+    tables, applied = apply_corrections(read_batch(conn, body.batch_id), approved_corrections(conn, body.batch_id))
+    issues = validate(tables, blocking, datetime.now(timezone.utc).date())
+    existing = {name: set(conn.execute(select(core_tables[name].c[PRIMARY_KEY[name]])).scalars())
+                for name in ("controllers", "sites", "sectors")}
+    plan = plan_publication(tables, issues, {r.id for r in blocking.rules}, existing)
+    counts = plan.counts()
+    result = QuickCheck(
+        batch_id=body.batch_id, corrections_applied=applied, rules=[r.id for r in blocking.rules],
+        blocking_issues=len(issues), by_rule=dict(sorted(Counter(i.rule_id for i in issues).items())),
+        would_publish=sum(c["published"] for c in counts.values()), would_hold_back=len(plan.held_back),
+        tables=[QuickTable(table=t, would_publish=c["published"], would_hold_back=c["held_back"])
+                for t, c in counts.items()],
+        reasons=plan.reasons(), seconds=round(time.perf_counter() - started, 2))
+    security_log.info("quick_check batch=%s username=%s blocking_issues=%s would_hold_back=%s",
+                      body.batch_id, current.username, result.blocking_issues, result.would_hold_back)
+    return result
 
 
 @router.post("/runs", response_model=RunSummary, status_code=status.HTTP_201_CREATED,

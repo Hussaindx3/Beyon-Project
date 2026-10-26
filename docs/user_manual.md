@@ -47,6 +47,7 @@ If you did not try to sign in and your account is locked, tell the auditor: some
 |---|---|---|---|---|---|
 | Home (the first page after sign-in) | ✓ | ✓ | ✓ | ✓ | ✓ (counts only) |
 | Data quality | ✓ | ✓ | ✓ | ✓ | ✓ (counts only) |
+| Site profile | ✓ | ✓ | ✓ | ✓ (no history) | ✓ (masked, no history) |
 | Monthly data | ✓ | ✓ | ✓ (reads only) | | |
 | Check a sheet | ✓ | ✓ | | | |
 | Anomalies and site risk | ✓ | ✓ | ✓ | | |
@@ -57,7 +58,7 @@ If you did not try to sign in and your account is locked, tell the auditor: some
 The menu shows only the pages your role may open, but the menu is not the protection: the system checks your
 role on every request. An Admin manages accounts and does not work on the data (separation of duties).
 
-## 4. Home and Data quality (everyone)
+## 4. Home, Data quality and Site profile (everyone)
 
 **Home** is the first page after you sign in. It shows the state of the lab at a glance, and only what your role
 may read:
@@ -98,6 +99,19 @@ may read:
   * **Clean records by table:** records, issues and the share of clean records in each of the six tables.
 * **Latest validation runs:** each upload's run and how many issues it found (not for interns).
 * **Exports (CSV):** see section 8.
+
+**Site profile** shows one published site. Choose a region (or every region), then the site: type part of its ID or
+name to find it.
+
+* **Figures:** status, region, type, how many sectors, cells, links and pieces of equipment it has, and its **Seal**:
+  *Verified* when every record shown matches the seal it got at publication. If one does not, a red message says so:
+  tell the auditor.
+* **The trusted record**, field by field, as published (sensitive values masked for your role, as everywhere).
+* **Network:** its sectors with their cells, and its transmission links; **Equipment:** every unit with its serial
+  number masked for your role.
+* **History** (RAN Engineers, Data Analysts and Auditors): the issues found on the site or its parts in every upload,
+  the corrections proposed for them (an analyst sees only their own) and the anomaly findings on the site, newest
+  first. Together they show how a problem was found, corrected, approved by another engineer and published.
 
 ## 5. Check a sheet (RAN Engineers and Data Analysts)
 
@@ -189,6 +203,16 @@ done by the API, as you, and logged; the page offers only what your role may do 
 
 Then an Auditor verifies: the integrity check of every sealed record, and the audit chain (section 7). Once an
 upload is published, its workflow is over: a step that was not done before is shown as **Skipped**.
+
+**Quick check or deep check** (engineers and analysts, *Check* tab):
+
+| Button | Takes | What it does |
+|---|---|---|
+| **Quick check** | Seconds | Only the rules that block publication, with the approved corrections applied: how many records would be published and held back **if you published now**, by table and why. Nothing is stored |
+| **Deep check** | Longer | Every rule (a stored run, with the approved corrections if there are any), then anomalies against the trusted data, then the quality score; the steps are shown as they run, then one summary |
+
+The single steps (check, check again with the corrections, look for anomalies) are under *One step at a time*.
+Publishing still needs a corrected run that is up to date: a quick check is only an answer, never a run.
 
 **One issue in full:** on the *Check* tab, select an issue in the table. You see its severity, its quality
 dimension, whether it **blocks publication** (the record, and every record that depends on it, is held back until

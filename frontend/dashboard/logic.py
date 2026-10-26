@@ -21,6 +21,7 @@ BAHRAIN = timezone(timedelta(hours=3))
 PAGES = {
     "home": ("Home", "dashboard:quality"),
     "quality": ("Data quality", "dashboard:quality"),
+    "site": ("Site profile", "sites:read"),
     "workflow": ("Monthly data", "validation:read"),
     "anomalies": ("Anomalies and site risk", "anomalies:read"),
     "security": ("Security", "dashboard:security"),
@@ -118,6 +119,78 @@ def part_line(part: dict) -> str:
     affected = part["records_affected"]
     return (f"{part['name']}: {part['value']:.2f}% clean ({affected:,} record{'' if affected == 1 else 's'} with "
             f"such an issue; weight {part['weight']:.0%})")
+
+
+# --------------------------------------------------------------------------- quick and deep check (DC-39)
+
+DEEP_TIMEOUT_SECONDS = 300                      # each long step of a deep check (as client.WORK_TIMEOUT_SECONDS)
+HOLD_REASONS = {"duplicate-id": "The same ID appears more than once in the upload",
+                "core": "A value the trusted tables cannot take (its type, length or list)",
+                "parent:controllers": "Its controller is held back or not in the trusted data",
+                "parent:sites": "Its site is held back or not in the trusted data",
+                "parent:sectors": "Its sector is held back or not in the trusted data"}
+
+
+def hold_reasons(quick: dict) -> list:
+    """Why records would be held back, in words, most frequent first (a record may have several reasons)."""
+    rows = [{"reason": HOLD_REASONS.get(k, f"Rule {k} (it blocks publication)"), "records": n}
+            for k, n in quick["reasons"].items()]
+    return sorted(rows, key=lambda r: (-r["records"], r["reason"]))
+
+
+def deep_check(api, batch_id: int, corrected: bool, step=lambda text: None) -> dict:
+    """Every rule (a stored run, with the approved corrections applied when there are any), then anomalies against
+    the trusted data, then the run's quality score: three steps, each the API's own, as the user. `step` is told
+    what is being done, so the page can show the progress."""
+    step("Checking every rule" + (" with the approved corrections applied…" if corrected else "…"))
+    run = api.post("/validation/runs", {"batch_id": batch_id, "apply_corrections": corrected},
+                   timeout=DEEP_TIMEOUT_SECONDS)
+    step(f"Run {run['run_id']}: {run['issue_count']:,} issues. Comparing the upload with the trusted data…")
+    anomalies = api.post("/anomalies/runs", {"batch_id": batch_id}, timeout=DEEP_TIMEOUT_SECONDS)
+    step(f"Anomaly run {anomalies['run_id']}: {anomalies['anomaly_count']:,} findings. Scoring the check…")
+    quality = api.get(f"/validation/runs/{run['run_id']}/quality")
+    step(f"Score {quality['score']:.1f} ({quality['grade']}).")
+    return {"batch_id": batch_id, "run": run, "anomalies": anomalies, "quality": quality}
+
+
+# --------------------------------------------------------------------------- site profile
+
+SITE_FIELDS = ("site_id", "site_name", "region", "site_type", "status", "num_sectors", "latitude", "longitude",
+               "on_air_date", "last_updated", "access_info", "landlord_name", "landlord_phone", "last_publication_id")
+SEALS = {"verified": "Verified", "mismatch": "Changed outside publication", "unsealed": "Not sealed",
+         "unknown_key": "Sealed with an unknown key"}
+
+
+def site_options(api, region: str | None = None) -> dict:
+    """Published sites to choose from (all pages of GET /sites), as {site ID: "ID · name"}."""
+    items = all_pages(api, "/sites", maximum=5000, **({"region": region} if region else {}))
+    return {s["site_id"]: f"{s['site_id']} · {neutralise(s['site_name'])}" for s in items}
+
+
+def seal_of(states: list) -> str:
+    """One word for many records' seals: the worst one wins."""
+    for state in ("mismatch", "unknown_key", "unsealed"):
+        if state in states:
+            return SEALS[state]
+    return SEALS["verified"]
+
+
+def site_profile(api, site_id: str) -> dict:
+    """Everything the trusted data holds about one site, read as the user (four requests): the record, its
+    equipment, its sectors, cells and links, and its history as far as the role may read it."""
+    site = api.get(f"/sites/{site_id}")
+    units = api.get(f"/sites/{site_id}/equipment")
+    network = api.get(f"/sites/{site_id}/network")
+    history = api.get(f"/sites/{site_id}/history")
+    found_cells = [c for sector in network["sectors"] for c in sector["cells"]]
+    states = [site["integrity"]] + [r["integrity"] for r in [*units, *network["sectors"], *found_cells,
+                                                             *network["links"]]]
+    return {"site": site, "equipment": units, "sectors": [{**{k: v for k, v in s.items() if k != "cells"},
+                                                            "cells": len(s["cells"])} for s in network["sectors"]],
+            "cells": found_cells, "links": network["links"], "history": history, "seal": seal_of(states),
+            "changed": sum(1 for state in states if state == "mismatch"),
+            "record": [{"field": f.replace("_", " ").capitalize().replace(" id", " ID"), "value": site.get(f)}
+                       for f in SITE_FIELDS]}
 
 
 def anomaly_view(api, run_id: int) -> dict:

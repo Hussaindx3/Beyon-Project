@@ -133,7 +133,8 @@ def test_the_zap_scan_only_attacks_read_endpoints_the_account_may_call():
     assert auditor["servers"] == [{"url": "https://proxy"}]                      # through Nginx, inside Docker
     assert all(list(operations) == ["get"] for operations in auditor["paths"].values())   # never changes data
     assert "/audit/events" in auditor["paths"] and "/admin/users" not in auditor["paths"]
-    assert set(intern["paths"]) == {"/sites", "/sites/{site_id}", "/sites/{site_id}/equipment"}
+    assert set(intern["paths"]) == {"/sites", "/sites/{site_id}", "/sites/{site_id}/equipment",
+                                    "/sites/{site_id}/network", "/sites/{site_id}/history"}   # DC-38 included
     code = f"{scan.inspect.getsource(scan.restricted_spec)}"
     assert code.startswith("def restricted_spec(role: str) -> dict:")             # sent whole to the container
 

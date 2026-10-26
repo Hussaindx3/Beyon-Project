@@ -159,7 +159,8 @@ def month_page():
 
 
 @pytest.mark.parametrize("role, actions", [
-    ("RAN Engineer", ["Check the upload", "Check again with the approved corrections", "Look for anomalies"]),
+    ("RAN Engineer", ["Quick check", "Deep check", "Check the upload", "Check again with the approved corrections",
+                      "Look for anomalies"]),
     ("Auditor", []),                                                     # reads every step, changes nothing
 ])
 def test_the_page_shows_the_steps_and_offers_only_what_the_role_may_do(role, actions):
