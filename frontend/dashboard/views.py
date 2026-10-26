@@ -634,15 +634,51 @@ def check_tab(batch_id: int, data: dict) -> None:
                    "quality page has them all.")
     rows = picked.selection.rows if picked else []
     if not rows:
-        st.caption("Select an issue to see what to do about it" + (" and to propose a correction." if
-                                                                    api().can("corrections:propose") else "."))
+        st.caption("Select an issue to see it in full: its rule, the record as uploaded beside the trusted data, "
+                   "what else is wrong with it" + (", and to propose a correction." if
+                                                   api().can("corrections:propose") else "."))
         return
     issue = shown[rows[0]]
+    try:
+        detail = api().get(f"/validation/issues/{issue['issue_id']}")
+    except ApiError as error:
+        return handle(error)
     with panel(f"Issue {issue['issue_id']}: {issue['rule_id']} {issue['rule_name']}"):
-        st.text(logic.neutralise(issue["message"]))
-        st.text("What to do: " + logic.neutralise(issue["action"]))
+        issue_detail(detail)
         if api().can("corrections:propose") and issue["status"] != "Resolved":
             proposal_form(batch_id, issue)
+
+
+def issue_detail(detail: dict) -> None:
+    """One issue in full (GET /validation/issues/{id}): what is wrong, what to do, the record as uploaded beside
+    the trusted data now, the other issues on that record and the corrections already proposed for it."""
+    issue, summary = detail["issue"], logic.issue_summary(detail)
+    figures(summary["figures"], helps=summary["helps"])
+    st.text("What is wrong: " + logic.neutralise(issue["message"]))
+    st.text("What to do: " + logic.neutralise(issue["action"]))
+    st.caption(summary["held"])
+    if issue["related_id"]:
+        st.text("Related record: " + logic.neutralise(issue["related_id"]))
+    if detail["trusted_integrity"] == "mismatch":
+        st.error("The trusted record does not match its seal: it was changed outside publication. Tell the "
+                 "auditor.", icon=":material/gpp_bad:")
+    if summary["copies"]:
+        st.warning(summary["copies"], icon=":material/content_copy:")
+    if detail["record"] or detail["trusted"]:
+        st.subheader("The record")
+        if summary["trusted_note"]:
+            st.caption(summary["trusted_note"])
+        columns = ["field", "as_uploaded", "trusted_now", "note"] if detail["trusted"] is not None else \
+            ["field", "as_uploaded", "note"]                    # nothing to compare with yet
+        table(logic.issue_record_rows(detail), columns,
+              column_config={"as_uploaded": "As uploaded", "trusted_now": "Trusted data now"})
+        st.caption("Values are shown as your role may see them (sensitive fields masked by the API).")
+    if detail["same_record"]:
+        st.subheader("Other issues on this record")
+        table(detail["same_record"], ["issue_id", "severity", "rule_id", "field", "message", "status"])
+    if detail["corrections"]:
+        st.subheader("Corrections for this record")
+        table(detail["corrections"], ["request_id", "status", "action", "field", "proposed_by", "decided_by"])
 
 
 def proposal_form(batch_id: int, issue: dict) -> None:

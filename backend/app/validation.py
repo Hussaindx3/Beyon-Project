@@ -17,7 +17,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, insert, select
 from sqlalchemy.engine import Connection
@@ -26,12 +26,15 @@ from app.auth import AuthContext
 from app.authz import require
 from app.db import get_connection
 from app.field_crypto import DecryptionError, decrypt_correction, decrypt_row
+from app.integrity import Status, statuses_on_read
+from app.masking import mask
 from app.params import Id, MAX_ID, MAX_OFFSET
 from app.responses import FORBIDDEN, INVALID, NOT_FOUND, TAMPERED, UNAUTHORIZED, UNAVAILABLE
-from app.schema import (RAN_COLUMNS, correction_request, load_batch, staging_tables, validation_issue,
+from app.permissions import ANALYST
+from app.schema import (RAN_COLUMNS, core_tables, correction_request, load_batch, staging_tables, validation_issue,
                         validation_run)
 from quality.corrections import apply_corrections
-from quality.engine import CatalogueError, load_catalogue, validate
+from quality.engine import PRIMARY_KEY, CatalogueError, load_catalogue, validate
 
 router = APIRouter(prefix="/validation", tags=["Validation"], responses={**UNAUTHORIZED, **FORBIDDEN, **INVALID})
 security_log = logging.getLogger("ran_security")
@@ -79,6 +82,39 @@ class IssuePage(BaseModel):
     limit: int
     offset: int
     items: list[IssueOut]
+
+
+class IssueRule(BaseModel):
+    rule_id: str
+    name: str
+    dimension: str
+    severity: str
+    blocks_publication: bool | None     # from the catalogue in use now; None if the rule is no longer in it
+    action: str
+    catalogue_version: str | None
+
+
+class IssueCorrection(BaseModel):
+    request_id: int
+    status: str
+    action: str
+    field: str
+    proposed_by: str
+    decided_by: str | None
+
+
+class IssueDetail(BaseModel):
+    run_id: int
+    batch_id: int
+    run_kind: str
+    issue: IssueOut
+    rule: IssueRule
+    record: dict[str, str | None] | None      # as uploaded in this batch, sensitive fields masked for the role
+    copies: int                               # records with this ID in the upload (more than 1: a duplicate)
+    trusted: dict[str, str | None] | None     # the same ID in the trusted data now, masked; None: not published
+    trusted_integrity: Status | None          # that record checked against its seal
+    same_record: list[IssueOut]               # the other issues on this record in this run
+    corrections: list[IssueCorrection]        # corrections of this record in this upload (an Analyst: own only)
 
 
 def _summary(conn: Connection, run) -> RunSummary:
@@ -220,3 +256,70 @@ def list_issues(run_id: int = Query(gt=0, le=MAX_ID),
     rows = conn.execute(query.order_by(validation_issue.c.issue_id).limit(limit).offset(offset)).mappings().all()
     items = [IssueOut(**{k: row[k] for k in IssueOut.model_fields}) for row in rows]
     return IssuePage(run_id=run_id, total=total, limit=limit, offset=offset, items=items)
+
+
+def _shown(table: str, row, role: str) -> dict:
+    """A record as this role may see it: every field as text, sensitive ones masked (app/masking.py)."""
+    return {field: (None if row[field] is None else str(mask(table, field, row[field], role)))
+            for field in RAN_COLUMNS[table]}
+
+
+@router.get("/issues/{issue_id}", response_model=IssueDetail, responses={**NOT_FOUND, **TAMPERED})
+def issue_detail(issue_id: Id, request: Request, current: AuthContext = Depends(require("validation:read")),
+                 conn: Connection = Depends(get_connection)) -> IssueDetail:
+    """One issue in full: its rule, the record as uploaded and as it is in the trusted data now (both masked for
+    your role), the other issues on that record in the run, and the corrections proposed for it."""
+    row = conn.execute(select(validation_issue).where(validation_issue.c.issue_id == issue_id)).mappings().first()
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Issue not found")
+    issue = IssueOut(**{k: row[k] for k in IssueOut.model_fields})
+    run = _get_run(conn, row["run_id"])
+    batch_id, table, record_id = run["batch_id"], issue.table_name, issue.record_id
+
+    try:
+        catalogue = load_catalogue()
+        rule = next((r for r in catalogue.rules if r.id == issue.rule_id), None)
+        version = catalogue.version
+    except CatalogueError:
+        rule, version = None, None
+    rule_out = IssueRule(rule_id=issue.rule_id, name=issue.rule_name, dimension=issue.dimension,
+                         severity=issue.severity, blocks_publication=rule.blocks_publication if rule else None,
+                         action=issue.action, catalogue_version=version)
+
+    record, copies, trusted, integrity = None, 0, None, None
+    if table in staging_tables and record_id:
+        t = staging_tables[table]
+        found = conn.execute(select(t).where(t.c.batch_id == batch_id, t.c[PRIMARY_KEY[table]] == record_id)
+                             .order_by(t.c.row_id)).mappings().all()
+        copies = len(found)
+        if found:
+            try:
+                record = _shown(table, decrypt_row(table, found[0], "staging", batch_id), current.role)
+            except DecryptionError:
+                raise unreadable("staging", table, record_id, batch_id) from None
+        c = core_tables[table]
+        published = conn.execute(select(c).where(c.c[PRIMARY_KEY[table]] == record_id)).mappings().first()
+        if published is not None:
+            integrity = statuses_on_read(conn, table, [published], current, request)[record_id]
+            try:
+                trusted = _shown(table, decrypt_row(table, published, "core"), current.role)
+            except DecryptionError:
+                trusted = {field: "(unreadable)" for field in RAN_COLUMNS[table]}   # integrity says mismatch
+
+    others = conn.execute(select(validation_issue).where(
+        validation_issue.c.run_id == run["run_id"], validation_issue.c.table_name == table,
+        validation_issue.c.record_id == record_id, validation_issue.c.issue_id != issue_id)
+        .order_by(validation_issue.c.issue_id).limit(50)).mappings().all() if record_id else []
+    query = select(correction_request).where(correction_request.c.batch_id == batch_id,
+                                             correction_request.c.table_name == table,
+                                             correction_request.c.record_id == record_id)
+    if current.role == ANALYST:
+        query = query.where(correction_request.c.proposed_by == current.username)   # own requests only
+    corrections = conn.execute(query.order_by(correction_request.c.request_id)).mappings().all()
+    return IssueDetail(
+        run_id=run["run_id"], batch_id=batch_id, run_kind=run["kind"], issue=issue, rule=rule_out,
+        record=record, copies=copies, trusted=trusted, trusted_integrity=integrity,
+        same_record=[IssueOut(**{k: o[k] for k in IssueOut.model_fields}) for o in others],
+        corrections=[IssueCorrection(request_id=c["request_id"], status=c["status"], action=c["action"],
+                                     field=c["field"] or "", proposed_by=c["proposed_by"],
+                                     decided_by=c["decided_by"]) for c in corrections])

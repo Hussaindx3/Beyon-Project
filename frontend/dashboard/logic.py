@@ -414,6 +414,53 @@ def issue_fields(issue: dict) -> list:
     return [f.strip() for f in (issue.get("field") or "").split(",") if f.strip()]
 
 
+# The quality dimensions of the rule catalogue (ISO/IEC 25012), in one sentence each
+DIMENSIONS = {"Completeness": "A value that must be there is missing.",
+              "Validity": "A value is outside what is allowed: its range, format or list.",
+              "Consistency": "Two values that must agree do not.",
+              "Uniqueness": "A record or an ID appears more than once.",
+              "Referential integrity": "A record points to another record that does not exist.",
+              "Currentness": "A value is out of date.",
+              "Standardisation": "A value is not written the agreed way."}
+
+
+def issue_summary(detail: dict) -> dict:
+    """The figures and sentences of one issue's detail (GET /validation/issues/{id}), with no Streamlit here."""
+    issue, rule = detail["issue"], detail["rule"]
+    blocks = rule["blocks_publication"]
+    if blocks is None:
+        held = "This rule is no longer in the catalogue in use."
+    elif blocks:
+        held = ("Blocks publication: until it is corrected, this record and every record that depends on it are "
+                "held back from the trusted data.")
+    else:
+        held = "Does not block publication: the record is published with this warning."
+    return {"figures": [("Severity", issue["severity"]), ("Dimension", issue["dimension"]),
+                        ("Blocks publication", "Unknown" if blocks is None else "Yes" if blocks else "No"),
+                        ("Status", issue["status"])],
+            "helps": {"Dimension": DIMENSIONS.get(issue["dimension"], ""), "Blocks publication": held},
+            "held": held,
+            "copies": (f"This ID appears {detail['copies']:,} times in the upload; the first is shown."
+                       if detail["copies"] > 1 else None),
+            "trusted_note": None if detail["trusted"] is not None else
+            "Not in the trusted data yet: a new record, or one not published so far."}
+
+
+def issue_record_rows(detail: dict) -> list:
+    """The record field by field: as uploaded and as it is in the trusted data now (both as the API masked them
+    for the role), with the fields this issue names, and where the upload differs from the trusted data."""
+    record, trusted = detail["record"] or {}, detail["trusted"]
+    named = set(issue_fields(detail["issue"]))
+    rows = []
+    for field in record or (trusted or {}):
+        uploaded, now = record.get(field), (trusted or {}).get(field)
+        notes = (["this issue"] if field in named else []) + (
+            ["changed"] if trusted is not None and record and (uploaded or "") != (now or "") else [])
+        rows.append({"field": field, "as_uploaded": uploaded, "trusted_now": now if trusted is not None else "",
+                     "note": ", ".join(notes)})
+    return sorted(rows, key=lambda r: r["note"] == "")               # the issue's fields and changes first
+
+
 def may_decide(correction: dict, username: str) -> bool:
     """Shown only for a pending correction proposed by someone else; the API refuses the rest anyway (SoD-1)."""
     return correction["status"] == "pending" and correction["proposed_by"] != username

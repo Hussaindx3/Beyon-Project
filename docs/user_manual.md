@@ -179,6 +179,14 @@ done by the API, as you, and logged; the page offers only what your role may do 
 Then an Auditor verifies: the integrity check of every sealed record, and the audit chain (section 7). Once an
 upload is published, its workflow is over: a step that was not done before is shown as **Skipped**.
 
+**One issue in full:** on the *Check* tab, select an issue in the table. You see its severity, its quality
+dimension, whether it **blocks publication** (the record, and every record that depends on it, is held back until
+it is corrected) and its status; what is wrong and what to do; **the record** field by field, as uploaded beside
+the trusted data now (*this issue* marks the fields it names, *changed* the values that differ); the other issues on
+the same record; and the corrections already proposed for it. Sensitive values are masked for your role, as
+everywhere. If the trusted record does not match its seal, a red message says so: tell the auditor. Under it, an
+engineer or analyst can propose a correction.
+
 **Adding files** (*Add files: the month's data, or one file to check*): choose any file on your computer, at most
 20 MB each.
 
