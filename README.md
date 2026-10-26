@@ -636,6 +636,19 @@ the Start menu. Design: DC-30; results: `docs/security_test_report.md`, section 
 month of the evaluation; the result is section 4 of `docs/evaluation.md`. It is an evaluation, not a control: the
 rules stay the control of record (DC-31).
 
+## Access for invited devices (private tailnet)
+
+Invited people can open the dashboard and the API from their own computers, and RAN Guard on their computers
+can report to the lab, through Tailscale: `tailscale serve` (never Funnel) passes HTTPS on the laptop's tailnet
+name, port 8443, to Nginx on `127.0.0.1:8443`, so Docker still publishes nothing beyond the laptop. Only
+devices the laptop is shared with get in, and the tailnet policy gives them port 8443 only. Set-up, policy and
+ending access: [`docs/handover/remote_access.md`](docs/handover/remote_access.md).
+
+```powershell
+.venv\Scripts\python -m tools.remote_access_check          # tailnet only, Funnel off, Docker on 127.0.0.1, certificate trusted
+.venv\Scripts\python -m tools.enrol_device <computer-name> # RAN Guard on an invited computer: its token, into data\devices\
+```
+
 ## Backup and restore drill
 
 ```powershell

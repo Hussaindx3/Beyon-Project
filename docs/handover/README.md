@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Husain Abdulla (202204456), Bahrain Polytechnic · CLP at Beyon (Batelco), RAN Radio Back-office |
-| **Version** | 1.2 draft, 25 October 2026 (backup and restore practised with `tools.restore_drill`, TC-40) · 1.1, 25 October 2026 (the mentor's cyber-tools plan built: RAN Guard, the network checks, the link check) · 1.0, 13 October 2026 (to be completed by the final submission) |
+| **Version** | 1.3 draft, 25 October 2026 (access for invited devices through a private tailnet: `remote_access.md`) · 1.2, 25 October 2026 (backup and restore practised with `tools.restore_drill`, TC-40) · 1.1, 25 October 2026 (the mentor's cyber-tools plan built: RAN Guard, the network checks, the link check) · 1.0, 13 October 2026 (to be completed by the final submission) |
 | **Acceptance criterion** | Source code, deployment runbook, rule catalogue, data-governance recommendations and a guide for running the prototype internally on real data (proposal, D12) |
 
 ## What is in the package
@@ -12,7 +12,8 @@
 | Item | Where | Status |
 |---|---|---|
 | Source code | The private GitHub repository (this repository); `README.md` explains every feature | Done |
-| Deployment and operations runbook | [`runbook.md`](runbook.md): the lab, backup and restore, RAN Guard, the network checks | Draft 1.2 |
+| Deployment and operations runbook | [`runbook.md`](runbook.md): the lab, backup and restore, RAN Guard, the network checks, access for invited devices | Draft 1.3 |
+| Access for invited devices | [`remote_access.md`](remote_access.md): Tailscale (tailnet only), the tailnet policy, inviting a person, RAN Guard on their computer; `tools/remote_access_check.py`, `tools/enrol_device.py` | Draft 1.0 |
 | Backup and restore drill | `tools/restore_drill.py` with `backend/app/restore_check.py`: a backup restored into a scratch database and read back with the lab's keys; a new database built from zero | Done (TC-40, 25 Oct) |
 | RAN Guard (staff computers) | Source in `backend/guard`; installer built with `packaging\build_installer.bat` (version 1.3.1) | Done |
 | Network checks | `tools/exposure_check.py` (Nmap), `tools/ids_scan.py` and `infra/suricata/ran-lab.rules` (Suricata), `tools/lab_scenarios.py` | Done |

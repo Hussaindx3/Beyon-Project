@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Part of** | D12 Handover package (`docs/handover/README.md`) |
-| **Version** | 1.2 draft, 25 October 2026 (the backup and restore drill, section 7; F-22 and F-23) · 1.1, 25 October 2026 (RAN Guard on the staff computers, the network checks, the link block list) · 1.0, 13 October 2026 |
+| **Version** | 1.3 draft, 25 October 2026 (access for invited devices through the private tailnet, section 12) · 1.2, 25 October 2026 (the backup and restore drill, section 7; F-22 and F-23) · 1.1, 25 October 2026 (RAN Guard on the staff computers, the network checks, the link block list) · 1.0, 13 October 2026 |
 | **For** | Whoever runs the lab: start it, keep it healthy, back it up and react when a check fails |
 
 The README explains every feature step by step; this runbook is the short operational view. Commands
@@ -23,6 +23,7 @@ are for Windows (Command Prompt) in the project folder unless marked otherwise. 
 | `migrate` | Creates and updates tables, then exits (`Exited (0)` is normal) | — | Administrator and application passwords |
 | Suricata sensor (on demand) | Network intrusion detection after TLS, inside Nginx's network; started by `tools.ids_scan --live`, never by `docker compose up` | No port | Nothing secret; its results stay in `data/suricata` |
 | RAN Guard (staff computers) | Scans a file before it opens; checks links; reports blocked files to `POST /guard/reports` | Windows program, per user | A device token, encrypted with DPAPI |
+| Tailscale (only while invited devices use the lab) | `tailscale serve` passes HTTPS on the laptop's tailnet address, port 8443, to Nginx on `127.0.0.1:8443`; tailnet only, never Funnel | `https://ran-lab.<tailnet>.ts.net:8443` (invited devices) | Its own certificate (Let's Encrypt), kept by Tailscale |
 
 Volumes: `db_data` (the database) and `anchors` (copies of the audit-chain head, outside the database).
 Secrets: files in the `secrets` folder (ignored by Git), mounted at `/run/secrets`, each container only its own.
@@ -70,6 +71,7 @@ The first Admin's temporary password is shown once and must be changed at first 
 | Open ports | `.venv\Scripts\python -m tools.exposure_check` | `Exposure check: PASS`; explain any port reported as NEW before saving it |
 | Network alerts | `.venv\Scripts\python -m tools.ids_scan --live`, then Enter | The alerts are imported as SB-11 findings; explain each one |
 | Backup can be restored | `.venv\Scripts\python -m tools.restore_drill` (section 7) | `Restore drill: PASS` |
+| Access for invited devices (when on) | `.venv\Scripts\python -m tools.remote_access_check` (section 12) | `Remote access: PASS` |
 
 ## 5. Routine
 
@@ -175,8 +177,8 @@ depends on (a key is added with `--add-key NAME` only when the README says so).
 |---|---|
 | Build the installer | `packaging\build_installer.bat` (needs Inno Setup): `build\installer\RAN-Guard-Setup-<version>.exe` |
 | Install or update | Run the installer as the user (no administrator rights); a newer version installs over the old one |
-| Connect a computer | Admin: `POST /guard/devices` gives a device token once; on the computer `"RAN Guard.exe" --connect https://<server>:8443 <token file> <certificate file>`, then delete the token file |
-| Stop a computer reporting | Admin: `POST /guard/devices/revoke` |
+| Connect a computer | Admin, on the laptop: `.venv\Scripts\python -m tools.enrol_device <computer-name>` writes its device token to `data\devices\` (or `POST /guard/devices`); on the computer `"RAN Guard.exe" --connect https://<server>:8443 <token file> <certificate file>`, then delete the token file |
+| Stop a computer reporting | Admin: `.venv\Scripts\python -m tools.enrol_device --revoke <token-id>` (or `POST /guard/devices/revoke`) |
 | Check a link | Start menu, *Check a link (RAN Guard)*: the link is judged, never opened |
 | Log | `%LOCALAPPDATA%\RANGuard\guard.log` (verdicts and reports, never a token or a link) |
 | Remove | Settings > Apps > RAN Guard > Uninstall: no `Run` entry, program folder or log is left |
@@ -221,3 +223,16 @@ company's code-signing certificate, and turn it on for Office, PDF and ZIP files
 | A container keeps restarting | Missing or wrong secret, full disk | `docker compose logs <service>`; check free disk space; never paste a secret into a ticket |
 
 Every incident goes into the work log with what happened, the evidence kept and what changed.
+
+## 12. Access for invited devices
+
+Invited people reach the lab from their own computers through Tailscale, a private network only invited
+devices join; Docker still publishes Nginx on `127.0.0.1` only. Set-up, the tailnet policy, inviting a
+person, RAN Guard on their computer and ending access: `remote_access.md`. In short:
+
+| Task | Command |
+|---|---|
+| Turn on | `tailscale serve --bg --https=8443 https+insecure://localhost:8443` |
+| Check (every time) | `.venv\Scripts\python -m tools.remote_access_check`: `Remote access: PASS` |
+| Turn off at once | `tailscale serve reset` |
+| Never | `tailscale funnel` (the internet), or a Docker port on anything but `127.0.0.1` |
