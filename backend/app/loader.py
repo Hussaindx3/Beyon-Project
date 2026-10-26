@@ -4,9 +4,13 @@ Used by the command line (files in a folder) and by the upload endpoint (files
 sent through the API). Both go through the SAME checks.
 
 Security measures (secure ingestion, trust boundary TB-2):
-* every file is checked BEFORE anything is written: exact file names, exact
-  column headers, UTF-8 text only, maximum size and maximum number of rows;
-* error messages never repeat file content (only the file name and the rule broken);
+* every file is checked BEFORE anything is written: exact column headers, UTF-8
+  text only, maximum size and maximum number of rows. From a folder the files
+  have the table names (sites.csv ...); uploaded files may have any .csv name,
+  and each is recognised by its first row, which must be exactly the columns
+  of one table (26 Oct: people keep a month's files under their own names);
+* error messages never repeat file content or an uploaded file's name (only the
+  table, the file's position and the rule broken);
 * the whole load runs in ONE transaction: either every file is loaded or nothing is;
 * values are inserted as parameters (no SQL is built from file content);
 * the load uses the limited application account, which can only add rows to
@@ -74,29 +78,42 @@ def safe_file_name(file_name: str) -> str:
     return PurePath((file_name or "").replace("\\", "/")).name
 
 
+def table_of(text: str) -> str | None:
+    """The table whose exact columns are the first row of this CSV text, or None."""
+    first = next(csv.reader(io.StringIO(text, newline="")), None)
+    return next((name for name, columns in RAN_COLUMNS.items() if first == columns), None)
+
+
 def check_uploaded(files: list) -> dict:
-    """Check uploaded files given as [(file name, bytes), ...]. Raises LoadError on the first problem."""
-    names = [safe_file_name(n) for n, _ in files]
-    if len(set(names)) != len(names):
-        raise LoadError("The same file was sent more than once")
-    unexpected = [n for n in names if n not in EXPECTED_FILES]
-    if unexpected:
-        raise LoadError(f"Unexpected file name(s); send exactly these files: {', '.join(EXPECTED_FILES)}")
-    content = {safe_file_name(n): raw for n, raw in files}
-    data = {}
-    for name in RAN_COLUMNS:
-        raw = content.get(f"{name}.csv")
-        if raw is None:
-            raise LoadError(f"Missing file: {name}.csv")
+    """Check uploaded files given as [(file name, bytes), ...], in any order and under any .csv name: each is
+    recognised by its first row. Raises LoadError on the first problem; the message names the table or the
+    file's position, never the uploaded name or any content."""
+    count, found = len(files), {}
+    for position, (file_name, raw) in enumerate(files, start=1):
+        which = f"File {position} of {count}"
+        if not safe_file_name(file_name).lower().endswith(".csv"):
+            raise LoadError(f"{which} is not a CSV file (.csv)")
         if len(raw) > MAX_FILE_BYTES:
-            raise LoadError(f"{name}.csv is larger than {MAX_FILE_BYTES // (1024 * 1024)} MB")
+            raise LoadError(f"{which} is larger than {MAX_FILE_BYTES // (1024 * 1024)} MB")
         if b"\x00" in raw:
-            raise LoadError(f"{name}.csv contains binary data, not text")
+            raise LoadError(f"{which} contains binary data, not text")
         try:
             text = raw.decode("utf-8-sig")            # accepts the byte-order mark Excel adds
         except UnicodeDecodeError:
-            raise LoadError(f"{name}.csv is not valid UTF-8 text") from None
-        data[name] = parse_csv(name, io.StringIO(text, newline=""))
+            raise LoadError(f"{which} is not valid UTF-8 text") from None
+        name = table_of(text)
+        if name is None:
+            raise LoadError(f"{which} has unexpected columns: its first row must be exactly the columns of one "
+                            f"table ({', '.join(RAN_COLUMNS)}; docs/data_dictionary.md)")
+        if name in found:
+            raise LoadError(f"File {found[name][0]} and file {position} of {count} both hold the {name} table")
+        found[name] = (position, text)
+    data = {}
+    for name in RAN_COLUMNS:                          # the tables in their usual order
+        if name not in found:
+            raise LoadError(f"Missing the {name} table: no file starts with its columns "
+                            f"({', '.join(RAN_COLUMNS[name])})")
+        data[name] = parse_csv(name, io.StringIO(found[name][1], newline=""))
     return data
 
 

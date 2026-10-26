@@ -1,10 +1,12 @@
 """Dataset upload (FR-01): RAN CSV files sent through the API into the staging area.
 
 Trust boundary TB-2: uploaded files are untrusted. Before anything is stored,
-every file goes through the same checks as the command-line loader (names,
-headers, UTF-8 text, size, row count). The request size is checked before the
-body is even read (see UploadSizeLimit), so an oversized upload cannot fill
-the server's memory or disk. Nothing is ever written to the file system.
+every file goes through the same checks as the command-line loader (headers,
+UTF-8 text, size, row count). The six files may have any .csv names: each is
+recognised by its first row, the exact columns of one table. The request size
+is checked before the body is even read (see UploadSizeLimit), so an oversized
+upload cannot fill the server's memory or disk. Nothing is ever written to the
+file system.
 """
 import logging
 
@@ -72,15 +74,18 @@ class UploadSizeLimit:
 
 
 @router.post("/upload", response_model=BatchSummary, status_code=status.HTTP_201_CREATED, responses=TOO_LARGE)
-def upload_dataset(files: list[UploadFile] = File(description=f"Exactly these files: {', '.join(EXPECTED_FILES)}"),
+def upload_dataset(files: list[UploadFile] = File(description="The six RAN tables as CSV files, any .csv names, each "
+                                                     "recognised by its first row (its exact columns)"),
                    current: AuthContext = Depends(require("datasets:upload")),
                    conn: Connection = Depends(get_connection)) -> BatchSummary:
-    """Upload the six RAN CSV files as one batch. Nothing is stored unless every file passes."""
+    """Upload the six RAN CSV files as one batch, under any .csv names. Nothing is stored unless every file
+    passes."""
     received = [(upload.filename or "", upload.file.read(MAX_FILE_BYTES + 1))   # never more than the limit
                 for upload in files[:len(EXPECTED_FILES) + 1]]
     try:
         if len(files) > len(EXPECTED_FILES):
-            raise LoadError(f"Send exactly {len(EXPECTED_FILES)} files: {', '.join(EXPECTED_FILES)}")
+            raise LoadError(f"Send exactly {len(EXPECTED_FILES)} files, one per table: "
+                            f"{', '.join(n.removesuffix('.csv') for n in EXPECTED_FILES)}")
         data = check_uploaded(received)
     except LoadError as error:
         security_log.warning("upload_rejected reason=failed_checks username=%s", current.username)

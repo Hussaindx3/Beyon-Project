@@ -286,8 +286,8 @@ On the seed-42 dataset every one of the 461 injected errors is found, with no fa
 In `/docs` (signed in as a RAN Engineer or Data Analyst):
 
 1. `POST /datasets/upload`: choose the six CSV files from `data/` (sites, sectors, cells,
-   equipment, controllers, transmission). Every file is checked before anything is stored;
-   the answer shows the new `batch_id`.
+   equipment, controllers, transmission), under any `.csv` names: each is recognised by its
+   first row. Every file is checked before anything is stored; the answer shows the new `batch_id`.
 2. `POST /validation/runs` with `{"batch_id": <id>}`: runs every enabled rule and stores the issues.
 3. `GET /validation/issues?run_id=<id>`: read the issues, filtered by `rule_id`, `severity`
    or `table` (Engineers, Analysts and Auditors).
@@ -443,6 +443,7 @@ Desktop and wait about a minute.
 |---|---|---|
 | Home | All | The first page after sign-in: the state of the lab in figures (published sites; for Engineers, Analysts and Auditors the latest publication, the newest upload and its next step, the latest run's issues by severity and the latest anomaly run; for Admins and Auditors open security findings, the latest integrity check and RAN Guard files blocked today and in 7 days) and *Your tasks*, each a link to the page that does it (corrections waiting for your approval, never your own; an Analyst's own pending and rejected corrections; findings waiting for an Auditor's review, never about themselves) |
 | Data quality | All | Published sites by region and status; for Engineers, Analysts and Auditors also the latest publication (before/after cleaning) and validation runs |
+| Monthly data | Engineer, Analyst, Auditor (reads only) | The month's six steps for an upload (upload, check, anomalies, correct, check again, publish): its issues, corrections decided by another engineer, the publication; *Add files* takes any file: six CSV files under any names are uploaded as the month (each table recognised by its columns), one Excel or CSV file is checked and kept nowhere, other kinds are refused |
 | Anomalies and site risk | Engineer, Analyst, Auditor | Findings of an anomaly run by detector, the sites with the highest risk, the findings table; Engineers can triage |
 | Security | Admin, Auditor | User risk, behaviour findings, integrity checks, recent warnings; only the Auditor can triage; chain verification |
 | Check a sheet | Engineer, Analyst | Upload any .xlsx or .csv site sheet (20 MB): problems by severity and rule, with their Excel row, a quality score, every column profiled, distributions, repeats and far-out values; nothing is stored |
