@@ -441,6 +441,7 @@ Desktop and wait about a minute.
 
 | Page | Roles | Shows |
 |---|---|---|
+| Home | All | The first page after sign-in: the state of the lab in figures (published sites; for Engineers, Analysts and Auditors the latest publication, the newest upload and its next step, the latest run's issues by severity and the latest anomaly run; for Admins and Auditors open security findings, the latest integrity check and RAN Guard files blocked today and in 7 days) and *Your tasks*, each a link to the page that does it (corrections waiting for your approval, never your own; an Analyst's own pending and rejected corrections; findings waiting for an Auditor's review, never about themselves) |
 | Data quality | All | Published sites by region and status; for Engineers, Analysts and Auditors also the latest publication (before/after cleaning) and validation runs |
 | Anomalies and site risk | Engineer, Analyst, Auditor | Findings of an anomaly run by detector, the sites with the highest risk, the findings table; Engineers can triage |
 | Security | Admin, Auditor | User risk, behaviour findings, integrity checks, recent warnings; only the Auditor can triage; chain verification |

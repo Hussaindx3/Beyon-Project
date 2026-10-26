@@ -45,6 +45,7 @@ If you did not try to sign in and your account is locked, tell the auditor: some
 
 | Page | RAN Engineer | Data Analyst | Auditor | Admin | Intern |
 |---|---|---|---|---|---|
+| Home (the first page after sign-in) | ✓ | ✓ | ✓ | ✓ | ✓ (counts only) |
 | Data quality | ✓ | ✓ | ✓ | ✓ | ✓ (counts only) |
 | Check a sheet | ✓ | ✓ | | | |
 | Anomalies and site risk | ✓ | ✓ | ✓ | | |
@@ -55,7 +56,28 @@ If you did not try to sign in and your account is locked, tell the auditor: some
 The menu shows only the pages your role may open, but the menu is not the protection: the system checks your
 role on every request. An Admin manages accounts and does not work on the data (separation of duties).
 
-## 4. Data quality (everyone)
+## 4. Home and Data quality (everyone)
+
+**Home** is the first page after you sign in. It shows the state of the lab at a glance, and only what your role
+may read:
+
+* **Figures:** published sites (everyone); the latest publication, its completeness after cleaning and the records
+  held back, the newest upload and its next step, and the issues of the latest validation run by severity
+  (Engineers, Analysts and Auditors); the latest anomaly run and its sites at high risk (the same roles); open
+  security findings and the latest integrity check, clean or not (Auditors and Admins); files RAN Guard blocked
+  today and in the last 7 days (Auditors and Admins).
+* **Your tasks:** one sentence per thing that waits for you, each a link to the page that does it:
+  * the next step of the newest upload, if your role does that step (Monthly data);
+  * RAN Engineers: corrections proposed by someone else that wait for your approval; your own never appear
+    here, because another engineer must approve them (four-eyes rule) (Monthly data);
+  * Data Analysts: your own corrections still waiting for an engineer, and those rejected for the newest upload
+    (Monthly data);
+  * RAN Engineers and Data Analysts: findings of the latest anomaly run still open (Anomalies and site risk);
+  * Auditors: open security findings waiting for your review, never one about yourself (Security);
+  * Auditors and Admins: an integrity check that found records not matching their seal (Security), and files
+    RAN Guard blocked today (Blocked files).
+
+  When nothing waits, it says **Nothing waits for you.**
 
 ![The Data quality page](img/manual/02-data-quality.png)
 

@@ -32,12 +32,13 @@ def signed_in(db, username: str) -> Api:
 # --------------------------------------------------------------------------- what each role is offered
 
 @pytest.mark.parametrize("role, pages", [
-    ("Admin", ["quality", "security", "guard"]), ("RAN Engineer", ["quality", "workflow", "anomalies", "sheets"]),
-    ("Data Analyst", ["quality", "workflow", "anomalies", "sheets"]),
-    ("Auditor", ["quality", "workflow", "anomalies", "security", "guard"]), ("Intern", ["quality"]),
+    ("Admin", ["home", "quality", "security", "guard"]),
+    ("RAN Engineer", ["home", "quality", "workflow", "anomalies", "sheets"]),
+    ("Data Analyst", ["home", "quality", "workflow", "anomalies", "sheets"]),
+    ("Auditor", ["home", "quality", "workflow", "anomalies", "security", "guard"]), ("Intern", ["home", "quality"]),
 ])
 def test_pages_follow_the_permission_matrix(role, pages):
-    assert logic.pages_for(permissions_of(role)) == pages
+    assert logic.pages_for(permissions_of(role)) == pages              # Home first: the page after sign-in
 
 
 def test_formula_text_is_neutralised_and_times_are_local():
@@ -201,6 +202,11 @@ def test_no_user_data_is_cached_across_sessions_and_no_raw_html_is_rendered():
 
 # --------------------------------------------------------------------------- the app itself (Streamlit installed)
 
+def quality_page():
+    from dashboard import views
+    views.quality_page()
+
+
 class FakeApi:
     def __init__(self, role: str):
         self.me = {"username": "someone", "role": role, "permissions": permissions_of(role)}
@@ -231,6 +237,11 @@ def test_sign_in_page_and_an_interns_view():
     page = testing.AppTest.from_file(str(DASHBOARD / "app.py"), default_timeout=30)
     page.session_state["api"] = FakeApi("Intern")
     page.run()
+    assert not page.exception and [t.value for t in page.title] == ["Home"]          # the first page after sign-in
+
+    page = testing.AppTest.from_function(quality_page, default_timeout=30)
+    page.session_state["api"] = FakeApi("Intern")
+    page.run()
     assert not page.exception and [t.value for t in page.title] == ["Data quality"]
     assert page.metric[0].value == "28"                                        # 7 sites in each of 4 regions
     assert any("shown to engineers, analysts and auditors" in c.value for c in page.caption)
@@ -251,7 +262,7 @@ def test_the_latest_publication_shows_before_and_after():
         def get(self, path: str, **params):
             return [PUBLICATION] if path == "/publications" else super().get(path, **params)
 
-    page = testing.AppTest.from_file(str(DASHBOARD / "app.py"), default_timeout=30)
+    page = testing.AppTest.from_function(quality_page, default_timeout=30)
     page.session_state["api"] = WithPublication("RAN Engineer")
     page.run()
     assert not page.exception
@@ -262,7 +273,7 @@ def test_the_latest_publication_shows_before_and_after():
 
 def test_an_engineer_prepares_an_export_from_the_api():
     testing = pytest.importorskip("streamlit.testing.v1")
-    page = testing.AppTest.from_file(str(DASHBOARD / "app.py"), default_timeout=30)
+    page = testing.AppTest.from_function(quality_page, default_timeout=30)
     fake = FakeApi("RAN Engineer")
     page.session_state["api"] = fake
     page.run()

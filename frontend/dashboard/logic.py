@@ -17,8 +17,9 @@ TIME_COLUMNS = {"occurred_at", "checked_at", "started_at", "triaged_at", "found_
                 "proposed_at", "decided_at"}
 BAHRAIN = timezone(timedelta(hours=3))
 
-# page key -> (title, permission needed)
+# page key -> (title, permission needed); the first is the default page after sign-in
 PAGES = {
+    "home": ("Home", "dashboard:quality"),
     "quality": ("Data quality", "dashboard:quality"),
     "workflow": ("Monthly data", "validation:read"),
     "anomalies": ("Anomalies and site risk", "anomalies:read"),
@@ -261,9 +262,105 @@ def workflow_steps(runs: list, corrections: list, anomaly_runs: list, publicatio
          f"{published['records_published']:,} records" if published else "Publish the checked records into the "
                                                                          "trusted data; they are sealed."),
     ]
+    if published:                                    # the workflow is over: nothing is next, what was left is skipped
+        return [{"step": name, "done": done, "next": False, "skipped": not done,
+                 "detail": detail if done else SKIPPED} for name, done, detail in steps]
     first_open = next((i for i, (_, done, _) in enumerate(steps) if not done), None)
-    return [{"step": name, "done": done, "next": i == first_open, "detail": detail}
+    return [{"step": name, "done": done, "next": i == first_open, "skipped": False, "detail": detail}
             for i, (name, done, detail) in enumerate(steps)]
+
+
+SKIPPED = "Skipped: not done before publication"
+
+
+def step_state(step: dict) -> str:
+    """One step in words, for a tile (the state is written, never only coloured)."""
+    return "Done" if step["done"] else "Skipped" if step["skipped"] else "Next" if step["next"] else "To do"
+
+
+# --------------------------------------------------------------------------- home: the lab at a glance
+
+# who may do the next step of an upload (the API checks it again when the step is done)
+STEP_PERMISSIONS = {"Check": "validation:run", "Anomalies": "anomalies:run", "Correct": "corrections:propose",
+                    "Check again": "validation:run", "Publish": "core:publish"}
+
+
+def home_view(api, now: datetime | None = None) -> dict:
+    """The Home page: the state of the lab and the user's tasks. Each endpoint is asked only if the role may read it
+    (api.can first, so no refusal), about ten requests in all. A task is one sentence and the page that does it."""
+    me = api.me.get("username", "")
+    data = {"sites_total": api.get("/sites", limit=1)["total"], "tasks": []}
+    tasks = data["tasks"]
+    anomaly_runs = api.get("/anomalies/runs", limit=100) if api.can("anomalies:read") else []
+    if api.can("validation:read"):
+        publications = api.get("/publications", limit=100)
+        data["publication"] = publications[0] if publications else None
+        batches = api.get("/datasets", limit=1)
+        runs = api.get("/validation/runs", limit=100)
+        data["latest_run"] = api.get(f"/validation/runs/{runs[0]['run_id']}") if runs else None
+        data["upload"] = batches[0] if batches else None
+        if batches:
+            batch_id = batches[0]["batch_id"]
+            corrections = api.get("/corrections", batch_id=batch_id, limit=100) if api.can("corrections:read") else []
+            steps = workflow_steps([r for r in runs if r["batch_id"] == batch_id], corrections,
+                                   [r for r in anomaly_runs if r["batch_id"] == batch_id],
+                                   [p for p in publications if p["batch_id"] == batch_id])
+            data["steps"] = steps
+            upcoming = next((n for n, s in enumerate(steps, start=1) if s["next"]), None)
+            if upcoming and api.can(STEP_PERMISSIONS.get(steps[upcoming - 1]["step"], "")):
+                step = steps[upcoming - 1]
+                tasks.append({"text": f"Upload {batch_id} is at step {upcoming}, {step['step']}: {step['detail']}",
+                              "page": "workflow"})
+    if api.can("corrections:approve"):
+        waiting = [c for c in api.get("/corrections", status="pending", limit=100) if c["proposed_by"] != me]
+        data["to_approve"] = len(waiting)                                   # never the user's own (SoD-1)
+        if waiting:
+            tasks.append({"text": f"{_count(len(waiting), 'correction waits', 'corrections wait')} for your approval.",
+                          "page": "workflow"})
+    elif api.can("corrections:propose"):
+        mine = [c for c in api.get("/corrections", limit=100) if c["proposed_by"] == me]
+        newest = (data.get("upload") or {}).get("batch_id")
+        data["my_pending"] = sum(1 for c in mine if c["status"] == "pending")
+        data["my_rejected"] = sum(1 for c in mine if c["status"] == "rejected" and c["batch_id"] == newest)  # this month
+        if data["my_pending"]:
+            tasks.append({"text": f"{_count(data['my_pending'], 'correction of yours waits', 'corrections of yours wait')}"
+                                  " for an engineer's approval.", "page": "workflow"})
+        if data["my_rejected"]:
+            tasks.append({"text": f"{_count(data['my_rejected'], 'correction of yours was', 'corrections of yours were')}"
+                                  " rejected: read the engineer's note.", "page": "workflow"})
+    if anomaly_runs:
+        run = anomaly_runs[0]
+        data["anomaly_run"] = run
+        if api.can("anomalies:run"):
+            still_open = api.get("/anomalies", run_id=run["run_id"], status="open", limit=1)["total"]
+            if still_open:
+                tasks.append({"text": f"Anomaly run {run['run_id']} has {_count(still_open, 'finding', 'findings')} "
+                                      "still open to review.", "page": "anomalies"})
+    if api.can("security_events:read"):
+        data["security_open"] = api.get("/security/findings", status="open", limit=1)["total"]
+        if api.can("security_findings:triage") and data["security_open"]:
+            about_me = api.get("/security/findings", status="open", subject=me, limit=1)["total"] if me else 0
+            waiting = data["security_open"] - about_me                        # never a finding about the user
+            if waiting:
+                tasks.append({"text": f"{_count(waiting, 'security finding waits', 'security findings wait')} "
+                                      "for your review.", "page": "security"})
+    if api.can("integrity:read_alerts"):
+        checks = api.get("/integrity/checks", limit=1)
+        data["integrity"] = checks[0] if checks else None
+        if checks and not checks[0]["clean"]:
+            tasks.append({"text": f"The integrity check of {local_time(checks[0]['checked_at'])} found records that "
+                                  "do not match their seal.", "page": "security"})
+    if api.can("audit:read"):
+        guard = guard_view(api, now)
+        data["blocked_today"], data["blocked_week"] = guard["blocked_today"], guard["blocked_week"]
+        if guard["blocked_today"]:
+            tasks.append({"text": f"RAN Guard blocked {_count(guard['blocked_today'], 'file', 'files')} today.",
+                          "page": "guard"})
+    return data
+
+
+def _count(n: int, one: str, many: str) -> str:
+    return f"{n:,} {one if n == 1 else many}"
 
 
 def run_label(run: dict) -> str:
