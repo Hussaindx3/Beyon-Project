@@ -51,10 +51,12 @@ def test_roles_without_upload_permission_are_refused(client, people, dataset, us
 
 
 @pytest.mark.parametrize("change, expected", [
-    (lambda f: f[:-1], "Missing file: transmission.csv"),
-    (lambda f: f + [("files", ("sites.csv", b"x", "text/csv"))], "Send exactly 6 files"),
+    (lambda f: f[:-1], "Missing the transmission table: no file starts with its columns (link_id, site_id,"),
+    (lambda f: f + [("files", ("sites.csv", b"x", "text/csv"))], "Send exactly 6 files, one per table"),
     (lambda f: [("files", ("../../etc/" + f[0][1][0], f[0][1][1], "text/csv"))] + f[1:], None),
-    (lambda f: [("files", ("evil.exe", f[0][1][1], "text/csv"))] + f[1:], "Unexpected file name"),
+    (lambda f: [("files", ("evil.exe", f[0][1][1], "text/csv"))] + f[1:], "File 1 of 6 is not a CSV file (.csv)"),
+    (lambda f: f[:1] + [("files", ("copy of sites.csv", f[0][1][1], "text/csv"))] + f[2:],
+     "File 1 and file 2 of 6 both hold the sites table"),
 ])
 def test_file_set_is_checked(client, people, dataset, change, expected):
     response = upload(client, token_for(client, "eng1"), change(files_from(dataset)))
@@ -73,6 +75,17 @@ def test_bad_file_content_is_rejected_without_echo(client, people, dataset, cont
     response = upload(client, token_for(client, "eng1"), files_from(dataset, sites=content))
     assert response.status_code == 422
     assert expected in response.json()["detail"] and "password" not in response.json()["detail"]
+
+
+def test_the_six_files_may_have_any_names_and_order_each_table_is_known_by_its_columns(client, people, dataset):
+    """26 Oct: people keep a month's files under their own names. The name is never the check: the first row is."""
+    files = [("files", (f"October 2026 - {n.upper()} export (final).CSV", (dataset / f"{n}.csv").read_bytes(),
+                        "text/csv")) for n in reversed(NAMES)]
+    token = token_for(client, "eng1")
+    response = upload(client, token, files)
+    assert response.status_code == 201, response.text
+    as_named = upload(client, token, files_from(dataset)).json()["rows"]
+    assert response.json()["rows"] == as_named and all(as_named.values())   # every table found, whatever its name
 
 
 def test_rejected_upload_stores_nothing(client, people, dataset):

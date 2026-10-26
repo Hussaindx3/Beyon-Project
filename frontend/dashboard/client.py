@@ -92,8 +92,9 @@ class Api:
                             timeout=UPLOAD_TIMEOUT_SECONDS)
 
     def post_files(self, path: str, files: list[tuple[str, bytes]]):
-        """Send several files as one upload (the month's six RAN files), exactly as the user chose them. The
-        API checks their names, size and content and stores them all or none (POST /datasets/upload)."""
+        """Send several files as one upload (the month's six RAN files, any .csv names), exactly as the user
+        chose them. The API checks their type, size and content, recognises each table by its columns and
+        stores them all or none (POST /datasets/upload)."""
         return self.request("POST", path, files=[("files", (name, data, "text/csv")) for name, data in files],
                             timeout=WORK_TIMEOUT_SECONDS)
 

@@ -8,19 +8,28 @@ from tests.test_auth import PASSWORD, client, db  # noqa: F401  (shared fixtures
 from tests.test_corrections import NAMES, dataset  # noqa: F401
 from tests.test_dashboard import permissions_of, signed_in
 from tests.test_rbac import people  # noqa: F401
+from app.schema import RAN_COLUMNS
 from app.users import create_user
 
 
 # --------------------------------------------------------------------------- without the API
 
-def test_the_six_files_are_looked_at_before_anything_is_sent():
-    assert logic.upload_problem([]) == "Choose the month's six files."
-    assert logic.upload_problem(["sites.csv", "sites.csv"]) == "The same file was chosen twice."
-    assert logic.upload_problem(["sites.csv", "report.pdf"]) == "Not one of the six files: report.pdf."
-    assert logic.upload_problem(["sites.csv", "cells.csv"]) == \
-        "Still missing: controllers.csv, sectors.csv, equipment.csv, transmission.csv."
-    assert logic.upload_problem(list(reversed(logic.MONTH_FILES))) is None
-    assert set(logic.MONTH_FILES) == {f"{name}.csv" for name in NAMES}          # the API's own list
+def test_any_file_can_be_chosen_and_the_page_says_what_it_will_do_with_it():
+    assert logic.upload_plan([]) == {"mode": "none", "problem": None, "refused": []}
+    month = ["Controllers Oct.csv", "sites_oct.CSV", "sectors.csv", "my cells.csv", "equipment (2).csv", "tx.csv"]
+    assert logic.upload_plan(month) == {"mode": "month", "problem": None, "refused": []}   # any names: the API
+    assert logic.upload_plan(["Bahrain_Site_Database.xlsx"])["mode"] == "check"           # finds each table
+    assert logic.upload_plan(["anomalies_run38_2026-10-12.csv"])["mode"] == "check"       # one file: checked only
+    plan = logic.upload_plan(["report.pdf", "macro.xlsm", "old.XLS", "no extension", "sites.csv"])
+    assert plan["mode"] == "problem" and [n for n, _ in plan["refused"]] == ["report.pdf", "macro.xlsm", "old.XLS",
+                                                                                 "no extension"]
+    assert plan["refused"][0][1] == logic.NOT_A_SHEET and "macros are never accepted" in plan["refused"][1][1]
+    assert "old Excel format" in plan["refused"][2][1] and plan["problem"].startswith("Only Excel (.xlsx) and CSV")
+    assert logic.upload_plan(["a.csv", "a.csv"])["problem"] == "The same file was chosen twice."
+    assert "An Excel file is checked on its own" in logic.upload_plan(month[:5] + ["book.xlsx"])["problem"]
+    assert logic.upload_plan(month[:2])["problem"].startswith("2 files chosen. Choose one file to check it")
+    assert [logic.file_type(n) for n in ["a.b.CSV", ".csv", "C:\\x\\y.XlSx", "z"]] == [".csv", "", ".xlsx", ""]
+    assert logic.MONTH_TABLES == tuple(RAN_COLUMNS) and set(logic.MONTH_TABLES) == set(NAMES)   # the API's tables
 
 
 def run(run_id, kind="raw", issues=10, applied=0):
@@ -150,8 +159,7 @@ def month_page():
 
 
 @pytest.mark.parametrize("role, actions", [
-    ("RAN Engineer", ["Check the upload", "Check again with the approved corrections", "Look for anomalies",
-                      "Upload the six files"]),
+    ("RAN Engineer", ["Check the upload", "Check again with the approved corrections", "Look for anomalies"]),
     ("Auditor", []),                                                     # reads every step, changes nothing
 ])
 def test_the_page_shows_the_steps_and_offers_only_what_the_role_may_do(role, actions):
@@ -195,6 +203,74 @@ def test_a_published_upload_shows_the_step_left_out_as_skipped_and_nothing_next(
     assert [m.value for m in page.metric][:6] == ["Done", "Done", "Skipped", "Skipped", "Done", "Done"]  # no correction
     assert page.metric[2].help == "Skipped: not done before publication"
     assert not any(i.value.startswith("Next:") for i in page.info)
+
+
+class ChosenFile:
+    """What st.file_uploader hands the page: the name the user's file has, its bytes and an id."""
+
+    def __init__(self, name: str, data: bytes = b"x"):
+        self.name, self.data, self.file_id = name, data, f"id-{name}"
+
+    def getvalue(self) -> bytes:
+        return self.data
+
+
+class UploadApi(MonthApi):
+    def post_file(self, path: str, filename: str, data: bytes):
+        self.posts.append((path, filename))
+        from tests.test_dashboard import SHEET_RESULT
+        return SHEET_RESULT
+
+    def post_files(self, path: str, files: list):
+        self.posts.append((path, [name for name, _ in files]))
+        return {"batch_id": 70, "row_count": 1200}
+
+
+def chosen():
+    import streamlit as st
+    from dashboard import views
+    views.upload_actions(st.session_state["chosen"])
+
+
+def chosen_page(role: str, names: list):
+    testing = pytest.importorskip("streamlit.testing.v1")
+    page = testing.AppTest.from_function(chosen, default_timeout=30)
+    fake = UploadApi(role)
+    page.session_state["api"], page.session_state["chosen"] = fake, [ChosenFile(n) for n in names]
+    page.run()
+    assert not page.exception
+    return page, fake
+
+
+def test_one_file_on_its_own_is_checked_by_the_api_and_kept_nowhere():
+    page, fake = chosen_page("RAN Engineer", ["Bahrain_Site_Database.xlsx"])
+    assert [b.label for b in page.button] == ["Check this file"] and not fake.posts     # nothing sent before a click
+    page.button[0].click().run()
+    assert not page.exception and fake.posts == [("/sheets/check", "Bahrain_Site_Database.xlsx")]
+    assert any(c.value.startswith("Checked only: this file was not stored") for c in page.caption)
+    assert page.metric[0].label == "Problems" and page.metric[0].value == "1,003"        # the API's answer, shown
+    page.session_state["chosen"] = []                                                   # the file is removed
+    page.run()
+    assert "month-check" not in page.session_state and not page.metric                  # and its result goes
+
+
+def test_six_csv_files_under_any_names_are_sent_together_as_the_month():
+    names = ["Controllers Oct.csv", "sites_oct.CSV", "sectors.csv", "my cells.csv", "equipment (2).csv", "tx.csv"]
+    page, fake = chosen_page("RAN Engineer", names)
+    assert [b.label for b in page.button] == ["Upload as the month's data"]
+    page.button[0].click().run()
+    assert fake.posts == [("/datasets/upload", names)]                                  # the API finds each table
+    assert page.session_state["workflow-notice"] == ("success", "Upload 70 stored: 1,200 records. Check it next.")
+    assert page.session_state["month-files-round"] == 1                    # an empty picker: not sent twice
+
+
+def test_files_that_cannot_be_checked_are_refused_before_anything_is_sent():
+    page, fake = chosen_page("Data Analyst", ["=cmd|' /C calc'!A0.pdf", "macro.xlsm", "sites.csv"])
+    assert not page.button and not fake.posts
+    assert page.warning[0].value.startswith("Only Excel (.xlsx) and CSV files can be checked")
+    refused = page.dataframe[0].value
+    assert refused["file"].tolist() == ["'=cmd|' /C calc'!A0.pdf", "macro.xlsm"]        # a name is only text
+    assert "macros are never accepted" in refused["refused_because"][1]
 
 
 def test_starting_a_check_asks_the_api_and_says_what_it_found():

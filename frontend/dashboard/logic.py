@@ -199,24 +199,51 @@ def sheet_view(result: dict) -> dict:
 
 # --------------------------------------------------------------------------- monthly data: upload to publication
 
-# The month's six files, in the order the API reads them (app/loader.py, EXPECTED_FILES)
-MONTH_FILES = ("controllers.csv", "sites.csv", "sectors.csv", "cells.csv", "equipment.csv", "transmission.csv")
+# The month's six tables, in the order the API reads them (app/schema.py, RAN_COLUMNS). Uploaded as CSV files under
+# any names: the API recognises each table by its first row, the table's exact columns (app/loader.py)
+MONTH_TABLES = ("controllers", "sites", "sectors", "cells", "equipment", "transmission")
 ISSUES_SHOWN = 2000                              # issues of one run read for the page (100 per request)
+CHECKED_TYPES = (".xlsx", ".csv")                # what the API checks as one sheet (POST /sheets/check)
+MACROS = "an Excel file with macros: macros are never accepted; save it as an Excel Workbook (.xlsx)"
+REFUSED_TYPES = {".xlsm": MACROS, ".xltm": MACROS, ".xlam": MACROS,
+                 ".xls": "the old Excel format: open it in Excel and save it as an Excel Workbook (.xlsx)",
+                 ".xlsb": "a binary Excel workbook: save it as an Excel Workbook (.xlsx)"}
+NOT_A_SHEET = "not an Excel (.xlsx) or CSV file, so it cannot be checked"
 
 
-def upload_problem(names: list) -> str | None:
-    """A first look at the chosen file names, before anything is sent; the API checks the files themselves."""
+def file_type(name: str) -> str:
+    """The extension of a chosen file's name, in lower case ('' when it has none)."""
+    base = name.replace("\\", "/").rsplit("/", 1)[-1]
+    return "." + base.rsplit(".", 1)[1].lower() if "." in base.strip(".") else ""
+
+
+def upload_plan(names: list) -> dict:
+    """What the chosen files can be used for, from their names only: the page never opens a file, and the API
+    checks every one's content (type, size, columns, macros) whatever the page decided.
+    * "month": six CSV files, uploaded together as the month's data (the API finds which table each one is);
+    * "check": one Excel (.xlsx) or CSV file, checked as a sheet and kept nowhere;
+    * "problem": what to change; files that cannot be checked at all are listed in "refused" with the reason."""
+    plan = {"mode": "none", "problem": None, "refused": []}
     if not names:
-        return "Choose the month's six files."
+        return plan
+    plan["refused"] = [(n, REFUSED_TYPES.get(file_type(n), NOT_A_SHEET)) for n in names
+                       if file_type(n) not in CHECKED_TYPES]
+    if plan["refused"]:
+        return {**plan, "mode": "problem",
+                "problem": "Only Excel (.xlsx) and CSV files can be checked. Remove the files listed below."}
     if len(set(names)) != len(names):
-        return "The same file was chosen twice."
-    unexpected = [n for n in names if n not in MONTH_FILES]
-    if unexpected:
-        return f"Not one of the six files: {', '.join(sorted(unexpected))}."
-    missing = [n for n in MONTH_FILES if n not in names]
-    if missing:
-        return f"Still missing: {', '.join(missing)}."
-    return None
+        return {**plan, "mode": "problem", "problem": "The same file was chosen twice."}
+    if len(names) == 1:
+        return {**plan, "mode": "check"}
+    if len(names) == len(MONTH_TABLES) and all(file_type(n) == ".csv" for n in names):
+        return {**plan, "mode": "month"}
+    if len(names) == len(MONTH_TABLES):
+        return {**plan, "mode": "problem",
+                "problem": "The month's data is six CSV files, one per table. An Excel file is checked on its own: "
+                           "choose just that file."}
+    return {**plan, "mode": "problem",
+            "problem": f"{len(names)} files chosen. Choose one file to check it, or the month's six CSV files (one per "
+                       f"table: {', '.join(MONTH_TABLES)}; any names) to upload them."}
 
 
 def batch_label(batch: dict) -> str:

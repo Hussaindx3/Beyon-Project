@@ -516,21 +516,58 @@ def workflow_page() -> None:
         publish_tab(data)
 
 
+MONTH_CHECK = "month-check"      # the check of one file chosen here: (its file id, the API's answer)
+UPLOAD_ROUND = "month-files-round"   # a new, empty file picker after each upload, so a month is not sent twice
+
+
 def upload_panel() -> None:
-    with st.expander("Upload the month's files", icon=":material/upload_file:"):
-        st.caption("Exactly these six CSV files: " + ", ".join(logic.MONTH_FILES) + ". At most 20 MB each here. "
-                   "The API checks every file and stores all six or none; nothing is changed in the trusted data.")
-        files = st.file_uploader("The six files", type=["csv"], accept_multiple_files=True, key="month-files")
-        problem = logic.upload_problem([f.name for f in files or []])
-        if files and problem:
-            st.warning(problem, icon=":material/warning:")
-        if st.button("Upload the six files", type="primary", icon=":material/upload:", disabled=problem is not None):
-            try:
-                with st.spinner("Sending and checking the six files…"):
-                    result = api().post_files("/datasets/upload", [(f.name, f.getvalue()) for f in files])
-            except ApiError as error:
-                return handle(error)
-            notice("success", f"Upload {result['batch_id']} stored: {result['row_count']:,} records. Check it next.")
+    with st.expander("Add files: the month's data, or one file to check", icon=":material/upload_file:"):
+        st.caption("Choose any file on this computer, at most 20 MB each. The month's six RAN tables as CSV files, "
+                   "under any names (" + ", ".join(logic.MONTH_TABLES) + "), are uploaded together: the API "
+                   "recognises each table by its columns and stores all six or none. One Excel (.xlsx) or CSV file "
+                   "on its own is checked here and kept nowhere. Other kinds of file are refused.")
+        files = st.file_uploader("Files", accept_multiple_files=True,
+                                 key=f"month-files-{st.session_state.get(UPLOAD_ROUND, 0)}",
+                                 help="Any file can be chosen; the API checks its real type and content.")
+        upload_actions(files or [])
+
+
+def upload_actions(files: list) -> None:
+    """What the chosen files can be used for (logic.upload_plan, from their names), and the one action that fits."""
+    plan = logic.upload_plan([f.name for f in files])
+    if plan["problem"]:                                     # our own words: never a file name (markdown)
+        st.warning(plan["problem"], icon=":material/warning:")
+    if plan["refused"]:                                     # the chosen names only in a table, neutralised
+        table([{"file": n, "refused_because": r} for n, r in plan["refused"]], ["file", "refused_because"])
+    if plan["mode"] != "check":
+        st.session_state.pop(MONTH_CHECK, None)              # a check goes when its file is removed
+    if plan["mode"] == "check":
+        check_one_file(files[0])
+    elif plan["mode"] == "month" and st.button("Upload as the month's data", type="primary",
+                                               icon=":material/upload:"):
+        try:
+            with st.spinner("Sending and checking the six files…"):
+                result = api().post_files("/datasets/upload", [(f.name, f.getvalue()) for f in files])
+        except ApiError as error:
+            return handle(error)
+        st.session_state[UPLOAD_ROUND] = st.session_state.get(UPLOAD_ROUND, 0) + 1
+        notice("success", f"Upload {result['batch_id']} stored: {result['row_count']:,} records. Check it next.")
+
+
+def check_one_file(upload) -> None:
+    """One file chosen on its own: the API checks it as a sheet (POST /sheets/check); nothing is stored."""
+    if st.button("Check this file", type="primary", icon=":material/fact_check:"):
+        try:
+            with st.spinner("Checking and analysing the file…"):
+                result = api().post_file("/sheets/check", upload.name, upload.getvalue())
+        except ApiError as error:
+            return handle(error)
+        st.session_state[MONTH_CHECK] = (upload.file_id, result)
+    saved = st.session_state.get(MONTH_CHECK)
+    if saved and saved[0] == upload.file_id:                 # never the result of another file
+        st.caption("Checked only: this file was not stored and goes no further. To upload the month's data, "
+                   "choose its six CSV files together.")
+        sheet_result(saved[1])
 
 
 def start_run(batch_id: int, corrected: bool) -> None:

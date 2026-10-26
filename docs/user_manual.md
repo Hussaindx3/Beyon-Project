@@ -47,6 +47,7 @@ If you did not try to sign in and your account is locked, tell the auditor: some
 |---|---|---|---|---|---|
 | Home (the first page after sign-in) | ✓ | ✓ | ✓ | ✓ | ✓ (counts only) |
 | Data quality | ✓ | ✓ | ✓ | ✓ | ✓ (counts only) |
+| Monthly data | ✓ | ✓ | ✓ (reads only) | | |
 | Check a sheet | ✓ | ✓ | | | |
 | Anomalies and site risk | ✓ | ✓ | ✓ | | |
 | Security | | | ✓ | ✓ | |
@@ -163,17 +164,29 @@ run, then **Download** it.
 
 ## 9. The monthly data workflow (RAN Engineers)
 
-The six RAN files of the month go through these steps. They are done through the API (in the lab: the
-`/docs` page); the dashboard shows the results.
+The six RAN files of the month go through these steps on the dashboard's **Monthly data** page. Every step is
+done by the API, as you, and logged; the page offers only what your role may do (an Auditor reads every step).
 
 | Step | Who | What happens |
 |---|---|---|
 | 1. Upload | Engineer or analyst | The six files go into `staging`, untouched; wrong files are refused |
-| 2. Validate | Engineer or analyst | 14 rules (VR-01 to VR-14) list every issue with its record |
-| 3. Anomaly run | Engineer or analyst | Suspicious changes against the trusted data (section 6) |
+| 2. Check | Engineer or analyst | 14 rules (VR-01 to VR-14) list every issue with its record |
+| 3. Anomalies | Engineer or analyst | Suspicious changes against the trusted data (section 6) |
 | 4. Correct | An engineer or analyst proposes, **another** engineer approves | Every change has a source and a reason; nobody approves their own |
-| 5. Publish | Engineer | Records without blocking issues go into the trusted data and are sealed; the others are held back |
-| 6. Verify | Auditor | Integrity check of every sealed record, and the audit chain (section 7) |
+| 5. Check again | Engineer or analyst | The same rules, with the approved corrections applied |
+| 6. Publish | Engineer | Records without blocking issues go into the trusted data and are sealed; the others are held back |
+
+Then an Auditor verifies: the integrity check of every sealed record, and the audit chain (section 7). Once an
+upload is published, its workflow is over: a step that was not done before is shown as **Skipped**.
+
+**Adding files** (*Add files: the month's data, or one file to check*): choose any file on your computer, at most
+20 MB each.
+
+| You choose | What happens |
+|---|---|
+| The month's six RAN tables as CSV files, under any names | **Upload as the month's data**: the system recognises each table by its first row (its column names) and stores all six or none |
+| One Excel (.xlsx) or CSV file on its own, for example a department's site sheet | **Check this file**: its problems, quality score and columns are shown, as on *Check a sheet*; the file is not stored and goes no further |
+| Any other kind of file (PDF, Word, a program, an Excel file with macros, the old .xls format) | Refused with the reason; nothing is sent |
 
 ## 10. RAN Guard on your computer
 
