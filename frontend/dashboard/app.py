@@ -20,12 +20,12 @@ from dashboard.client import Api, ApiError
 SITE = str(Path(__file__).with_name("site.svg"))        # the coverage plot of a three-sector site (our own file)
 LOGO = str(Path(__file__).with_name("logo.svg"))        # the same site, small, with the name, for the sidebar
 LOGO_ICON = str(Path(__file__).with_name("logo_icon.svg"))   # the site alone, dark on light: closed sidebar, phones
-ICONS = {"home": ":material/home:", "quality": ":material/network_check:", "workflow": ":material/account_tree:",
-         "anomalies": ":material/troubleshoot:",
+ICONS = {"home": ":material/home:", "quality": ":material/network_check:", "site": ":material/cell_tower:",
+         "workflow": ":material/account_tree:", "anomalies": ":material/troubleshoot:",
          "security": ":material/shield_lock:", "sheets": ":material/table_view:",
          "guard": ":material/block:"}                                                 # bundled with Streamlit
-SECTIONS = {"home": "", "quality": "Data", "workflow": "Data", "sheets": "Data", "anomalies": "Risk", "security": "Risk",
-            "guard": "Risk"}                                                          # menu groups
+SECTIONS = {"home": "", "quality": "Data", "site": "Data", "workflow": "Data", "sheets": "Data",
+            "anomalies": "Risk", "security": "Risk", "guard": "Risk"}                 # menu groups
 
 st.set_page_config(page_title="RAN Data Security", page_icon=SITE, layout="wide")   # nothing loads from outside
 
@@ -138,8 +138,8 @@ def main() -> None:
         st.badge(api.me.get("role", ""), icon=":material/badge:", color="blue")
         st.button("Sign out", on_click=sign_out, type="tertiary", icon=":material/logout:",
                   help="Ends this session; the token is revoked at once.")
-    functions = {"home": views.home_page, "quality": views.quality_page, "workflow": views.workflow_page, "anomalies": views.anomalies_page,
-                 "security": views.security_page,
+    functions = {"home": views.home_page, "quality": views.quality_page, "site": views.site_page,
+                 "workflow": views.workflow_page, "anomalies": views.anomalies_page, "security": views.security_page,
                  "sheets": views.sheet_page, "guard": views.guard_page}
     sections, menu = {}, {}
     for key in logic.pages_for(api.me.get("permissions")):

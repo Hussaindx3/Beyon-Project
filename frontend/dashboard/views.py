@@ -371,6 +371,84 @@ def publication_figures(publication: dict) -> None:
                "record that had one.")
 
 
+def site_page() -> None:
+    header("Site profile", "Everything the trusted data holds about one site: its record, its network and equipment, "
+                           "and what happened to it. Read through the API as you: sensitive values are masked for "
+                           "your role, and every record is checked against its seal.")
+    left, right = st.columns([1, 3])
+    region = left.selectbox("Region", ["All", *logic.REGIONS], key="site-region",
+                            format_func=lambda r: "Every region" if r == "All" else r)
+    try:
+        with st.spinner("Loading the published sites…"):
+            options = logic.site_options(api(), None if region == "All" else region)
+    except ApiError as error:
+        return handle(error)
+    if not options:
+        empty("No site is published in this region yet. Sites appear after an upload is checked and published.")
+        return
+    ids = list(options)
+    wanted = st.query_params.get("site")                     # a link to one site: ?site=<site ID>
+    site_id = right.selectbox("Site", ids, index=ids.index(wanted) if wanted in options else 0,
+                              format_func=options.get, key=f"site-of-{region}",
+                              help="Type part of the site ID or name to find it.")
+    st.query_params["site"] = site_id
+    try:
+        with st.spinner("Loading the site…"):
+            data = logic.site_profile(api(), site_id)
+    except ApiError as error:
+        return handle(error)
+    site = data["site"]
+    figures([("Status", site["status"]), ("Region", site["region"]), ("Type", site["site_type"]),
+             ("Sectors", f"{len(data['sectors']):,}"), ("Cells", f"{len(data['cells']):,}"),
+             ("Links", f"{len(data['links']):,}"), ("Equipment", f"{len(data['equipment']):,}"),
+             ("Seal", data["seal"])],
+            helps={"Seal": "Every record shown here is checked against the seal it got when it was published."})
+    if data["changed"]:
+        st.error(f"{data['changed']:,} record(s) of this site do not match their seal: they were changed outside "
+                 "publication. Tell the auditor.", icon=":material/gpp_bad:")
+    with panel("The trusted record", f"As published (publication #{site['last_publication_id']})."
+                                     if site["last_publication_id"] else None):
+        table(data["record"], ["field", "value"])
+    with panel("Network", "Sectors with their cells, and transmission links."):
+        table(data["sectors"], ["sector_id", "sector_number", "azimuth", "cells", "integrity"],
+              empty_text="No sector published for this site.")
+        table(data["cells"], ["cell_id", "sector_id", "technology", "band", "controller_id", "status", "integrity"],
+              empty_text="No cell published for this site.")
+        table(data["links"], ["link_id", "far_end_id", "medium", "capacity_mbps", "status", "integrity"],
+              empty_text="No transmission link published for this site.")
+    with panel("Equipment"):
+        table(data["equipment"], ["equipment_id", "equipment_type", "vendor", "model", "serial_number",
+                                  "supported_technologies", "status", "integrity"],
+              empty_text="No equipment published for this site.")
+    site_history(data["history"])
+
+
+def site_history(history: dict) -> None:
+    """The site's history, each part only if the API gave it to this role (None: not for the role)."""
+    if history["issues"] is None and history["corrections"] is None and history["findings"] is None:
+        st.caption("The site's history (issues, corrections, anomalies) is shown to engineers, analysts and auditors.")
+        return
+    note = (f"Newest first, on the site and its {history['records'] - 1:,} sectors, cells, equipment and links "
+            "(at most 100 of each).")
+    with panel("History", note):
+        if history["issues"] is not None:
+            st.subheader("Issues found in uploads")
+            table(history["issues"], ["issue_id", "run_id", "batch_id", "severity", "rule_id", "table_name",
+                                      "record_id", "field", "message", "status"],
+                  empty_text="No issue was ever found on this site.")
+        if history["corrections"] is not None:
+            st.subheader("Corrections")
+            table(history["corrections"], ["request_id", "batch_id", "status", "action", "table_name", "record_id",
+                                           "field", "proposed_by", "proposed_at", "decided_by"],
+                  empty_text="No correction was proposed for this site" + (
+                      " by you." if api().me.get("role") == "Data Analyst" else "."))
+        if history["findings"] is not None:
+            st.subheader("Anomaly findings")
+            table(history["findings"], ["anomaly_id", "run_id", "score", "detector_id", "detector_name",
+                                        "record_id", "message", "status"],
+                  empty_text="No anomaly was ever found on this site.")
+
+
 def anomalies_page() -> None:
     header("Anomalies and site risk", "Valid-looking but suspicious changes between an upload and the trusted data. "
                                       "A finding is a lead to check, not proof of a mistake or of misconduct.")
@@ -658,8 +736,72 @@ def start_anomaly_run(batch_id: int) -> None:
                       "Anomalies and site risk page.")
 
 
-def check_tab(batch_id: int, data: dict) -> None:
-    actions = st.container(horizontal=True, wrap=True, gap="small")
+QUICK, DEEP = "quick-check", "deep-check"        # the last quick and deep check of this session: (upload, answer)
+
+
+def quick_and_deep(batch_id: int, data: dict) -> None:
+    """Two ways to check an upload (DC-39): quick (seconds, nothing stored) and deep (every rule and anomalies)."""
+    row = st.container(horizontal=True, wrap=True, gap="small")
+    if row.button("Quick check", type="primary", icon=":material/bolt:", key=f"quick-{batch_id}",
+                  help="Seconds: only the rules that block publication, with the approved corrections applied. Says "
+                       "what publishing would hold back now. Nothing is stored."):
+        try:
+            with st.spinner("Checking the rules that block publication…"):
+                st.session_state[QUICK] = (batch_id, api().post("/validation/quick-check", {"batch_id": batch_id},
+                                                                timeout=WORK_TIMEOUT_SECONDS))
+        except ApiError as error:
+            return handle(error)
+    if api().can("anomalies:run") and row.button(
+            "Deep check", icon=":material/biotech:", key=f"deep-{batch_id}",
+            help="Takes longer: every rule (a stored run, with the approved corrections when there are any), "
+                 "anomalies against the trusted data, and the quality score."):
+        corrected = any(c["status"] == "approved" for c in data["corrections"])
+        try:
+            with st.status(f"Deep check of upload {batch_id}…", expanded=True) as progress:
+                summary = logic.deep_check(api(), batch_id, corrected, step=st.text)
+                progress.update(label=f"Deep check of upload {batch_id}: done", state="complete")
+        except ApiError as error:
+            return handle(error)
+        st.session_state[DEEP] = (batch_id, summary)
+        st.session_state.pop(f"run-of-{batch_id}", None)   # the run list below opens on the new run
+        st.rerun()
+    quick = st.session_state.get(QUICK)
+    if quick and quick[0] == batch_id:
+        quick_result(quick[1])
+    deep = st.session_state.get(DEEP)
+    if deep and deep[0] == batch_id:
+        deep_result(deep[1])
+
+
+def quick_result(quick: dict) -> None:
+    with panel(f"Quick check of upload {quick['batch_id']}",
+               f"Done in {quick['seconds']:.1f} s. Nothing was stored. Only the {len(quick['rules'])} rules that "
+               f"block publication ran, with {quick['corrections_applied']:,} approved correction(s) applied: this "
+               "is what publishing would do with the upload now."):
+        figures([("Would be published", f"{quick['would_publish']:,}"),
+                 ("Would be held back", f"{quick['would_hold_back']:,}"),
+                 ("Blocking issues", f"{quick['blocking_issues']:,}")],
+                helps={"Would be held back": "Records with a blocking issue, a repeated ID, a value the trusted "
+                                             "tables cannot take, or a parent that is held back."})
+        table(quick["tables"], ["table", "would_publish", "would_hold_back"])
+        if quick["reasons"]:
+            table(logic.hold_reasons(quick), ["reason", "records"])
+
+
+def deep_result(deep: dict) -> None:
+    run, found, quality = deep["run"], deep["anomalies"], deep["quality"]
+    kind = "with corrections" if run["kind"] == "corrected" else "as uploaded"
+    with panel(f"Deep check of upload {deep['batch_id']}",
+               f"Run {run['run_id']} ({kind}) and anomaly run {found['run_id']} are stored: the issues are below, "
+               "the findings on the Anomalies and site risk page, the score's parts on the Data quality page."):
+        figures([("Score", f"{quality['score']:.1f} ({quality['grade']})"), ("Issues", f"{run['issue_count']:,}"),
+                 ("High issues", f"{quality['high']:,}"), ("Anomaly findings", f"{found['anomaly_count']:,}"),
+                 ("Sites at high risk", f"{found['sites_high']:,}")])
+
+
+def one_step_at_a_time(batch_id: int) -> None:
+    actions = st.expander("One step at a time", icon=":material/format_list_numbered:").container(
+        horizontal=True, wrap=True, gap="small")
     if api().can("validation:run"):
         if actions.button("Check the upload", icon=":material/fact_check:", key="run-raw",
                           help="Every rule on the upload as it came (a raw run)."):
@@ -672,6 +814,13 @@ def check_tab(batch_id: int, data: dict) -> None:
             "Look for anomalies", icon=":material/troubleshoot:", key="run-anomalies",
             help="Compares the upload with the trusted data; review the findings on the Anomalies page."):
         start_anomaly_run(batch_id)
+
+
+def check_tab(batch_id: int, data: dict) -> None:
+    if api().can("validation:run"):
+        quick_and_deep(batch_id, data)
+    if api().can("validation:run") or api().can("anomalies:run"):
+        one_step_at_a_time(batch_id)
     if not data["runs"]:
         empty("This upload has not been checked yet.")
         return
