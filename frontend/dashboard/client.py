@@ -16,6 +16,7 @@ import requests
 DEFAULT_API_URL = os.environ.get("DASHBOARD_API_URL", "http://api:8000")
 TIMEOUT_SECONDS = 15
 UPLOAD_TIMEOUT_SECONDS = 90             # checking a large sheet takes longer than reading a page of data
+WORK_TIMEOUT_SECONDS = 300              # storing a month's upload, checking it, or publishing it
 
 
 class ApiError(Exception):
@@ -54,7 +55,7 @@ class Api:
         return headers
 
     def request(self, method: str, path: str, params: dict | None = None, body: dict | None = None,
-                raw: bool = False, files: dict | None = None, timeout: float | None = None):
+                raw: bool = False, files: dict | list | None = None, timeout: float | None = None):
         try:
             extra = {"timeout": timeout or self.timeout} if self.timeout else {}
             if files:
@@ -81,14 +82,20 @@ class Api:
     def get(self, path: str, **params):
         return self.request("GET", path, params={k: v for k, v in params.items() if v is not None})
 
-    def post(self, path: str, body: dict | None = None):
-        return self.request("POST", path, body=body)
+    def post(self, path: str, body: dict | None = None, timeout: float | None = None):
+        return self.request("POST", path, body=body, timeout=timeout)
 
     def post_file(self, path: str, filename: str, data: bytes):
         """Send one file to the API exactly as the user chose it. The dashboard never opens or keeps it:
         the API checks its type, size and content (POST /sheets/check)."""
         return self.request("POST", path, files={"file": (filename, data, "application/octet-stream")},
                             timeout=UPLOAD_TIMEOUT_SECONDS)
+
+    def post_files(self, path: str, files: list[tuple[str, bytes]]):
+        """Send several files as one upload (the month's six RAN files), exactly as the user chose them. The
+        API checks their names, size and content and stores them all or none (POST /datasets/upload)."""
+        return self.request("POST", path, files=[("files", (name, data, "text/csv")) for name, data in files],
+                            timeout=WORK_TIMEOUT_SECONDS)
 
     def download(self, path: str, **params) -> bytes:
         """A CSV export, exactly as the API made it (masked, formula text neutralised, logged by the API)."""
