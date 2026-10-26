@@ -195,11 +195,11 @@ def line_chart(rows: list, x: str, y: str, axis_title: str, floor: int, tooltip:
     return _style((line + points + labels).properties(height=260))
 
 
-def spread_chart(rows: list, label: str, title: str, sort=None) -> alt.Chart:
+def spread_chart(rows: list, label: str, title: str, sort=None, counted: str = "Rows") -> alt.Chart:
     frame = pd.DataFrame(rows)
     return _style(alt.Chart(frame).mark_bar(color=SERIES, cornerRadiusTopLeft=3, cornerRadiusTopRight=3).encode(
         x=alt.X(f"{label}:N", title=title, sort=sort, axis=alt.Axis(labelAngle=-35, labelLimit=120)),
-        y=alt.Y("count:Q", title="Rows", axis=alt.Axis(tickMinStep=1)),
+        y=alt.Y("count:Q", title=counted, axis=alt.Axis(tickMinStep=1)),
         tooltip=[label, "count"]).properties(height=260))
 
 
@@ -369,6 +369,91 @@ def publication_figures(publication: dict) -> None:
                    "Records published": "Records that passed the quality gate and were sealed."})
     st.caption(f"{publication['records_held_back']:,} records held back: a blocking issue, or linked to a "
                "record that had one.")
+
+
+def audit_page() -> None:
+    header("Audit log", "Every security and data event, written as it happens into a chain where each event seals "
+                        "the one before it, so a change or a removal shows. Messages never hold a password, a token "
+                        "or a data value.")
+    left, middle, right = st.columns(3)
+    period = left.selectbox("Period", list(logic.PERIODS), index=1, key="audit-period")
+    severity = middle.selectbox("Severity", ["All", *logic.SEVERITY_LEVELS], key="audit-severity",
+                                format_func=lambda s: "Every severity" if s == "All" else s)
+    username = right.text_input("User", max_chars=50, key="audit-user", placeholder="for example eng1").strip()
+    words = st.text_input("Words in the message", max_chars=60, key="audit-words",
+                          placeholder="for example sites or device=BTC-LT-0412").strip()
+    problem = logic.audit_filter_problem(username, words)
+    if problem:
+        st.warning(problem, icon=":material/warning:")
+        return
+    days = logic.PERIODS[period]
+    try:
+        with st.spinner("Reading the audit log…"):
+            summary = api().get("/audit/summary", days=days)
+    except ApiError as error:
+        return handle(error)
+    event_type = st.selectbox("Event type", ["All", *summary["by_type"]], key="audit-type",
+                              format_func=lambda t: "Every type" if t == "All" else t)
+    try:
+        with st.spinner("Reading the audit log…"):
+            data = logic.audit_view(api(), days, None if severity == "All" else severity,
+                                    None if event_type == "All" else event_type, username or None, words or None,
+                                    summary=summary)
+    except ApiError as error:
+        return handle(error)
+    summary, chain = data["summary"], data["chain"]
+    figures([("Events", f"{summary['total']:,}"), ("Warnings and errors", f"{summary['warnings']:,}"),
+             ("Users", f"{summary['users']:,}"), ("Event types", f"{len(summary['by_type']):,}"),
+             ("Chain", chain["state"])],
+            helps={"Events": f"{period}, every type.",
+                   "Chain": ("The newest check of the whole chain: " + (f"{logic.local_time(chain['at'])} "
+                             f"(Bahrain time), by {chain['by']}." if chain["at"] else "none yet.")
+                             + " Run one on the Security page.")})
+    if chain["state"] == "Broken":
+        st.error("The newest check found the chain broken: an event was changed or removed. This is an incident "
+                 "(runbook, section 11).", icon=":material/gpp_bad:")
+    days_col, types_col = st.columns([3, 2])
+    with days_col, panel("Events per day", "Bahrain days; hover a bar for its count."):
+        st.altair_chart(spread_chart([{"day": d["day"][5:], "count": d["events"]} for d in summary["by_day"]],
+                                     "day", "Day", counted="Events"), width="stretch")
+    with types_col, panel("Most frequent events"):
+        table(logic.type_rows(summary), ["event_type", "events"], empty_text="No event in this period.")
+    shown = data["events"]
+    st.subheader(f"Events ({data['total']:,} match)" if data["total"] <= len(shown) else
+                 f"The newest {len(shown):,} of {data['total']:,} events that match")
+    picked = table(shown, ["event_id", "occurred_at", "severity", "event_type", "username", "message"],
+                   empty_text="No event matches.", key="audit-events", on_select="rerun",
+                   selection_mode="single-row")
+    chosen = picked.selection.rows if picked else []
+    if not chosen:
+        st.caption("Select an event to see its place in the chain.")
+        return
+    try:
+        link = api().get(f"/audit/events/{shown[chosen[0]]['event_id']}")
+    except ApiError as error:
+        return handle(error)
+    event_link(link)
+
+
+LINKS = {"intact": "Intact", "broken": "Broken", "unknown_key": "Unknown key"}
+
+
+def event_link(link: dict) -> None:
+    """One event and its link in the chain (GET /audit/events/{id}), the hashes shortened."""
+    with panel(f"Event {link['event_id']}: {logic.neutralise(link['event_type'])}"):
+        figures([("Link", LINKS[link["link"]]), ("Severity", link["severity"]),
+                 ("Previous event", f"#{link['previous_event_id']}" if link["previous_event_id"] else "None (first)"),
+                 ("Key", link["key_id"])],
+                helps={"Link": "Its hash recomputed with the chain key, and its link to the hash of the event before."})
+        st.text("Message: " + logic.neutralise(link["message"]))
+        st.text(f"Hash of the event before: {logic.short_fingerprint(link['prev_hash'])}")
+        st.text(f"This event's hash: {logic.short_fingerprint(link['event_hash'])}")
+        if link["link"] == "broken":
+            st.error("This event or its link was changed after it was written. Check the whole chain on the "
+                     "Security page and follow the runbook, section 11.", icon=":material/gpp_bad:")
+        elif link["link"] == "unknown_key":
+            st.warning("Sealed with a key this lab does not have: it cannot be checked here.",
+                       icon=":material/key_off:")
 
 
 CREATE_COMMAND = 'docker compose exec api python -m app.users create --username <name> --role "<role>" --temporary'

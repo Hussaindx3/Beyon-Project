@@ -27,6 +27,7 @@ PAGES = {
     "security": ("Security", "dashboard:security"),
     "sheets": ("Check a sheet", "datasets:upload"),
     "guard": ("Blocked files", "audit:read"),
+    "audit": ("Audit log", "audit:read"),
     "admin": ("Accounts and devices", "users:manage"),
 }
 ROLES = ("Admin", "RAN Engineer", "Data Analyst", "Auditor", "Intern")      # app/schema.py ROLES
@@ -262,6 +263,57 @@ def guard_report(event: dict) -> dict:
             "extension": "" if fields.get("ext") in (None, "-") else fields["ext"],
             "reasons": "; ".join(GUARD_REASONS.get(code, code) for code in reasons),
             "fingerprint": fields.get("sha256", "")}
+
+
+# --------------------------------------------------------------------------- audit log explorer (DC-41)
+
+PERIODS = {"Last 24 hours": 1, "Last 7 days": 7, "Last 30 days": 30, "Last 90 days": 90}
+SEVERITY_LEVELS = ("INFO", "WARNING", "ERROR", "CRITICAL")
+AUDIT_SHOWN = 500                                    # events listed on the page (the newest)
+SEARCH = re.compile(r"^[A-Za-z0-9_.:=/ -]{2,60}$")   # the API's own rule for words to look for
+USER = re.compile(r"^[A-Za-z0-9_.:-]{1,50}$")
+
+
+def audit_filter_problem(username: str, words: str) -> str | None:
+    """A first look at what was typed; the API checks it again (and refuses anything else)."""
+    if username and not USER.match(username):
+        return "A user name has only letters, digits, '.', '_', '-' or ':' (for example eng1 or guard:BTC-LT-0412)."
+    if words and not SEARCH.match(words):
+        return "Look for 2 to 60 letters, digits, spaces or . _ : = / - (no other signs)."
+    return None
+
+
+def chain_state(verified: list, broken: list) -> dict:
+    """The newest result of a whole-chain check, from audit_chain_verified and audit_chain_broken events."""
+    newest = max([*verified, *broken], key=lambda e: e["event_id"], default=None)
+    if newest is None:
+        return {"state": "Not checked yet", "at": None}
+    return {"state": "Intact" if newest["event_type"] == "audit_chain_verified" else "Broken",
+            "at": newest["occurred_at"], "by": newest["username"]}
+
+
+def audit_view(api, days: int, severity: str | None = None, event_type: str | None = None,
+               username: str | None = None, words: str | None = None, now: datetime | None = None,
+               summary: dict | None = None) -> dict:
+    """The "Audit log" page: the period in counts (GET /audit/summary), its events newest first (at most 500, with
+    the filters), and the newest result of a whole-chain check."""
+    now = now or datetime.now(timezone.utc)
+    filters = {k: v for k, v in {"severity": severity, "event_type": event_type, "username": username,
+                                 "contains": words}.items() if v}
+    first = api.get("/audit/events", since=(now - timedelta(days=days)).isoformat(), limit=100, offset=0, **filters)
+    events, offset = list(first["items"]), 100
+    while offset < min(first["total"], AUDIT_SHOWN):
+        events += api.get("/audit/events", since=(now - timedelta(days=days)).isoformat(), limit=100,
+                          offset=offset, **filters)["items"]
+        offset += 100
+    chain = chain_state(api.get("/audit/events", event_type="audit_chain_verified", limit=1)["items"],
+                        api.get("/audit/events", event_type="audit_chain_broken", limit=1)["items"])
+    return {"summary": summary or api.get("/audit/summary", days=days), "events": events, "total": first["total"],
+            "chain": chain}
+
+
+def type_rows(summary: dict, top: int = 10) -> list:
+    return [{"event_type": t, "events": n} for t, n in list(summary["by_type"].items())[:top]]
 
 
 # --------------------------------------------------------------------------- accounts and devices (DC-40)

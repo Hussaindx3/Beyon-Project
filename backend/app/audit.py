@@ -29,11 +29,12 @@ import logging
 import os
 import re
 import threading
-from datetime import datetime, timezone
+from collections import Counter
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy import func, insert, select, text
 from sqlalchemy.engine import Connection, Engine
@@ -42,8 +43,8 @@ from app.auth import AuthContext
 from app.authz import require
 from app.config import settings
 from app.db import get_connection
-from app.params import MAX_OFFSET
-from app.responses import FORBIDDEN, INVALID, UNAUTHORIZED
+from app.params import MAX_OFFSET, Id
+from app.responses import FORBIDDEN, INVALID, NOT_FOUND, UNAUTHORIZED
 from app.schema import audit_event, chain_anchor
 
 router = APIRouter(tags=["Audit"], responses={**UNAUTHORIZED, **FORBIDDEN, **INVALID})
@@ -222,19 +223,131 @@ def _events(conn: Connection, query, limit: int, offset: int) -> EventPage:
                      items=[EventOut(**{k: row[k] for k in EventOut.model_fields}) for row in rows])
 
 
-@router.get("/audit/events", response_model=EventPage)
-def list_events(event_type: str | None = Query(None, pattern=r"^[a-z_]{3,40}$"),
-                username: str | None = Query(None, pattern=r"^[A-Za-z0-9_.-]{1,50}$"),
-                limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=MAX_OFFSET),
-                current: AuthContext = Depends(require("audit:read")),
-                conn: Connection = Depends(get_connection)) -> EventPage:
-    """Every security and data event, newest first."""
-    query = select(audit_event)
+Severity = Literal["INFO", "WARNING", "ERROR", "CRITICAL"]
+SEARCH = r"^[A-Za-z0-9_.:=/ -]{2,60}$"            # words of a message; no wildcard, no quote
+# A moment written in full ISO 8601 only: a bare number would otherwise be read as a Unix time ("-1" = 1969)
+MOMENT = r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})?)?$"
+
+
+def _moment(value: str | None) -> datetime | None:
+    """An ISO 8601 moment; one without a zone is UTC."""
+    if not value:
+        return None
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+SUMMARY_DAYS = 90                                 # the summary looks back at most this far
+
+
+def _filtered(query, event_type=None, username=None, severity=None, since=None, until=None, contains=None):
     if event_type:
         query = query.where(audit_event.c.event_type == event_type)
     if username:
         query = query.where(audit_event.c.username == username)
-    return _events(conn, query, limit, offset)
+    if severity:
+        query = query.where(audit_event.c.severity == severity)
+    if since:
+        query = query.where(audit_event.c.occurred_at >= since)
+    if until:
+        query = query.where(audit_event.c.occurred_at < until)
+    if contains:
+        query = query.where(audit_event.c.message.contains(contains, autoescape=True))   # % and _ are literal
+    return query
+
+
+@router.get("/audit/events", response_model=EventPage)
+def list_events(event_type: str | None = Query(None, pattern=r"^[a-z_]{3,40}$"),
+                username: str | None = Query(None, pattern=r"^[A-Za-z0-9_.:-]{1,50}$"),
+                severity: Severity | None = None,
+                since: str | None = Query(None, pattern=MOMENT, description="From this moment (ISO 8601)"),
+                until: str | None = Query(None, pattern=MOMENT, description="Before this moment (ISO 8601)"),
+                contains: str | None = Query(None, pattern=SEARCH, description="Words the message contains"),
+                limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=MAX_OFFSET),
+                current: AuthContext = Depends(require("audit:read")),
+                conn: Connection = Depends(get_connection)) -> EventPage:
+    """Every security and data event, newest first, filtered by type, user, severity, period and words."""
+    try:
+        start, end = _moment(since), _moment(until)
+    except ValueError:                                         # the right shape but no such moment (2026-13-40)
+        raise HTTPException(422, "since and until must be real moments (ISO 8601)") from None
+    return _events(conn, _filtered(select(audit_event), event_type, username, severity, start, end, contains),
+                   limit, offset)
+
+
+class DayCount(BaseModel):
+    day: str                       # Bahrain calendar day
+    events: int
+    warnings: int                  # WARNING, ERROR or CRITICAL
+
+
+class AuditSummary(BaseModel):
+    since: datetime
+    until: datetime
+    total: int
+    warnings: int
+    users: int
+    by_severity: dict[str, int]
+    by_type: dict[str, int]        # most frequent first
+    by_day: list[DayCount]
+
+
+BAHRAIN = timezone(timedelta(hours=3))
+
+
+@router.get("/audit/summary", response_model=AuditSummary)
+def audit_summary(days: int = Query(7, ge=1, le=SUMMARY_DAYS),
+                  current: AuthContext = Depends(require("audit:read")),
+                  conn: Connection = Depends(get_connection)) -> AuditSummary:
+    """The audit log of the last `days` days in counts: by severity, by event type and by Bahrain day."""
+    until = datetime.now(timezone.utc)
+    since = until - timedelta(days=days)
+    rows = conn.execute(select(audit_event.c.occurred_at, audit_event.c.severity, audit_event.c.event_type,
+                               audit_event.c.username).where(audit_event.c.occurred_at >= since)).all()
+    days_seen, warned = Counter(), Counter()
+    for occurred_at, severity, _, _ in rows:
+        moment = occurred_at if occurred_at.tzinfo else occurred_at.replace(tzinfo=timezone.utc)
+        day = moment.astimezone(BAHRAIN).date().isoformat()
+        days_seen[day] += 1
+        warned[day] += severity != "INFO"
+    first = since.astimezone(BAHRAIN).date()
+    calendar = [(first + timedelta(days=n)).isoformat() for n in range((until.astimezone(BAHRAIN).date()
+                                                                        - first).days + 1)]
+    return AuditSummary(
+        since=since, until=until, total=len(rows), warnings=sum(1 for r in rows if r[1] != "INFO"),
+        users=len({r[3] for r in rows if r[3]}), by_severity=dict(Counter(r[1] for r in rows)),
+        by_type=dict(Counter(r[2] for r in rows).most_common()),
+        by_day=[DayCount(day=d, events=days_seen[d], warnings=warned[d]) for d in calendar])
+
+
+class EventLink(EventOut):
+    key_id: str
+    prev_hash: str
+    event_hash: str
+    previous_event_id: int | None
+    link: Literal["intact", "broken", "unknown_key"]   # this event's own seal and its link to the one before
+
+
+@router.get("/audit/events/{event_id}", response_model=EventLink, responses=NOT_FOUND)
+def event_link(event_id: Id, current: AuthContext = Depends(require("audit:read")),
+               conn: Connection = Depends(get_connection)) -> EventLink:
+    """One event with its place in the chain: its hash is recomputed with the chain key and compared, and its
+    prev_hash with the hash of the event before it. "broken" means this event or its link was changed; the full
+    check (POST /audit/verify-chain) finds where the chain breaks."""
+    row = conn.execute(select(audit_event).where(audit_event.c.event_id == event_id)).mappings().first()
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Event not found")
+    before = conn.execute(select(audit_event.c.event_id, audit_event.c.event_hash)
+                          .where(audit_event.c.event_id < event_id)
+                          .order_by(audit_event.c.event_id.desc()).limit(1)).first()
+    if row["key_id"] != settings.audit_chain_key_id:
+        link = "unknown_key"
+    else:
+        own = chain_hash(settings.audit_signing_key(), row["prev_hash"], row["occurred_at"], row["severity"],
+                         row["event_type"], row["username"], row["message"])
+        expected_prev = before.event_hash if before else GENESIS
+        link = "intact" if hmac.compare_digest(own, row["event_hash"]) and row["prev_hash"] == expected_prev \
+            else "broken"
+    return EventLink(**{k: row[k] for k in EventOut.model_fields}, key_id=row["key_id"], prev_hash=row["prev_hash"],
+                     event_hash=row["event_hash"], previous_event_id=before.event_id if before else None, link=link)
 
 
 @router.get("/security/events", response_model=EventPage)

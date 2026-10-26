@@ -53,6 +53,7 @@ If you did not try to sign in and your account is locked, tell the auditor: some
 | Anomalies and site risk | ✓ | ✓ | ✓ | | |
 | Security | | | ✓ | ✓ | |
 | Blocked files | | | ✓ | ✓ | |
+| Audit log | | | ✓ | ✓ | |
 | Accounts and devices | | | | ✓ | |
 | Exports (CSV) | ✓ | ✓ | ✓ | | |
 
@@ -175,6 +176,18 @@ sensor (SB-11, source *Network (Suricata)*):
 **Blocked files** lists what RAN Guard blocked or warned about on the company's computers: the computer, the
 verdict, the real file type, the reasons and the file's fingerprint (SHA-256). It never shows the file's name
 or content. For a blocked file, ask the user where it came from and report the sender to IT security.
+
+**Audit log** (Auditors and Admins) is every security and data event, in a chain where each event seals the one
+before it:
+
+* Choose a **period** (24 hours to 90 days), and narrow it by **severity**, **event type**, **user** (for example
+  `eng1` or `guard:BTC-LT-0412`) or **words in the message**.
+* **Figures:** events, warnings and errors, users, event types, and **Chain**: the newest check of the whole chain
+  (*Intact*, *Broken*, or *Not checked yet*; run one on the Security page). *Broken* is an incident (runbook,
+  section 11).
+* **Events per day** and **Most frequent events**, then the events themselves, newest first.
+* Select an event to see its **link**: *Intact* when its own seal and its link to the event before still match;
+  *Broken* when it was changed after it was written. The two hashes are shown shortened.
 
 **Accounts and devices** (Admins only):
 
