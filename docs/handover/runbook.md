@@ -88,9 +88,15 @@ The first Admin's temporary password is shown once and must be changed at first 
 
 ## 6. Accounts
 
-* Create: `POST /admin/users` (Admin) or the `app.users create` command; passwords are temporary until changed.
-* Locked after 5 wrong passwords for 15 minutes; an Admin may unlock (`POST /admin/users/{id}/unlock`).
-* Forgotten password: `POST /admin/users/{id}/reset-password` (temporary password shown once; ends every session).
+* The page **Accounts and devices** (Admin) lists the accounts and changes a role, disables, enables or unlocks
+  one, and revokes a RAN Guard computer's token. It never makes or shows a password.
+* Create: `docker compose exec api python -m app.users create --username <name> --role "<role>" --temporary`, the
+  password generated into the clipboard and pasted when asked (never on the screen); temporary until changed.
+  (`POST /admin/users` does the same through the API.)
+* Locked after 5 wrong passwords for 15 minutes; an Admin unlocks it on the page.
+* Forgotten password: `docker compose exec api python -m app.users reset --username <name>` (a new temporary
+  password, pasted the same way; unlocks the account and ends every session). Both commands are written to the
+  audit chain as `admin_action ... actor=cli`. (`POST /admin/users/{id}/reset-password` shows a password once.)
 * Leaver or unused account: **disable, never delete** (`POST /admin/users/{id}/disable`). The audit log keeps
   pointing at the account name, so it must keep existing.
 * Separation of duties: an Admin cannot change their own role or disable themselves, and does not approve data.

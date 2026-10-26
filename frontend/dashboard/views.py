@@ -371,6 +371,104 @@ def publication_figures(publication: dict) -> None:
                "record that had one.")
 
 
+CREATE_COMMAND = 'docker compose exec api python -m app.users create --username <name> --role "<role>" --temporary'
+RESET_COMMAND = "docker compose exec api python -m app.users reset --username <name>"
+
+
+def admin_page() -> None:
+    header("Accounts and devices", "Who may sign in, and which computers may send RAN Guard reports. An Admin "
+                                   "manages access and does not work on the data; an Admin never changes their "
+                                   "own account (SoD-4). Accounts are disabled, never deleted.")
+    show_notice()
+    try:
+        with st.spinner("Loading the accounts…"):
+            data = logic.admin_view(api())
+    except ApiError as error:
+        return handle(error)
+    figures(logic.account_figures(data["accounts"]))
+    with panel("Accounts", "A new account or a new password is made on the lab laptop, never here, so no password "
+                           "is ever on a screen: the password is typed in hidden (pasted from the clipboard) and is "
+                           "temporary, so the person chooses their own at first sign-in."):
+        st.code(f"{CREATE_COMMAND}\n{RESET_COMMAND}", language="text")
+        me = api().me.get("username", "")
+        rows = logic.account_rows(data["accounts"], me)
+        picked = table(rows, ["user_id", "username", "role", "status", "locked", "password", "note"],
+                       key="accounts", on_select="rerun", selection_mode="single-row")
+        chosen = picked.selection.rows if picked else []
+        if chosen:
+            account_actions(data["accounts"][chosen[0]], me)
+        else:
+            st.caption("Select an account to change its role, disable or enable it, or unlock it.")
+    with panel("RAN Guard computers", "Enrolled on the lab laptop with python -m tools.enrol_device: the token goes "
+                                      "on a USB stick, in person, and never through a browser. Revoking stops that "
+                                      "computer's reports at once."):
+        picked = table(data["devices"], ["computer", "status", "enrolled_at", "enrolled_by", "expires", "token_id"],
+                       empty_text="No computer is enrolled yet.", key="devices", on_select="rerun",
+                       selection_mode="single-row")
+        chosen = picked.selection.rows if picked else []
+        if chosen and data["devices"][chosen[0]]["status"] == "Active":
+            revoke_form(data["devices"][chosen[0]])
+
+
+def account_actions(account: dict, me: str) -> None:
+    """What an Admin may do to one account; the API checks every action again (users:manage, SoD-4)."""
+    name = logic.neutralise(account["username"])
+    if account["username"] == me:
+        st.info("This is your own account: another Admin must change it (SoD-4).", icon=":material/group:")
+        return
+    row = st.container(horizontal=True, wrap=True, gap="small")
+    if account["locked"] and row.button("Unlock", icon=":material/lock_open:", key=f"unlock-{account['user_id']}"):
+        account_action(account, "unlock", f"{name} is unlocked.")
+    if not account["is_active"] and row.button("Enable", icon=":material/person_check:",
+                                               key=f"enable-{account['user_id']}"):
+        account_action(account, "enable", f"{name} is enabled again.")
+    with st.form(f"account-{account['user_id']}", border=False):
+        role = st.selectbox("Role", logic.ROLES, index=logic.ROLES.index(account["role"])
+                            if account["role"] in logic.ROLES else 0)
+        sure = st.checkbox("To disable: I understand that every session of this account ends at once.",
+                           disabled=not account["is_active"])
+        buttons = st.container(horizontal=True, gap="small")
+        change = buttons.form_submit_button("Change role", type="primary", icon=":material/badge:")
+        disable = buttons.form_submit_button("Disable", icon=":material/person_off:", disabled=not account["is_active"])
+    if change and role != account["role"]:
+        try:
+            api().patch(f"/admin/users/{account['user_id']}/role", {"role": role})
+        except ApiError as error:
+            return handle(error)
+        notice("success", f"{name} is now {role}.")
+    if disable:
+        if not sure:
+            st.warning("Tick the box first: disabling ends every session of the account at once.",
+                       icon=":material/warning:")
+            return
+        account_action(account, "disable", f"{name} is disabled: every session ended. The account is kept.")
+
+
+def account_action(account: dict, action: str, done: str) -> None:
+    try:
+        api().post(f"/admin/users/{account['user_id']}/{action}", None)
+    except ApiError as error:
+        return handle(error)
+    notice("success", done)
+
+
+def revoke_form(device: dict) -> None:
+    with st.form(f"revoke-{device['token_id']}", border=False):
+        sure = st.checkbox(f"Stop {logic.neutralise(device['computer'])}'s reports now (its token can never be "
+                           "used again; a new one needs the USB step).")
+        revoke = st.form_submit_button("Revoke the token", icon=":material/key_off:")
+    if revoke:
+        if not sure:
+            st.warning("Tick the box first.", icon=":material/warning:")
+            return
+        try:
+            api().post("/guard/devices/revoke", {"token_id": device["token_id"]})
+        except ApiError as error:
+            return handle(error)
+        notice("success", f"The token of {logic.neutralise(device['computer'])} is revoked: its reports are "
+                          "refused from now on.")
+
+
 def site_page() -> None:
     header("Site profile", "Everything the trusted data holds about one site: its record, its network and equipment, "
                            "and what happened to it. Read through the API as you: sensitive values are masked for "

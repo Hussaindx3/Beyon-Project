@@ -32,7 +32,7 @@ def signed_in(db, username: str) -> Api:
 # --------------------------------------------------------------------------- what each role is offered
 
 @pytest.mark.parametrize("role, pages", [
-    ("Admin", ["home", "quality", "site", "security", "guard"]),
+    ("Admin", ["home", "quality", "site", "security", "guard", "admin"]),
     ("RAN Engineer", ["home", "quality", "site", "workflow", "anomalies", "sheets"]),
     ("Data Analyst", ["home", "quality", "site", "workflow", "anomalies", "sheets"]),
     ("Auditor", ["home", "quality", "site", "workflow", "anomalies", "security", "guard"]),
