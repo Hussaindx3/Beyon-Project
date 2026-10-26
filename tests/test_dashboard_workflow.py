@@ -31,7 +31,7 @@ def run(run_id, kind="raw", issues=10, applied=0):
 def test_the_steps_say_what_is_done_and_what_comes_next():
     def state(runs=(), corrections=(), anomalies=(), publications=()):
         steps = logic.workflow_steps(list(runs), list(corrections), list(anomalies), list(publications))
-        return [("next" if s["next"] else "done" if s["done"] else "-") for s in steps]
+        return [("next" if s["next"] else "done" if s["done"] else "skipped" if s["skipped"] else "-") for s in steps]
 
     assert state() == ["done", "next", "-", "-", "-", "-"]
     assert state([run(1)]) == ["done", "done", "next", "-", "-", "-"]
@@ -45,6 +45,16 @@ def test_the_steps_say_what_is_done_and_what_comes_next():
     assert state([run(2, "corrected", 2, applied=1), run(1)], [approved, approved], anomalies)[4] == "next"
     published = {"publication_id": 5, "records_published": 900}
     assert state([run(2, "corrected", applied=1), run(1)], [approved], anomalies, [published]) == ["done"] * 6
+
+
+def test_once_published_no_step_is_next_and_a_step_left_out_is_skipped_in_words():
+    published = {"publication_id": 4, "records_published": 900}
+    steps = logic.workflow_steps([run(2, "corrected", applied=1), run(1)], [{"status": "approved"}], [], [published])
+    assert not any(s["next"] for s in steps)                                     # the workflow is over
+    assert [logic.step_state(s) for s in steps] == ["Done", "Done", "Skipped", "Done", "Done", "Done"]
+    assert steps[2]["detail"] == "Skipped: not done before publication"
+    unpublished = logic.workflow_steps([run(1)], [], [], [])
+    assert [logic.step_state(s) for s in unpublished] == ["Done", "Done", "Next", "To do", "To do", "To do"]
 
 
 def test_a_correction_is_asked_of_the_api_as_typed_and_only_others_may_decide():
@@ -156,6 +166,35 @@ def test_the_page_shows_the_steps_and_offers_only_what_the_role_may_do(role, act
     assert sorted(b.label for b in page.button) == sorted(actions)
     issues = page.dataframe[0].value
     assert issues["message"][0] == "'" + ISSUE["message"]                        # formula text shown, never run
+
+
+class PublishedMonthApi(MonthApi):
+    """The same upload, published without its anomaly step."""
+
+    def get(self, path: str, **params):
+        if path == "/validation/runs":
+            return [run(10, "corrected", 0), run(9)]
+        if path == "/publications":
+            return [{"publication_id": 4, "batch_id": 7, "records_published": 1100, "records_held_back": 0,
+                     "metrics": {"completeness_before_pct": 99.0, "completeness_after_pct": 100.0,
+                                 "duplicate_sites_before": 0, "duplicate_sites_after": 0,
+                                 "issues_before": 10, "issues_after_corrections": 0}}]
+        if path == "/validation/runs/10":
+            return {**run(10, "corrected", 0), "by_severity": {}}
+        if path == "/publications/4/held-back":
+            return {"total": 0, "items": []}
+        return super().get(path, **params)
+
+
+def test_a_published_upload_shows_the_step_left_out_as_skipped_and_nothing_next():
+    testing = pytest.importorskip("streamlit.testing.v1")
+    page = testing.AppTest.from_function(month_page, default_timeout=30)
+    page.session_state["api"] = PublishedMonthApi("Auditor")
+    page.run()
+    assert not page.exception
+    assert [m.value for m in page.metric][:6] == ["Done", "Done", "Skipped", "Skipped", "Done", "Done"]  # no correction
+    assert page.metric[2].help == "Skipped: not done before publication"
+    assert not any(i.value.startswith("Next:") for i in page.info)
 
 
 def test_starting_a_check_asks_the_api_and_says_what_it_found():

@@ -191,6 +191,65 @@ def spread_chart(rows: list, label: str, title: str, sort=None) -> alt.Chart:
 
 # --------------------------------------------------------------------------- pages
 
+MENU = "menu"                    # this session's menu pages (set by app.py), so a task can link to its page
+
+
+def home_page() -> None:
+    header("Home", "The state of the lab at a glance, and what waits for you. Every number comes from the API, "
+                   "as you: each role sees only what it may read.")
+    try:
+        with st.spinner("Loading the state of the lab…"):
+            data = logic.home_view(api())
+    except ApiError as error:
+        return handle(error)
+    trusted, month, risk, helps = [("Published sites", f"{data['sites_total']:,}")], [], [], {}
+    publication = data.get("publication")
+    if publication:
+        trusted += [("Latest publication", f"#{publication['publication_id']}"),
+                    ("Completeness after cleaning", f"{publication['metrics']['completeness_after_pct']:.2f}%"),
+                    ("Records held back", f"{publication['records_held_back']:,}")]
+        helps["Latest publication"] = f"Published {logic.local_time(publication['published_at'])} (Bahrain time)."
+    if data.get("upload"):
+        upcoming = next((f"{n}. {s['step']}" for n, s in enumerate(data["steps"], start=1) if s["next"]), "Published")
+        month += [("Newest upload", f"#{data['upload']['batch_id']}"), ("Its next step", upcoming)]
+        skipped = [s["step"] for s in data["steps"] if s["skipped"]]
+        if skipped:
+            helps["Its next step"] = f"{logic.SKIPPED}: {', '.join(skipped)}."
+    run = data.get("latest_run")
+    if run:
+        month += [(f"{level} issues, run {run['run_id']}", f"{run['by_severity'].get(level, 0):,}")
+                  for level in logic.LEVELS]
+    anomaly_run = data.get("anomaly_run")
+    if anomaly_run:
+        risk.append((f"Anomaly findings, run {anomaly_run['run_id']}", f"{anomaly_run['anomaly_count']:,}"))
+        if api().can("risk:read"):
+            risk.append(("Sites at high risk", f"{anomaly_run['sites_high']:,}"))
+    if "security_open" in data:
+        risk.append(("Open security findings", f"{data['security_open']:,}"))
+    if "integrity" in data:
+        check = data["integrity"]
+        risk.append(("Latest integrity check", "None yet" if check is None else "Clean" if check["clean"]
+                     else "Not clean"))
+        if check:
+            helps["Latest integrity check"] = f"Checked {logic.local_time(check['checked_at'])} (Bahrain time)."
+    if "blocked_today" in data:
+        risk += [("Files blocked today", data["blocked_today"]), ("Files blocked in 7 days", data["blocked_week"])]
+    for caption, items in (("Trusted data", trusted), ("This month", month), ("Risk and security", risk)):
+        if items:                                    # only the rows the role can see
+            st.caption(caption)
+            figures(items, helps)
+    with panel("Your tasks"):
+        if not data["tasks"]:
+            st.text("Nothing waits for you.")
+        menu = st.session_state.get(MENU, {})
+        for task in data["tasks"]:
+            text = logic.neutralise(task["text"])
+            if task["page"] in menu:
+                st.page_link(menu[task["page"]], label=text, help=f"Open {logic.PAGES[task['page']][0]}")
+            else:
+                st.text(text)
+
+
 def quality_page() -> None:
     header("Data quality", "The trusted RAN data as it is published: how many sites, where, and how much cleaning "
                            "the latest upload needed.")
@@ -442,7 +501,7 @@ def workflow_page() -> None:
             data = logic.workflow_view(api(), batch_id)
     except ApiError as error:
         return handle(error)
-    figures([(f"{n}. {s['step']}", "Done" if s["done"] else "Next" if s["next"] else "To do")
+    figures([(f"{n}. {s['step']}", logic.step_state(s))
              for n, s in enumerate(data["steps"], start=1)],
             helps={f"{n}. {s['step']}": s["detail"] for n, s in enumerate(data["steps"], start=1)})
     upcoming = next((s for s in data["steps"] if s["next"]), None)
