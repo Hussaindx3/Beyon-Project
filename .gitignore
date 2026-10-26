@@ -3,6 +3,8 @@
 secrets/
 *.key
 *.pem
+# The one exception: Let's Encrypt's public root certificates, for RAN Guard over the tailnet
+!packaging/letsencrypt_roots.pem
 # Database backups: password hashes and encrypted values (runbook section 7, tools/restore_drill.py)
 backups/
 *.dump
