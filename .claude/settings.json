@@ -1,0 +1,46 @@
+{
+  "attribution": {
+    "commit": "",
+    "pr": ""
+  },
+  "permissions": {
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Read(./secrets/**)",
+      "Read(./data/**)",
+      "Read(./backups/**)",
+      "Read(./reports/**)",
+      "Read(./**/*.token)",
+      "Read(./**/*.dump)",
+      "Edit(./secrets/**)",
+      "Edit(./.env)",
+      "Bash(git commit *)",
+      "Bash(git push *)",
+      "Bash(git merge *)",
+      "Bash(git rebase *)",
+      "Bash(git reset *)",
+      "Bash(docker compose down *)",
+      "Bash(docker volume rm *)",
+      "Bash(tailscale funnel *)",
+      "Bash(curl *)",
+      "Bash(wget *)",
+      "Bash(git commit)",
+      "Bash(git push)",
+      "Bash(git merge)",
+      "Bash(git rebase)",
+      "Bash(git reset)",
+      "Bash(docker compose down)",
+      "Bash(docker volume rm)",
+      "Bash(tailscale funnel)",
+      "Bash(curl)",
+      "Bash(wget)"
+    ],
+    "ask": [
+      "Bash(docker *)",
+      "Bash(tailscale *)",
+      "Bash(git checkout *)",
+      "Bash(pip install *)"
+    ]
+  }
+}

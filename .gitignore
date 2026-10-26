@@ -27,6 +27,9 @@ build/
 .coverage
 htmlcov/
 
+# Claude Code: each person's own settings (the project's rules are .claude/settings.json and CLAUDE.md)
+.claude/settings.local.json
+
 # --- Editors / OS ---
 .vscode/
 .idea/
