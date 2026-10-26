@@ -85,6 +85,17 @@ may read:
 * **Published sites:** how many sites are in the trusted data, by status and by region.
 * **Latest publication:** completeness, duplicate sites and issues before and after cleaning, and how many
   records were held back because of a blocking issue.
+* **Quality of a check** (not for interns): choose a validation run (the newest first).
+  * **Quality score** out of 100 with its grade: **Good** is 90 or more, **Fair** 75 or more, **Poor** below; never
+    Good while a High issue is left (a yellow message says why). Under it, one bar per quality dimension
+    (completeness, validity, consistency, uniqueness, referential integrity, currentness, standardisation): the share
+    of records with no issue of that kind, how many records have one, and how much the dimension counts.
+  * **Records checked, Issues, Records with no issue, High issues.**
+  * **Quality over time:** the score of each check up to the chosen one; hover a point for its upload, its kind
+    (as uploaded or with corrections) and grade.
+  * **Issues by region:** each issue placed at its site (a cell, sector, piece of equipment or link through its
+    site); hover for how many sites have an issue. *Other or missing* is a region written wrongly in the upload.
+  * **Clean records by table:** records, issues and the share of clean records in each of the six tables.
 * **Latest validation runs:** each upload's run and how many issues it found (not for interns).
 * **Exports (CSV):** see section 8.
 

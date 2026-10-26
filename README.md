@@ -292,7 +292,9 @@ In `/docs` (signed in as a RAN Engineer or Data Analyst):
 3. `GET /validation/issues?run_id=<id>`: read the issues, filtered by `rule_id`, `severity`
    or `table` (Engineers, Analysts and Auditors). `GET /validation/issues/<issue_id>` gives one issue in full: its
    rule, the record as uploaded beside the trusted data now (masked for your role), the other
-   issues on that record and its corrections.
+   issues on that record and its corrections. `GET /validation/runs/<run_id>/quality` scores the run out of 100
+   by quality dimension, with clean records by table, issues by region and the score of the runs
+   before it (counts only).
 
 Uploads larger than 100 MB are refused before they are read (HTTP 413).
 
@@ -444,7 +446,7 @@ Desktop and wait about a minute.
 | Page | Roles | Shows |
 |---|---|---|
 | Home | All | The first page after sign-in: the state of the lab in figures (published sites; for Engineers, Analysts and Auditors the latest publication, the newest upload and its next step, the latest run's issues by severity and the latest anomaly run; for Admins and Auditors open security findings, the latest integrity check and RAN Guard files blocked today and in 7 days) and *Your tasks*, each a link to the page that does it (corrections waiting for your approval, never your own; an Analyst's own pending and rejected corrections; findings waiting for an Auditor's review, never about themselves) |
-| Data quality | All | Published sites by region and status; for Engineers, Analysts and Auditors also the latest publication (before/after cleaning) and validation runs |
+| Data quality | All | Published sites by region and status; for Engineers, Analysts and Auditors also the latest publication (before/after cleaning), the quality of a check (a score out of 100 with its grade and one part per quality dimension, the score over time, issues by region, clean records by table) and validation runs |
 | Monthly data | Engineer, Analyst, Auditor (reads only) | The month's six steps for an upload (upload, check, anomalies, correct, check again, publish): its issues (select one to see it in full: its rule, the record as uploaded beside the trusted data, what else is wrong with it), corrections decided by another engineer, the publication; *Add files* takes any file: six CSV files under any names are uploaded as the month (each table recognised by its columns), one Excel or CSV file is checked and kept nowhere, other kinds are refused |
 | Anomalies and site risk | Engineer, Analyst, Auditor | Findings of an anomaly run by detector, the sites with the highest risk, the findings table; Engineers can triage |
 | Security | Admin, Auditor | User risk, behaviour findings, integrity checks, recent warnings; only the Auditor can triage; chain verification |

@@ -35,6 +35,7 @@ from app.schema import (RAN_COLUMNS, core_tables, correction_request, load_batch
                         validation_run)
 from quality.corrections import apply_corrections
 from quality.engine import PRIMARY_KEY, CatalogueError, load_catalogue, validate
+from quality.score import by_region, clean_pct, run_score
 
 router = APIRouter(prefix="/validation", tags=["Validation"], responses={**UNAUTHORIZED, **FORBIDDEN, **INVALID})
 security_log = logging.getLogger("ran_security")
@@ -256,6 +257,119 @@ def list_issues(run_id: int = Query(gt=0, le=MAX_ID),
     rows = conn.execute(query.order_by(validation_issue.c.issue_id).limit(limit).offset(offset)).mappings().all()
     items = [IssueOut(**{k: row[k] for k in IssueOut.model_fields}) for row in rows]
     return IssuePage(run_id=run_id, total=total, limit=limit, offset=offset, items=items)
+
+
+class DimensionPart(BaseModel):
+    name: str
+    weight: float
+    value: float                 # share of the upload's records with no issue of this dimension, in %
+    records_affected: int
+    issues: int
+
+
+class TableQuality(BaseModel):
+    table: str
+    records: int
+    issues: int
+    records_affected: int
+    clean_pct: float
+
+
+class RegionQuality(BaseModel):
+    region: str
+    sites: int                   # sites of the upload in that region
+    sites_affected: int          # of them, with an issue on the site or on its sectors, cells, equipment or links
+    issues: int
+    high: int
+    clean_pct: float
+
+
+class RunScore(BaseModel):
+    run_id: int
+    batch_id: int
+    kind: str
+    as_of: str
+    issues: int
+    score: float
+    grade: str
+
+
+class RunQuality(BaseModel):
+    run_id: int
+    batch_id: int
+    kind: str
+    as_of: str
+    records: int
+    issues: int
+    high: int
+    score: float                 # out of 100 (quality/score.py)
+    grade: str                   # Good | Fair | Poor; never Good while a High issue is left
+    capped: bool
+    records_affected: int
+    clean_pct: float             # records with no issue at all, in %
+    parts: list[DimensionPart]
+    tables: list[TableQuality]
+    regions: list[RegionQuality]
+    history: list[RunScore]      # this run and up to 11 runs before it, oldest first
+
+
+HISTORY = 12
+PARENTS = {"sectors": "site_id", "cells": "sector_id", "equipment": "site_id", "transmission": "site_id"}
+
+
+def _issues_of(conn: Connection, run_ids: list) -> dict:
+    """(table, record, dimension, severity) of every issue of these runs."""
+    found = {run_id: [] for run_id in run_ids}
+    rows = conn.execute(select(validation_issue.c.run_id, validation_issue.c.table_name, validation_issue.c.record_id,
+                               validation_issue.c.dimension, validation_issue.c.severity)
+                        .where(validation_issue.c.run_id.in_(run_ids)))
+    for run_id, table, record_id, dimension, severity in rows:
+        found[run_id].append((table, record_id, dimension, severity))
+    return found
+
+
+def _pairs(conn: Connection, table: str, batch_id: int, key: str, value: str) -> dict:
+    t = staging_tables[table]
+    return dict(conn.execute(select(t.c[key], t.c[value]).where(t.c.batch_id == batch_id)).all())
+
+
+@router.get("/runs/{run_id}/quality", response_model=RunQuality, responses=NOT_FOUND)
+def run_quality(run_id: Id, current: AuthContext = Depends(require("validation:read")),
+                conn: Connection = Depends(get_connection)) -> RunQuality:
+    """How clean the checked upload is: a score out of 100 from the quality dimensions, the share of clean records
+    by table and of clean sites by region, and the score of the runs before it. Counts only: no record values."""
+    run = _get_run(conn, run_id)
+    batch_id = run["batch_id"]
+    counts = {name: conn.execute(select(func.count()).select_from(t).where(t.c.batch_id == batch_id)).scalar_one()
+              for name, t in staging_tables.items()}
+    earlier = conn.execute(select(validation_run).where(validation_run.c.run_id <= run_id)
+                           .order_by(validation_run.c.run_id.desc()).limit(HISTORY)).mappings().all()
+    issues = _issues_of(conn, [r["run_id"] for r in earlier])
+    mine, records = issues[run_id], sum(counts.values())
+    result = run_score(records, mine)
+
+    tables = []
+    for name in RAN_COLUMNS:
+        here = [i for i in mine if i[0] == name]
+        affected = len({i[1] for i in here})
+        tables.append(TableQuality(table=name, records=counts[name], issues=len(here), records_affected=affected,
+                                   clean_pct=clean_pct(affected, counts[name])))
+    links = {table: _pairs(conn, table, batch_id, PRIMARY_KEY[table], parent) for table, parent in PARENTS.items()}
+    regions = by_region(mine, links, _pairs(conn, "sites", batch_id, "site_id", "region"),
+                        _pairs(conn, "controllers", batch_id, "controller_id", "region"))
+
+    sizes = dict(conn.execute(select(load_batch.c.batch_id, load_batch.c.row_count).where(
+        load_batch.c.batch_id.in_({r["batch_id"] for r in earlier}))).all())
+    history = []
+    for r in reversed(earlier):                                # oldest first
+        scored = run_score(sizes.get(r["batch_id"], 0), issues[r["run_id"]])
+        history.append(RunScore(run_id=r["run_id"], batch_id=r["batch_id"], kind=r["kind"], as_of=str(r["as_of"]),
+                                issues=len(issues[r["run_id"]]), score=scored["score"], grade=scored["grade"]))
+    return RunQuality(run_id=run_id, batch_id=batch_id, kind=run["kind"], as_of=str(run["as_of"]), records=records,
+                      issues=len(mine), high=result["high"], score=result["score"], grade=result["grade"],
+                      capped=result["capped"], records_affected=result["records_affected"],
+                      clean_pct=result["clean_pct"], parts=[DimensionPart(**p) for p in result["parts"]],
+                      tables=tables, regions=[RegionQuality(**r) for r in regions], history=history)
 
 
 def _shown(table: str, row, role: str) -> dict:
