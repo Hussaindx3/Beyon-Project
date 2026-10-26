@@ -23,9 +23,11 @@ LOGO_ICON = str(Path(__file__).with_name("logo_icon.svg"))   # the site alone, d
 ICONS = {"home": ":material/home:", "quality": ":material/network_check:", "site": ":material/cell_tower:",
          "workflow": ":material/account_tree:", "anomalies": ":material/troubleshoot:",
          "security": ":material/shield_lock:", "sheets": ":material/table_view:",
-         "guard": ":material/block:", "admin": ":material/manage_accounts:"}         # bundled with Streamlit
+         "guard": ":material/block:", "audit": ":material/manage_search:",
+         "admin": ":material/manage_accounts:"}                                       # bundled with Streamlit
 SECTIONS = {"home": "", "quality": "Data", "site": "Data", "workflow": "Data", "sheets": "Data",
-            "anomalies": "Risk", "security": "Risk", "guard": "Risk", "admin": "Admin"}  # menu groups
+            "anomalies": "Risk", "security": "Risk", "guard": "Risk", "audit": "Risk",
+            "admin": "Admin"}                                                         # menu groups
 
 st.set_page_config(page_title="RAN Data Security", page_icon=SITE, layout="wide")   # nothing loads from outside
 
@@ -140,7 +142,8 @@ def main() -> None:
                   help="Ends this session; the token is revoked at once.")
     functions = {"home": views.home_page, "quality": views.quality_page, "site": views.site_page,
                  "workflow": views.workflow_page, "anomalies": views.anomalies_page, "security": views.security_page,
-                 "sheets": views.sheet_page, "guard": views.guard_page, "admin": views.admin_page}
+                 "sheets": views.sheet_page, "guard": views.guard_page, "audit": views.audit_page,
+                 "admin": views.admin_page}
     sections, menu = {}, {}
     for key in logic.pages_for(api.me.get("permissions")):
         page = st.Page(functions[key], title=logic.PAGES[key][0], url_path=key, icon=ICONS[key],
