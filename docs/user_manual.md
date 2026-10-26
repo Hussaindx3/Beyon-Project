@@ -53,6 +53,7 @@ If you did not try to sign in and your account is locked, tell the auditor: some
 | Anomalies and site risk | ✓ | ✓ | ✓ | | |
 | Security | | | ✓ | ✓ | |
 | Blocked files | | | ✓ | ✓ | |
+| Accounts and devices | | | | ✓ | |
 | Exports (CSV) | ✓ | ✓ | ✓ | | |
 
 The menu shows only the pages your role may open, but the menu is not the protection: the system checks your
@@ -153,7 +154,7 @@ and lists valid-looking but suspicious changes (a site that moved, equipment tha
 
 A finding is a **lead to check, not proof** of a mistake or of misconduct.
 
-## 7. Security and Blocked files (Auditors and Admins)
+## 7. Security, Blocked files, Accounts and devices (Auditors and Admins)
 
 ![The Security page](img/manual/04-security.png)
 
@@ -174,6 +175,27 @@ sensor (SB-11, source *Network (Suricata)*):
 **Blocked files** lists what RAN Guard blocked or warned about on the company's computers: the computer, the
 verdict, the real file type, the reasons and the file's fingerprint (SHA-256). It never shows the file's name
 or content. For a blocked file, ask the user where it came from and report the sender to IT security.
+
+**Accounts and devices** (Admins only):
+
+* **Figures:** accounts, active, disabled, locked, and with a temporary password still to change.
+* **Accounts:** select one to **change its role**, **disable** it (tick the box first: every session of the
+  account ends at once) or **enable** it again, or **unlock** it. An account is never deleted, and you can never
+  change your own account (another Admin must).
+* **A new account or a new password is never made on this page**, so no password is ever on a screen. On the lab
+  laptop, put a generated password in the clipboard, then type one of these and paste the password (right-click)
+  when asked; it is temporary, so the person chooses their own at first sign-in, within 24 hours:
+
+  ```
+  docker compose exec api python -m app.users create --username <name> --role "<role>" --temporary
+  docker compose exec api python -m app.users reset --username <name>
+  ```
+
+  Give the password in person, never by e-mail or chat. Both are written to the audit chain.
+* **RAN Guard computers:** every computer enrolled (from the audit chain): *Active*, *Revoked* or *Expired*, when,
+  by whom, and its token ID. Select an active one to **revoke** its token (tick the box first): its reports are
+  refused at once. A computer is enrolled on the lab laptop only (`python -m tools.enrol_device`), and its token
+  travels on a USB stick, never through a browser.
 
 ## 8. Exports (RAN Engineers, Data Analysts and Auditors)
 

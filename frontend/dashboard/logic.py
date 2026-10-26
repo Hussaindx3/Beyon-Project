@@ -27,7 +27,9 @@ PAGES = {
     "security": ("Security", "dashboard:security"),
     "sheets": ("Check a sheet", "datasets:upload"),
     "guard": ("Blocked files", "audit:read"),
+    "admin": ("Accounts and devices", "users:manage"),
 }
+ROLES = ("Admin", "RAN Engineer", "Data Analyst", "Auditor", "Intern")      # app/schema.py ROLES
 SEVERITIES = ("High", "Medium", "Low", "Review")            # of the sheet rules (quality/sheet_rules.yaml)
 
 
@@ -260,6 +262,47 @@ def guard_report(event: dict) -> dict:
             "extension": "" if fields.get("ext") in (None, "-") else fields["ext"],
             "reasons": "; ".join(GUARD_REASONS.get(code, code) for code in reasons),
             "fingerprint": fields.get("sha256", "")}
+
+
+# --------------------------------------------------------------------------- accounts and devices (DC-40)
+
+def account_rows(accounts: list, me: str) -> list:
+    """GET /admin/users as table rows: every state written in words (never a password: the API has none to give)."""
+    return [{"user_id": a["user_id"], "username": a["username"], "role": a["role"],
+             "status": "Active" if a["is_active"] else "Disabled", "locked": "Locked" if a["locked"] else "",
+             "password": "Temporary" if a["must_change_password"] else "", "note": "You" if a["username"] == me else ""}
+            for a in accounts]
+
+
+def account_figures(accounts: list) -> list:
+    return [("Accounts", f"{len(accounts):,}"), ("Active", f"{sum(a['is_active'] for a in accounts):,}"),
+            ("Disabled", f"{sum(not a['is_active'] for a in accounts):,}"),
+            ("Locked", f"{sum(a['locked'] for a in accounts):,}"),
+            ("Temporary password", f"{sum(a['must_change_password'] for a in accounts):,}")]
+
+
+def device_rows(enrolled: list, revoked: list, today=None) -> list:
+    """RAN Guard computers from the audit chain: each enrolment (guard_device_enrolled), revoked when a
+    guard_device_revoked event names its token, expired after its date. Newest first."""
+    today = today or datetime.now(BAHRAIN).date()
+    gone = {message_fields(e["message"]).get("token_id") for e in revoked}
+    rows = []
+    for event in sorted(enrolled, key=lambda e: e["event_id"], reverse=True):
+        fields = message_fields(event["message"])
+        expires = fields.get("expires", "")
+        status = ("Revoked" if fields.get("token_id") in gone else
+                  "Expired" if expires and expires < today.isoformat() else "Active")
+        rows.append({"computer": fields.get("device", ""), "status": status, "enrolled_at": event["occurred_at"],
+                     "enrolled_by": event["username"], "expires": expires, "token_id": fields.get("token_id", "")})
+    return rows
+
+
+def admin_view(api, today=None) -> dict:
+    """The "Accounts and devices" page: the accounts (GET /admin/users) and the RAN Guard computers enrolled,
+    from the audit chain (the token itself is never stored or shown, only its ID)."""
+    return {"accounts": api.get("/admin/users"),
+            "devices": device_rows(all_pages(api, "/audit/events", event_type="guard_device_enrolled"),
+                                   all_pages(api, "/audit/events", event_type="guard_device_revoked"), today)}
 
 
 def short_fingerprint(value) -> str:

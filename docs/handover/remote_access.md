@@ -80,9 +80,10 @@ share) port 8443 of the lab laptop, and nothing else.
 
 ## 4. Inviting a person
 
-1. **Their lab account** (on the laptop): `docker compose exec api python -m app.users create --username <name>
-   --role "RAN Engineer" --generate`. Tell them the temporary password in person; they choose their own at
-   the first sign-in. One account per person, never shared.
+1. **Their lab account** (on the laptop): put a generated password in the clipboard, then
+   `docker compose exec api python -m app.users create --username <name> --role "<role>" --temporary` and paste it
+   when asked (the least role they need; an Intern to try the link). Tell them the password in person; they
+   choose their own at the first sign-in. One account per person, never shared.
 2. **The share**: admin console > *Machines* > `ran-lab` > *...* > *Share* > by e-mail.
 3. **On their computer**: they install Tailscale, sign in with their own account and accept the share.
 4. They open `https://ran-lab.<tailnet>.ts.net:8443/dashboard/`, with the full name (the short name `ran-lab`

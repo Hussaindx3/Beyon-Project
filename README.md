@@ -453,6 +453,7 @@ Desktop and wait about a minute.
 | Site profile | All | One published site: its record (masked for your role), sectors, cells, links and equipment with their seals, and its history (issues in every upload, corrections, anomaly findings) for Engineers, Analysts and Auditors |
 | Anomalies and site risk | Engineer, Analyst, Auditor | Findings of an anomaly run by detector, the sites with the highest risk, the findings table; Engineers can triage |
 | Security | Admin, Auditor | User risk, behaviour findings, integrity checks, recent warnings; only the Auditor can triage; chain verification |
+| Accounts and devices | Admin | Accounts by role and state (change a role, disable, enable, unlock; never one's own); RAN Guard computers from the audit chain (revoke a token). No password is ever made or shown here: `python -m app.users create --temporary` / `reset` on the laptop |
 | Check a sheet | Engineer, Analyst | Upload any .xlsx or .csv site sheet (20 MB): problems by severity and rule, with their Excel row, a quality score, every column profiled, distributions, repeats and far-out values; nothing is stored |
 
 The dashboard is only a client of the API: it signs in through `POST /auth/login` and reads every

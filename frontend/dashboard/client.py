@@ -85,6 +85,10 @@ class Api:
     def post(self, path: str, body: dict | None = None, timeout: float | None = None):
         return self.request("POST", path, body=body, timeout=timeout)
 
+    def patch(self, path: str, body: dict):
+        """A change to one record (an account's role, PATCH /admin/users/{id}/role)."""
+        return self.request("PATCH", path, body=body)
+
     def post_file(self, path: str, filename: str, data: bytes):
         """Send one file to the API exactly as the user chose it. The dashboard never opens or keeps it:
         the API checks its type, size and content (POST /sheets/check)."""
