@@ -121,7 +121,7 @@ click **Authorize** and paste it → try `GET /auth/me` and `POST /auth/logout`.
 
 Security behaviour: Argon2id password hashes; passwords of 15+ characters (NIST SP 800-63B-4);
 one generic error for every failed login; account locked for 15 minutes after 5 failures;
-tokens expire after 15 minutes, use a fixed algorithm (HS256) and are revoked on logout; the
+tokens expire after one hour, use a fixed algorithm (HS256) and are revoked on logout; the
 role is always read from the database. Security events are written to the API log:
 `docker compose logs api | findstr ran_security`
 
@@ -461,9 +461,10 @@ Desktop and wait about a minute.
 
 The dashboard is only a client of the API: it signs in through `POST /auth/login` and reads every
 page with **your own token**, so it shows exactly what the API allows your role, masked the same way.
-It has no password, key or database access of its own. The token stays on the server for that
-browser tab only: **refreshing the page signs you out of the dashboard**, and *Sign out* revokes the
-token. A temporary password must be changed there first. Streamlit's own table downloads are
+It has no password, key or database access of its own. The token stays on the server: the browser
+holds only a random identifier from Nginx (an HttpOnly cookie no script can read), so **refreshing the
+page keeps you signed in** for as long as the token is valid (one hour), and *Sign out* revokes the
+token and forgets the browser (DC-44). A temporary password must be changed there first. Streamlit's own table downloads are
 switched off; the *Prepare … / Download …* buttons fetch files from the API's exports instead.
 
 ## Exports (CSV)

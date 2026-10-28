@@ -44,7 +44,10 @@ class Settings(BaseSettings):
 
     # Login and tokens (only the API needs the signing key)
     jwt_secret: SecretStr | None = None  # signing key for access tokens (at least 32 characters)
-    jwt_expire_minutes: int = 15         # short-lived tokens limit the damage if one is stolen
+    # One hour (DC-44): a sign-in lasts a meeting or a demonstration (NIST SP 800-63B allows up to 12 hours at
+    # AAL2). A stolen token still dies within the hour, and Sign out, a password change or a disabled account
+    # end it at once (revocation by jti). It was 15 minutes until 28 Oct.
+    jwt_expire_minutes: int = Field(60, ge=5, le=480)
     lockout_threshold: int = 5           # failed logins before the account is locked
     lockout_minutes: int = 15            # how long the lock lasts
     login_rate_limit: str = "10/minute"  # login attempts allowed per client address (then HTTP 429)

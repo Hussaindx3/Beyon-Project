@@ -34,13 +34,15 @@ built or run; for that, see the README and the runbook. The lab holds **syntheti
 2. **First sign-in:** the system asks you to choose your own password before anything else (15 to 128
    characters, not a common password, and without your username). Then sign in again with the new one.
    A temporary password stops working after 24 hours.
-3. **Sign out** (left menu) when you finish: it ends your session at once.
+3. **A sign-in lasts one hour.** Refreshing the page or opening another tab keeps you signed in; closing the
+   browser forgets it.
+4. **Sign out** (left menu) when you finish: it ends your session at once, in every tab of that browser.
 
 | Message | What it means | What to do |
 |---|---|---|
 | Wrong username or password, or the account is locked | Five wrong passwords lock the account for 15 minutes | Wait 15 minutes, or ask the administrator to unlock it |
 | Too many attempts. Wait a minute and try again | The sign-in limit (10 a minute) was reached | Wait one minute |
-| Your session has ended (sign-ins last 15 minutes) | Sessions are short on purpose | Sign in again |
+| Your session has ended (a sign-in lasts one hour) | Sessions end on purpose, and at once after Sign out | Sign in again |
 
 If you did not try to sign in and your account is locked, tell the auditor: someone may be guessing your password.
 

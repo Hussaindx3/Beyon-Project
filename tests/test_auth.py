@@ -104,7 +104,7 @@ def test_weak_passwords_are_rejected(db, bad_password, reason):
 def test_valid_login_returns_short_lived_token(client):
     response = login(client)
     assert response.status_code == 200
-    assert response.json()["expires_in"] == 15 * 60
+    assert response.json()["expires_in"] == 60 * 60                   # one hour (DC-44)
     me = client.get("/auth/me", headers=bearer(response.json()["access_token"]))
     assert me.json()["user_id"] == 1 and me.json()["username"] == "eng1"
     assert me.json()["role"] == "RAN Engineer"

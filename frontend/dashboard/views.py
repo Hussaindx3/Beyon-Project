@@ -45,7 +45,7 @@ def handle(error: ApiError) -> None:
     """Show an API refusal; an expired session sends the user back to sign in."""
     if isinstance(error, SessionExpired):
         st.session_state.pop("api", None)
-        st.warning("Your session has ended (sign-ins last 15 minutes). Sign in again to continue.",
+        st.warning("Your session has ended (a sign-in lasts one hour). Sign in again to continue.",
                    icon=":material/schedule:")
         st.stop()
     if isinstance(error, NotAllowed):
