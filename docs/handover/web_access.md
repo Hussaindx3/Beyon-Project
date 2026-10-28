@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Part of** | D12 Handover package (`docs/handover/README.md`) |
-| **Version** | 1.0 draft, 28 October 2026 (set-up and first tests of 27 October recorded; the tunnel's own door, port 8444, still to be tried on the laptop, TC-43) |
+| **Version** | 1.1 draft, 28 October 2026 (the route moved to the tunnel's own door, port 8444, and tried on the laptop, TC-43) · 1.0, 28 October 2026 (set-up and first tests of 27 October recorded) |
 | **For** | The lab's Admin (the student), and the people he invites |
 | **Approval** | The written approval of Information Security covers Tailscale only (`remote_access.md`). Web access was asked for on 28 October 2026 (one-page request: what, who, until 31 December 2026, the controls below); date, approved by and conditions to be recorded here. Until then, only the student's own e-mails are on the list. The approval itself is not kept in the repository |
 
@@ -63,14 +63,19 @@ networks may block the new domain (the Polytechnic's web filter did on 27 Oct, a
 5. **Route:** published application `lab.ranguard.tech` to `https://127.0.0.1:8443`, with *No TLS Verify*
    (the lab's certificate is its own; this hop stays inside the laptop).
 
-## 3. After the change of 28 October (to do on the laptop)
+## 3. The tunnel's own door (done 28 October 2026, TC-43)
 
-1. `docker compose up -d proxy`, then `docker compose ps`: the proxy shows `127.0.0.1:8444->444/tcp` too.
-2. In the tunnel's **Routes**, edit `lab.ranguard.tech`: **Service URL** `https://127.0.0.1:8444`; keep *No TLS
-   Verify* on.
-3. `.venv\Scripts\python -m tools.exposure_check`: 8444 is a project port now; `Exposure check: PASS`.
-4. TC-43 (`docs/design_spec.md`): a wrong password from a phone on mobile data shows the phone's own address in the
-   audit log, not the laptop's.
+1. `docker compose up --build -d api dashboard proxy`; `docker compose ps` shows the proxy on
+   `127.0.0.1:8080`, `127.0.0.1:8443` and `127.0.0.1:8444` only.
+2. In the tunnel's **Routes**, `lab.ranguard.tech` was edited: **Service URL** `https://127.0.0.1:8444`, *No TLS
+   Verify* kept on. (A space pasted before `https://` was refused as an invalid URL; typed by hand it was accepted.)
+3. `.venv\Scripts\python -m tools.exposure_check`: 8444 is a project port. Four new ports of the laptop itself were
+   found and explained before they were saved as known (`--save-baseline`): 5357 (Windows network discovery, open to
+   the home network), 6463 (Discord), 12680 (Medal, a screen-clip recorder) and 20241 (cloudflared's own metrics,
+   on `127.0.0.1`, only while the tunnel runs). Then `Exposure check: PASS`. Close screen recorders during a demo.
+4. Through `lab.ranguard.tech`, the API's log showed each device's own public address (the phone's and the
+   laptop's), where a sign-in made on the laptop before the tunnel showed Docker's internal `172.19.0.1`. The
+   addresses themselves are not written here (personal data).
 
 Planned, not done: *Protect with Access* on the route (cloudflared then checks Cloudflare's signed token itself,
 a second check behind the gate).
