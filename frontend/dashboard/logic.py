@@ -267,6 +267,24 @@ def guard_report(event: dict) -> dict:
 
 # --------------------------------------------------------------------------- audit log explorer (DC-41)
 
+# Live panels (DC-43): while their switch is on, the newest events are read again every LIVE_SECONDS seconds and
+# only that panel is drawn again. Off by default, so an open page reads nothing in the background unasked.
+LIVE_SECONDS = 15
+LIVE_ROWS = 10
+LIVE_SOURCES = {"security": "/security/events", "audit": "/audit/events"}
+
+
+def live_view(api, source: str, seen_up_to: int | None = None, now: datetime | None = None) -> dict:
+    """The newest events of a live panel (warnings on the Security page, every event on the Audit log page), when
+    they were read (Bahrain time, to the second) and how many arrived after event `seen_up_to`, the newest one
+    when the switch was turned on. At most LIVE_ROWS are read, so "new" stops counting there ("10 or more")."""
+    items = api.get(LIVE_SOURCES[source], limit=LIVE_ROWS)["items"]
+    newest = max((e["event_id"] for e in items), default=None)
+    fresh = 0 if seen_up_to is None else sum(1 for e in items if e["event_id"] > seen_up_to)
+    return {"events": items, "newest_id": newest, "new": f"{fresh} or more" if fresh >= LIVE_ROWS else str(fresh),
+            "read_at": (now or datetime.now(timezone.utc)).astimezone(BAHRAIN).strftime("%H:%M:%S")}
+
+
 PERIODS = {"Last 24 hours": 1, "Last 7 days": 7, "Last 30 days": 30, "Last 90 days": 90}
 SEVERITY_LEVELS = ("INFO", "WARNING", "ERROR", "CRITICAL")
 AUDIT_SHOWN = 500                                    # events listed on the page (the newest)

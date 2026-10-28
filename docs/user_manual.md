@@ -17,6 +17,9 @@ built or run; for that, see the README and the runbook. The lab holds **syntheti
   `http://127.0.0.1:8080` only sends you to the HTTPS address. In the lab the browser shows **Not secure**:
   the connection is encrypted (TLS 1.3), but the certificate is the lab's own, which the browser does not know.
   A server in the company gets a certificate from the company's authority, and the warning goes.
+* **From the web, if you were invited:** `https://lab.ranguard.tech/dashboard/`. Cloudflare first asks for your
+  e-mail and sends you a code (only invited e-mails receive one), then the lab's own sign-in appears. It works
+  only while the lab owner has the web access switched on; company and Polytechnic networks may block the address.
 * **Account:** your administrator gives you an account with one role (section 3) and a temporary password.
 * **Your password is yours:** never share it, never write it in a sheet, a chat or an e-mail, and never send
   a screenshot that shows it. Nobody from the project or IT will ever ask you for it.
@@ -165,6 +168,9 @@ sensor (SB-11, source *Network (Suricata)*):
 * **Open findings**, **Open network alerts**, and users at high risk.
 * **Findings:** filter by status and by **Source** (*Audit log* or *Network (Suricata)*).
 * **Recent warnings:** the latest warning events of the audit log.
+* **Live: show new warnings as they arrive:** while it is on, a panel shows the 10 newest warnings and reads them
+  again every 15 seconds, with how many arrived since you switched it on. Only that panel changes; switch it off
+  when you are done.
 * **Analyse the audit log now:** looks for the patterns at once (the system also does it every hour).
 * **Verify the audit chain now:** recomputes every link of the chain. It must say *Chain intact*; anything else
   is an incident (runbook, section 11).
@@ -180,6 +186,8 @@ or content. For a blocked file, ask the user where it came from and report the s
 **Audit log** (Auditors and Admins) is every security and data event, in a chain where each event seals the one
 before it:
 
+* **Live: show the newest events as they arrive:** the 10 newest events, read again every 15 seconds while it is
+  on, with how many arrived since you switched it on (for watching a demo or a test as it happens).
 * Choose a **period** (24 hours to 90 days), and narrow it by **severity**, **event type**, **user** (for example
   `eng1` or `guard:BTC-LT-0412`) or **words in the message**.
 * **Figures:** events, warnings and errors, users, event types, and **Chain**: the newest check of the whole chain

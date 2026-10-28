@@ -1,7 +1,13 @@
 """Nginx in front of the API: HTTPS only, security headers, network split (SR-08, SR-13; T-18, T-21)."""
+import http.client
+import http.server
 import re
 import shutil
+import socket
+import ssl
 import subprocess
+import threading
+import time
 from datetime import timedelta
 from pathlib import Path
 
@@ -47,8 +53,38 @@ def test_api_trusts_the_client_address_only_as_set_by_the_proxy():
     dockerfile = (ROOT / "backend" / "Dockerfile").read_text(encoding="utf-8")
     assert '"--proxy-headers"' in dockerfile
     proxy = SNIPPETS["proxy.conf"]
-    assert "proxy_set_header X-Forwarded-For $remote_addr;" in proxy      # overwritten, not appended
-    assert "$proxy_add_x_forwarded_for" not in proxy
+    assert "proxy_set_header X-Forwarded-For $visitor;" in proxy          # overwritten, not appended
+    assert "$proxy_add_x_forwarded_for" not in proxy and "$proxy_add_x_forwarded_for" not in NGINX
+
+
+# --------------------------------------------------------------------------- the Cloudflare tunnel's door (DC-42)
+
+def test_the_tunnel_door_is_published_on_this_laptop_only():
+    assert "127.0.0.1:8444:444" in services()["proxy"]["ports"]
+    https_server = NGINX.split("listen 443 ssl;", 1)[1]
+    assert https_server.lstrip().startswith("listen 444 ssl;")           # the same site, its own port
+
+
+def test_the_visitor_address_comes_from_cloudflare_on_the_tunnel_door_only():
+    """T-54: CF-Connecting-IP is read only on 444 (cloudflared) and only when it looks like an address; on 443
+    (this laptop, Tailscale) the address Nginx sees is kept, so nobody can choose their own."""
+    visitor_map = NGINX.split('map "$server_port|$http_cf_connecting_ip" $visitor {', 1)[1].split("\n}", 1)[0]
+    rules = [line.split() for line in visitor_map.strip().splitlines()]
+    assert rules == [['"~^444\\|(?<cloudflare_visitor>[0-9A-Fa-f:.]{2,45})$"', "$cloudflare_visitor;"],
+                     ["default", "$remote_addr;"]]
+    assert NGINX.count("$http_cf_connecting_ip") == 1                     # read nowhere else
+    assert "limit_req_zone $visitor zone=login" in NGINX                  # each visitor has their own login limit
+    every_header = NGINX + "".join(SNIPPETS.values())
+    assert not re.search(r"proxy_set_header \S+ \$remote_addr", every_header)
+    assert "set_real_ip_from" not in every_header and "real_ip_header" not in every_header
+
+
+def test_the_dashboard_redirect_keeps_the_browser_on_its_own_address():
+    """27 Oct: "https://$host:8443/dashboard/" sent a visitor of lab.ranguard.tech to a port that does not exist."""
+    block = NGINX.split("location = /dashboard {", 1)[1].split("}", 1)[0]
+    assert "absolute_redirect off;" in block and "return 301 /dashboard/;" in block
+    rules = [line.split("#", 1)[0] for line in NGINX.split("listen 443 ssl;", 1)[1].splitlines()]
+    assert not any(":8443" in rule for rule in rules)                     # only the plain-HTTP redirect names it
 
 
 # --------------------------------------------------------------------------- TLS and headers
@@ -110,6 +146,81 @@ def test_nginx_accepts_the_configuration(tmp_path):
     result = subprocess.run(["nginx", "-t", "-c", str(tmp_path / "nginx.conf"), "-p", str(tmp_path)],
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+def _free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+@pytest.mark.skipif(shutil.which("nginx") is None, reason="nginx is not installed on this machine")
+def test_nginx_passes_on_the_visitor_address_and_counts_logins_per_visitor(tmp_path):
+    """The real Nginx in front of a stand-in API that answers with the address it was given. Ports are moved to
+    free ones (the lab's own 443 and 444 become `lab` and `door`), the rules stay as written."""
+    seen = []
+
+    class StandIn(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(self.headers.get("X-Forwarded-For"))
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        do_POST = do_GET
+
+        def log_message(self, *args):
+            pass
+
+    api = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StandIn)
+    threading.Thread(target=api.serve_forever, daemon=True).start()
+    lab, door, plain = _free_port(), _free_port(), _free_port()
+    make_cert(["--folder", str(tmp_path / "tls")])
+    (tmp_path / "snippets").mkdir()
+    for name, text in SNIPPETS.items():
+        (tmp_path / "snippets" / name).write_text(text)
+    backend = f"server 127.0.0.1:{api.server_address[1]};"
+    conf = (NGINX.replace("server api:8000;", backend).replace("server dashboard:8501;", backend)
+            .replace("listen 443 ssl;", f"listen 127.0.0.1:{lab} ssl;")
+            .replace("listen 444 ssl;", f"listen 127.0.0.1:{door} ssl;").replace('"~^444', f'"~^{door}')
+            .replace("listen 80;", f"listen 127.0.0.1:{plain};")
+            .replace("/run/secrets/", f"{tmp_path}/tls/").replace("/etc/nginx/snippets", f"{tmp_path}/snippets"))
+    (tmp_path / "default.conf").write_text(conf)
+    (tmp_path / "nginx.conf").write_text(f"pid {tmp_path}/nginx.pid; error_log {tmp_path}/error.log;\n"
+                                         f"events {{}}\nhttp {{ access_log off; include {tmp_path}/default.conf; }}\n")
+    nginx = ["nginx", "-c", str(tmp_path / "nginx.conf"), "-p", str(tmp_path)]
+    subprocess.run(nginx, check=True, capture_output=True)
+    unchecked = ssl.create_default_context()
+    unchecked.check_hostname, unchecked.verify_mode = False, ssl.CERT_NONE     # the lab's own test certificate
+
+    def ask(port: int, path: str = "/health", method: str = "GET", **headers) -> tuple[int, str | None]:
+        connection = http.client.HTTPSConnection("127.0.0.1", port, context=unchecked, timeout=5)
+        connection.request(method, path, headers=headers)
+        answer = connection.getresponse()
+        answer.read()
+        connection.close()
+        return answer.status, answer.getheader("Location")
+
+    try:
+        for _ in range(50):                                               # Nginx needs a moment to start
+            try:
+                ask(lab)
+                break
+            except OSError:
+                time.sleep(0.1)
+        seen.clear()
+        ask(lab, **{"CF-Connecting-IP": "203.0.113.9"})                   # forged on the laptop's door: ignored
+        ask(door, **{"CF-Connecting-IP": "203.0.113.9", "X-Forwarded-For": "9.9.9.9"})
+        ask(door, **{"CF-Connecting-IP": "2001:db8::7"})
+        ask(door, **{"CF-Connecting-IP": "1.2.3.4, evil"})                # not an address: ignored
+        assert seen == ["127.0.0.1", "203.0.113.9", "2001:db8::7", "127.0.0.1"]
+        assert ask(door, "/dashboard") == (301, "/dashboard/")            # no host, no port
+        first = [ask(door, "/auth/login", "POST", **{"CF-Connecting-IP": "203.0.113.9"})[0] for _ in range(8)]
+        assert first[:6] == [200] * 6 and first[-1] == 429                # 1 + a burst of 5, then refused
+        assert ask(door, "/auth/login", "POST", **{"CF-Connecting-IP": "198.51.100.4"})[0] == 200   # someone else
+    finally:
+        subprocess.run([*nginx, "-s", "stop"], capture_output=True)
+        api.shutdown()
 
 
 # --------------------------------------------------------------------------- the lab certificate

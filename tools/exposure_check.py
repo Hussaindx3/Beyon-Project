@@ -6,7 +6,8 @@
 Nmap scans every TCP port of 127.0.0.1 (this laptop only: the target is fixed, never another
 computer) and each open port is put in one of four groups:
 
-    PROJECT    must be open: 8443 (HTTPS, the only way into the lab) and 8080 (redirect only)
+    PROJECT    must be open: 8443 (HTTPS, the way into the lab), 8444 (HTTPS, the Cloudflare tunnel's door,
+               used by cloudflared on this laptop only) and 8080 (redirect only)
     FORBIDDEN  must be closed: the database, the API and the dashboard are reached only through the
                proxy, and Docker's unencrypted remote API would give anyone root on the laptop
     KNOWN      this laptop's own services, saved once with --save-baseline after explaining each one
@@ -32,7 +33,9 @@ from pathlib import Path
 from defusedxml import ElementTree
 
 TARGET = "127.0.0.1"                                   # the lab only (rules of engagement)
-PROJECT = {8443: "Nginx: HTTPS, the only way into the lab", 8080: "Nginx: plain HTTP, redirect to 8443 only"}
+PROJECT = {8443: "Nginx: HTTPS, the way into the lab",
+           8444: "Nginx: HTTPS for the Cloudflare tunnel only (cloudflared on this laptop, DC-42)",
+           8080: "Nginx: plain HTTP, redirect to 8443 only"}
 FORBIDDEN = {5432: "PostgreSQL: the database is never published",
              8000: "API: reached only through the proxy",
              8501: "Dashboard: reached only through the proxy",
