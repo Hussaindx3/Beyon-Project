@@ -2,7 +2,8 @@
 
 Security behaviour:
 * sign-in goes to the API (same lockout, rate limit and logging as /docs); the token is kept
-  only in this browser tab's server-side session, never in a cookie or in the browser;
+  on the server only, never in a cookie or in the browser; a refresh finds it again through the
+  browser's random HttpOnly identifier (sessions.py, DC-44), for as long as the API still accepts it;
 * the dashboard has no password, key or database account of its own: every page asks the API
   with the user's token, so roles, masking and logging are exactly the API's;
 * pages are offered by permission, but the API is what refuses (hiding is not the protection);
@@ -14,7 +15,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from dashboard import logic, views
+from dashboard import logic, sessions, views
 from dashboard.client import Api, ApiError
 
 SITE = str(Path(__file__).with_name("site.svg"))        # the coverage plot of a three-sector site (our own file)
@@ -38,6 +39,19 @@ def client_ip() -> str | None:
         return st.context.headers.get("X-Forwarded-For")
     except Exception:
         return None
+
+
+def cookies() -> dict:
+    """The cookies this browser sent when the page opened (only Nginx's identifier is ever used)."""
+    try:
+        return dict(st.context.cookies)
+    except Exception:
+        return {}
+
+
+def this_browser() -> str | None:
+    """The random identifier Nginx gave this browser (HttpOnly cookie, DC-44), or None."""
+    return sessions.browser_id(cookies())
 
 
 def front_page(form_title: str):
@@ -82,6 +96,8 @@ def sign_in() -> None:
             return
     st.session_state["api"] = api
     st.session_state["must_change"] = result.get("password_change_required", False)
+    if not st.session_state["must_change"]:              # a temporary password is never kept for a refresh
+        sessions.STORE.remember(this_browser(), api.token, api.me, result.get("expires_in", 0))
     st.rerun()
 
 
@@ -110,11 +126,13 @@ def change_password() -> None:
         except ApiError as error:
             st.error(error.detail, icon=":material/error:")
             return
+    sessions.STORE.forget(this_browser())
     st.session_state.clear()                       # every older session ended; sign in again
     st.success("Password changed. Sign in again with your new password.", icon=":material/check_circle:")
 
 
 def sign_out() -> None:
+    sessions.STORE.forget(this_browser())          # a refresh after Sign out shows the sign-in page
     st.session_state["api"].logout()
     st.session_state.clear()
 
@@ -128,8 +146,11 @@ def only(page) -> None:
 
 def main() -> None:
     if "api" not in st.session_state:
-        only(sign_in)
-        return
+        resumed = sessions.resume(cookies(), sessions.STORE, lambda: Api(client_ip=client_ip()))
+        if resumed is None:
+            only(sign_in)
+            return
+        st.session_state["api"] = resumed                 # a refresh: the same sign-in, checked again by the API
     if st.session_state.get("must_change"):
         only(change_password)
         return

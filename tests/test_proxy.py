@@ -102,7 +102,8 @@ def test_cookies_from_the_services_travel_over_https_only():
     https_server = NGINX.split("listen 443 ssl;", 1)[1]
     assert re.search(r"^    proxy_cookie_flags ~ secure samesite=strict;$", https_server, re.M)
     assert NGINX.count("proxy_cookie_flags") == 1                    # no location switches it off again
-    assert "httponly" not in NGINX.lower()     # Streamlit's own page reads its XSRF cookie, so not HttpOnly
+    flags = re.search(r"proxy_cookie_flags ([^;]+);", NGINX).group(1)
+    assert "httponly" not in flags.lower()     # Streamlit's own page reads its XSRF cookie, so not HttpOnly
 
 
 def test_every_answer_carries_the_security_headers():
@@ -154,73 +155,112 @@ def _free_port() -> int:
         return probe.getsockname()[1]
 
 
-@pytest.mark.skipif(shutil.which("nginx") is None, reason="nginx is not installed on this machine")
-def test_nginx_passes_on_the_visitor_address_and_counts_logins_per_visitor(tmp_path):
-    """The real Nginx in front of a stand-in API that answers with the address it was given. Ports are moved to
-    free ones (the lab's own 443 and 444 become `lab` and `door`), the rules stay as written."""
-    seen = []
+class RealNginx:
+    """The real Nginx in front of a stand-in API and dashboard that answer with the address they were given. Ports
+    are moved to free ones (the lab's own 443 and 444 become `lab` and `door`); the rules stay as written."""
 
-    class StandIn(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            seen.append(self.headers.get("X-Forwarded-For"))
-            self.send_response(200)
-            self.send_header("Content-Length", "0")
-            self.end_headers()
+    def __init__(self, tmp_path):
+        self.seen = []
+        seen = self.seen
 
-        do_POST = do_GET
+        class StandIn(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append(self.headers.get("X-Forwarded-For"))
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
 
-        def log_message(self, *args):
-            pass
+            do_POST = do_GET
 
-    api = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StandIn)
-    threading.Thread(target=api.serve_forever, daemon=True).start()
-    lab, door, plain = _free_port(), _free_port(), _free_port()
-    make_cert(["--folder", str(tmp_path / "tls")])
-    (tmp_path / "snippets").mkdir()
-    for name, text in SNIPPETS.items():
-        (tmp_path / "snippets" / name).write_text(text)
-    backend = f"server 127.0.0.1:{api.server_address[1]};"
-    conf = (NGINX.replace("server api:8000;", backend).replace("server dashboard:8501;", backend)
-            .replace("listen 443 ssl;", f"listen 127.0.0.1:{lab} ssl;")
-            .replace("listen 444 ssl;", f"listen 127.0.0.1:{door} ssl;").replace('"~^444', f'"~^{door}')
-            .replace("listen 80;", f"listen 127.0.0.1:{plain};")
-            .replace("/run/secrets/", f"{tmp_path}/tls/").replace("/etc/nginx/snippets", f"{tmp_path}/snippets"))
-    (tmp_path / "default.conf").write_text(conf)
-    (tmp_path / "nginx.conf").write_text(f"pid {tmp_path}/nginx.pid; error_log {tmp_path}/error.log;\n"
-                                         f"events {{}}\nhttp {{ access_log off; include {tmp_path}/default.conf; }}\n")
-    nginx = ["nginx", "-c", str(tmp_path / "nginx.conf"), "-p", str(tmp_path)]
-    subprocess.run(nginx, check=True, capture_output=True)
-    unchecked = ssl.create_default_context()
-    unchecked.check_hostname, unchecked.verify_mode = False, ssl.CERT_NONE     # the lab's own test certificate
+            def log_message(self, *args):
+                pass
 
-    def ask(port: int, path: str = "/health", method: str = "GET", **headers) -> tuple[int, str | None]:
-        connection = http.client.HTTPSConnection("127.0.0.1", port, context=unchecked, timeout=5)
+        self.backend = http.server.ThreadingHTTPServer(("127.0.0.1", 0), StandIn)
+        threading.Thread(target=self.backend.serve_forever, daemon=True).start()
+        self.lab, self.door, plain = _free_port(), _free_port(), _free_port()
+        make_cert(["--folder", str(tmp_path / "tls")])
+        (tmp_path / "snippets").mkdir()
+        for name, text in SNIPPETS.items():
+            (tmp_path / "snippets" / name).write_text(text)
+        backend = f"server 127.0.0.1:{self.backend.server_address[1]};"
+        conf = (NGINX.replace("server api:8000;", backend).replace("server dashboard:8501;", backend)
+                .replace("listen 443 ssl;", f"listen 127.0.0.1:{self.lab} ssl;")
+                .replace("listen 444 ssl;", f"listen 127.0.0.1:{self.door} ssl;").replace('"~^444', f'"~^{self.door}')
+                .replace("listen 80;", f"listen 127.0.0.1:{plain};")
+                .replace("/run/secrets/", f"{tmp_path}/tls/").replace("/etc/nginx/snippets", f"{tmp_path}/snippets"))
+        (tmp_path / "default.conf").write_text(conf)
+        (tmp_path / "nginx.conf").write_text(f"pid {tmp_path}/nginx.pid; error_log {tmp_path}/error.log;\n"
+                                             f"events {{}}\nhttp {{ access_log off; include {tmp_path}/default.conf; }}\n")
+        self.command = ["nginx", "-c", str(tmp_path / "nginx.conf"), "-p", str(tmp_path)]
+        subprocess.run(self.command, check=True, capture_output=True)
+        self.context = ssl.create_default_context()
+        self.context.check_hostname, self.context.verify_mode = False, ssl.CERT_NONE   # the lab's test certificate
+        for _ in range(50):                                                   # Nginx needs a moment to start
+            try:
+                self.ask(self.lab)
+                break
+            except OSError:
+                time.sleep(0.1)
+        self.seen.clear()
+
+    def ask(self, port: int, path: str = "/health", method: str = "GET", **headers):
+        """(status, Location, Set-Cookie) of one request."""
+        connection = http.client.HTTPSConnection("127.0.0.1", port, context=self.context, timeout=5)
         connection.request(method, path, headers=headers)
         answer = connection.getresponse()
         answer.read()
         connection.close()
-        return answer.status, answer.getheader("Location")
+        return answer.status, answer.getheader("Location"), answer.getheader("Set-Cookie")
 
-    try:
-        for _ in range(50):                                               # Nginx needs a moment to start
-            try:
-                ask(lab)
-                break
-            except OSError:
-                time.sleep(0.1)
-        seen.clear()
-        ask(lab, **{"CF-Connecting-IP": "203.0.113.9"})                   # forged on the laptop's door: ignored
-        ask(door, **{"CF-Connecting-IP": "203.0.113.9", "X-Forwarded-For": "9.9.9.9"})
-        ask(door, **{"CF-Connecting-IP": "2001:db8::7"})
-        ask(door, **{"CF-Connecting-IP": "1.2.3.4, evil"})                # not an address: ignored
-        assert seen == ["127.0.0.1", "203.0.113.9", "2001:db8::7", "127.0.0.1"]
-        assert ask(door, "/dashboard") == (301, "/dashboard/")            # no host, no port
-        first = [ask(door, "/auth/login", "POST", **{"CF-Connecting-IP": "203.0.113.9"})[0] for _ in range(8)]
-        assert first[:6] == [200] * 6 and first[-1] == 429                # 1 + a burst of 5, then refused
-        assert ask(door, "/auth/login", "POST", **{"CF-Connecting-IP": "198.51.100.4"})[0] == 200   # someone else
-    finally:
-        subprocess.run([*nginx, "-s", "stop"], capture_output=True)
-        api.shutdown()
+    def stop(self):
+        subprocess.run([*self.command, "-s", "stop"], capture_output=True)
+        self.backend.shutdown()
+
+
+@pytest.fixture
+def real_nginx(tmp_path):
+    if shutil.which("nginx") is None:
+        pytest.skip("nginx is not installed on this machine")
+    running = RealNginx(tmp_path)
+    yield running
+    running.stop()
+
+
+def test_nginx_passes_on_the_visitor_address_and_counts_logins_per_visitor(real_nginx):
+    lab, door, ask = real_nginx.lab, real_nginx.door, real_nginx.ask
+    ask(lab, **{"CF-Connecting-IP": "203.0.113.9"})                           # forged on the laptop's door: ignored
+    ask(door, **{"CF-Connecting-IP": "203.0.113.9", "X-Forwarded-For": "9.9.9.9"})
+    ask(door, **{"CF-Connecting-IP": "2001:db8::7"})
+    ask(door, **{"CF-Connecting-IP": "1.2.3.4, evil"})                        # not an address: ignored
+    assert real_nginx.seen == ["127.0.0.1", "203.0.113.9", "2001:db8::7", "127.0.0.1"]
+    assert ask(door, "/dashboard")[:2] == (301, "/dashboard/")                # no host, no port
+    first = [ask(door, "/auth/login", "POST", **{"CF-Connecting-IP": "203.0.113.9"})[0] for _ in range(8)]
+    assert first[:6] == [200] * 6 and first[-1] == 429                        # 1 + a burst of 5, then refused
+    assert ask(door, "/auth/login", "POST", **{"CF-Connecting-IP": "198.51.100.4"})[0] == 200   # someone else
+
+
+def test_nginx_gives_each_browser_one_random_identifier_for_the_dashboard(real_nginx):
+    """DC-44: set once, HttpOnly, Secure, SameSite=Strict, __Host-, no expiry date (gone with the browser)."""
+    ask = real_nginx.ask
+    first, second = ask(real_nginx.lab, "/dashboard/")[2], ask(real_nginx.lab, "/dashboard/")[2]
+    pattern = r"^__Host-ran-browser=([0-9a-f]{32}); Path=/; Secure; HttpOnly; SameSite=Strict$"
+    assert re.match(pattern, first) and re.match(pattern, second)
+    assert re.match(pattern, first).group(1) != re.match(pattern, second).group(1)      # random, never reused
+    held = "__Host-ran-browser=" + re.match(pattern, first).group(1)
+    assert ask(real_nginx.lab, "/dashboard/", Cookie=f"theme=dark; {held}")[2] is None   # kept, not replaced
+    assert ask(real_nginx.lab, "/dashboard/", Cookie="__Host-ran-browser=evil")[2] is not None   # a wrong shape
+    assert ask(real_nginx.door, "/dashboard/")[2] is not None                 # through the tunnel too
+    assert ask(real_nginx.lab, "/health")[2] is None                          # the API's answers carry none
+
+
+def test_the_browser_identifier_is_set_only_on_the_dashboard_and_only_when_missing():
+    cookie_map = NGINX.split("map $http_cookie $ran_browser_cookie {", 1)[1].split("\n}", 1)[0]
+    assert '"~(?:^|;\\s*)__Host-ran-browser=[0-9a-f]{32}(?:;|$)"  "";' in cookie_map
+    assert 'default  "__Host-ran-browser=$request_id; Path=/; Secure; HttpOnly; SameSite=Strict";' in cookie_map
+    dashboard = NGINX.split("location ^~ /dashboard/ {", 1)[1].split("\n    }", 1)[0]
+    assert "add_header Set-Cookie $ran_browser_cookie always;" in dashboard
+    assert NGINX.count("$ran_browser_cookie") == 2                            # defined once, used once
+    assert "Max-Age" not in NGINX and "Expires" not in NGINX                  # a session cookie only
 
 
 # --------------------------------------------------------------------------- the lab certificate

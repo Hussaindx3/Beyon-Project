@@ -3,8 +3,9 @@
 The dashboard holds no password, key or database account of its own. Every request
 carries the user's token, so the API applies exactly the same permissions,
 masking and logging as for any other client; the dashboard can never show more
-than the user may see. The token lives only in the server-side session of one
-browser tab (never in a cookie or in the browser).
+than the user may see. The token stays on the server (never in a cookie or in the
+browser); after a refresh it is found again through the browser's random identifier
+(sessions.py), only while the API still accepts it.
 
 The client address that Nginx recorded is passed on, so the API's per-client
 login limit still counts each person separately rather than "the dashboard".
