@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Part of** | D12 Handover package (`docs/handover/README.md`) |
-| **Version** | 1.3 draft, 25 October 2026 (access for invited devices through the private tailnet, section 12) · 1.2, 25 October 2026 (the backup and restore drill, section 7; F-22 and F-23) · 1.1, 25 October 2026 (RAN Guard on the staff computers, the network checks, the link block list) · 1.0, 13 October 2026 |
+| **Version** | 1.4 draft, 28 October 2026 (web access through Cloudflare for invited e-mails, section 13) · 1.3, 25 October 2026 (access for invited devices through the private tailnet, section 12) · 1.2, 25 October 2026 (the backup and restore drill, section 7; F-22 and F-23) · 1.1, 25 October 2026 (RAN Guard on the staff computers, the network checks, the link block list) · 1.0, 13 October 2026 |
 | **For** | Whoever runs the lab: start it, keep it healthy, back it up and react when a check fails |
 
 The README explains every feature step by step; this runbook is the short operational view. Commands
@@ -72,6 +72,7 @@ The first Admin's temporary password is shown once and must be changed at first 
 | Network alerts | `.venv\Scripts\python -m tools.ids_scan --live`, then Enter | The alerts are imported as SB-11 findings; explain each one |
 | Backup can be restored | `.venv\Scripts\python -m tools.restore_drill` (section 7) | `Restore drill: PASS` |
 | Access for invited devices (when on) | `.venv\Scripts\python -m tools.remote_access_check` (section 12) | `Remote access: PASS` |
+| Web access (when on) | `sc query cloudflared`, then `https://lab.ranguard.tech/dashboard/` in a private window (section 13) | `RUNNING`; Cloudflare asks for an e-mail before any lab page |
 
 ## 5. Routine
 
@@ -242,3 +243,18 @@ person, RAN Guard on their computer and ending access: `remote_access.md`. In sh
 | Check (every time) | `.venv\Scripts\python -m tools.remote_access_check`: `Remote access: PASS` |
 | Turn off at once | `tailscale serve reset` |
 | Never | `tailscale funnel` (the internet), or a Docker port on anything but `127.0.0.1` |
+
+## 13. Web access through Cloudflare
+
+Invited e-mails reach the dashboard at `https://lab.ranguard.tech/dashboard/`: Cloudflare Access sends a code only
+to the e-mails on the policy *Invited only*, then the lab's own sign-in appears. `cloudflared` on the laptop dials
+out to Cloudflare, so no port is opened; Docker still publishes Nginx on `127.0.0.1` only. Set-up, inviting and
+removing a person, checks and ending access: `web_access.md`. In short (an administrator command prompt):
+
+| Task | Command |
+|---|---|
+| Turn on (home network only) | `sc start cloudflared` |
+| Is it on? | `sc query cloudflared`: `RUNNING` |
+| Turn off at once | `sc stop cloudflared` (visitors then get Cloudflare error 1033) |
+| Never | the tunnel on the company or Polytechnic network without written approval; another e-mail added before the approval |
+

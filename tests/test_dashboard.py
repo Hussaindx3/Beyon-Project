@@ -191,7 +191,7 @@ def test_the_dashboard_policy_allows_no_inline_or_foreign_script():
     assert "frame-ancestors 'none'" in policy and "object-src 'none'" in policy and "no-store" in policy
     nginx = (ROOT / "infra" / "nginx" / "default.conf").read_text(encoding="utf-8")
     block = nginx.split("location ^~ /dashboard/", 1)[1].split("}", 1)[0]
-    assert "proxy_set_header X-Forwarded-For $remote_addr;" in block and "dashboard_headers.conf" in block
+    assert "proxy_set_header X-Forwarded-For $visitor;" in block and "dashboard_headers.conf" in block
 
 
 def test_no_user_data_is_cached_across_sessions_and_no_raw_html_is_rendered():

@@ -72,6 +72,8 @@ Then open:
 - https://127.0.0.1:8443/health/db  → `{"database":"ok"}`
 - https://127.0.0.1:8443/docs  → interactive API documentation
 - https://127.0.0.1:8443/dashboard/  → the dashboard (sign in with your lab account)
+- https://lab.ranguard.tech/dashboard/ → the same dashboard from the web, for invited e-mails only, while the
+  Cloudflare tunnel runs (docs/handover/web_access.md)
 
 Stop with `Ctrl + C`, or `docker compose down` from another terminal.
 
@@ -452,8 +454,8 @@ Desktop and wait about a minute.
 | Monthly data | Engineer, Analyst, Auditor (reads only) | The month's six steps for an upload (upload, check, anomalies, correct, check again, publish): its issues (select one to see it in full: its rule, the record as uploaded beside the trusted data, what else is wrong with it), corrections decided by another engineer, the publication; a *Quick check* (what publishing would hold back now, nothing stored) and a *Deep check* (every rule, anomalies and the score); *Add files* takes any file: six CSV files under any names are uploaded as the month (each table recognised by its columns), one Excel or CSV file is checked and kept nowhere, other kinds are refused |
 | Site profile | All | One published site: its record (masked for your role), sectors, cells, links and equipment with their seals, and its history (issues in every upload, corrections, anomaly findings) for Engineers, Analysts and Auditors |
 | Anomalies and site risk | Engineer, Analyst, Auditor | Findings of an anomaly run by detector, the sites with the highest risk, the findings table; Engineers can triage |
-| Security | Admin, Auditor | User risk, behaviour findings, integrity checks, recent warnings; only the Auditor can triage; chain verification |
-| Audit log | Admin, Auditor | Every event of a period (24 hours to 90 days) filtered by severity, type, user and words; events per day and by type; the newest whole-chain check; one event's own seal and link to the one before (*Intact* or *Broken*) |
+| Security | Admin, Auditor | User risk, behaviour findings, integrity checks, recent warnings; only the Auditor can triage; chain verification; a *Live* switch that shows new warnings as they arrive (read again every 15 seconds) |
+| Audit log | Admin, Auditor | Every event of a period (24 hours to 90 days) filtered by severity, type, user and words; events per day and by type; the newest whole-chain check; one event's own seal and link to the one before (*Intact* or *Broken*); a *Live* switch that shows the newest events as they arrive |
 | Accounts and devices | Admin | Accounts by role and state (change a role, disable, enable, unlock; never one's own); RAN Guard computers from the audit chain (revoke a token). No password is ever made or shown here: `python -m app.users create --temporary` / `reset` on the laptop |
 | Check a sheet | Engineer, Analyst | Upload any .xlsx or .csv site sheet (20 MB): problems by severity and rule, with their Excel row, a quality score, every column profiled, distributions, repeats and far-out values; nothing is stored |
 

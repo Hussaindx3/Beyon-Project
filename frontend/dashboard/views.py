@@ -90,6 +90,42 @@ def empty(message: str) -> None:
     st.info(message, icon=":material/info:")
 
 
+LIVE_TITLES = {"security": "Newest warnings, live", "audit": "Newest events, live"}
+LIVE_COLUMNS = ["event_id", "occurred_at", "severity", "event_type", "username", "message"]
+
+
+def live_switch(source: str, label: str) -> None:
+    """A switch that keeps a panel of the newest events up to date (DC-43). Off by default: an open page reads
+    nothing in the background unless someone turns it on, and turning it off forgets what was seen."""
+    key = f"live-{source}"
+    if st.toggle(label, key=key, help=f"Reads the newest events again every {logic.LIVE_SECONDS} seconds while it "
+                                      "is on; only this panel changes, the rest of the page stays as it is."):
+        live_panel(source)
+    else:
+        st.session_state.pop(f"{key}-seen", None)
+
+
+@st.fragment(run_every=logic.LIVE_SECONDS)
+def live_panel(source: str) -> None:
+    """Drawn again on its own every LIVE_SECONDS seconds (a Streamlit fragment), as the signed-in user."""
+    if "api" not in st.session_state:                       # signed out meanwhile: back to the sign-in form
+        st.rerun()
+    seen = f"live-{source}-seen"
+    try:
+        live = logic.live_view(api(), source, st.session_state.get(seen))
+    except SessionExpired:
+        st.session_state.pop("api", None)
+        st.rerun()                                          # the whole page, which then asks to sign in again
+    except ApiError as error:
+        return handle(error)
+    if seen not in st.session_state:
+        st.session_state[seen] = live["newest_id"]
+    with panel(LIVE_TITLES[source], f"Read at {live['read_at']} (Bahrain time), again every "
+                                    f"{logic.LIVE_SECONDS} seconds."):
+        figures([("New since switched on", live["new"])])
+        table(live["events"], LIVE_COLUMNS, empty_text="No event yet.")
+
+
 def _level_cell(value) -> str:
     background, colour = LEVEL_CELLS.get(VERDICT_LEVELS.get(value, value), ("", ""))
     return f"background-color: {background}; color: {colour}; font-weight: 600" if background else ""
@@ -375,6 +411,7 @@ def audit_page() -> None:
     header("Audit log", "Every security and data event, written as it happens into a chain where each event seals "
                         "the one before it, so a change or a removal shows. Messages never hold a password, a token "
                         "or a data value.")
+    live_switch("audit", "Live: show the newest events as they arrive")
     left, middle, right = st.columns(3)
     period = left.selectbox("Period", list(logic.PERIODS), index=1, key="audit-period")
     severity = middle.selectbox("Severity", ["All", *logic.SEVERITY_LEVELS], key="audit-severity",
@@ -700,6 +737,7 @@ def security_page() -> None:
             "Verify the audit chain now", icon=":material/verified:",
             help="Recomputes every link of the audit chain and compares it with the anchor kept outside the database."):
         verify_chain()
+    live_switch("security", "Live: show new warnings as they arrive")
     try:
         with st.spinner("Loading the security findings…"):
             data = logic.security_view(api())
