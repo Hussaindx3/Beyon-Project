@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Part of** | D12 Handover package (`docs/handover/README.md`) |
-| **Version** | 1.1 draft, 28 October 2026 (the route moved to the tunnel's own door, port 8444, and tried on the laptop, TC-43) · 1.0, 28 October 2026 (set-up and first tests of 27 October recorded) |
+| **Version** | 1.2 draft, 29 October 2026 (the tunnel's door serves the dashboard only, DC-48) · 1.1, 28 October 2026 (the route moved to the tunnel's own door, port 8444, and tried on the laptop, TC-43) · 1.0, 28 October 2026 (set-up and first tests of 27 October recorded) |
 | **For** | The lab's Admin (the student), and the people he invites |
 | **Approval** | The written approval of Information Security covers Tailscale only (`remote_access.md`). Web access was asked for on 28 October 2026 (one-page request: what, who, until 31 December 2026, the controls below); date, approved by and conditions to be recorded here. Until then, only the student's own e-mails are on the list. The approval itself is not kept in the repository |
 
@@ -34,6 +34,7 @@ browser ──HTTPS──► Cloudflare Access: lab.ranguard.tech
 | The lab's own sign-in behind it | A second, independent lock: a personal account, the least role, a temporary first password, lockout after 5 wrong tries, every action in the audit chain |
 | Tunnel, not an open port | Nothing listens on the laptop's network or the router; the tunnel starts by hand (`start= demand`), on the home network only |
 | Stop switch | `sc stop cloudflared` ends all web access at once; visitors get Cloudflare error 1033 and no page of the lab (seen 27 Oct) |
+| The tunnel's door serves the dashboard only (DC-48) | `/dashboard/` and nothing else: the API, its documentation (`/docs`) and RAN Guard's reports answer 404 through the web address and stay on the laptop's own door (8443) |
 | Nginx's door for the tunnel, port 444 (`127.0.0.1:8444`) | Only cloudflared on the laptop connects there, so only there is the visitor's address taken from Cloudflare's `CF-Connecting-IP` header (when it is an address); on 8443 the header is ignored. The login limit, the API's limit and the audit log then count each visitor, not "the laptop" (T-54) |
 | Bots blocked on the domain (Search, Agent, Training; chosen at onboarding, to confirm under *Security* > *Bots*) | Search engines and AI crawlers are asked to stay away; the gate stops them anyway |
 | Accounts | Cloudflare account with two-factor authentication; the domain at Porkbun in the student's name with WHOIS privacy, the domain lock on and automatic renewal off |

@@ -73,7 +73,8 @@ Then open:
 - https://127.0.0.1:8443/docs  → interactive API documentation
 - https://127.0.0.1:8443/dashboard/  → the dashboard (sign in with your lab account)
 - https://lab.ranguard.tech/dashboard/ → the same dashboard from the web, for invited e-mails only, while the
-  Cloudflare tunnel runs (docs/handover/web_access.md)
+  Cloudflare tunnel runs (docs/handover/web_access.md). Only the dashboard: the API and `/docs` answer there with
+  404 and stay on this laptop (DC-48)
 
 Stop with `Ctrl + C`, or `docker compose down` from another terminal.
 

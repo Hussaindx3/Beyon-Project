@@ -226,17 +226,43 @@ def real_nginx(tmp_path):
     running.stop()
 
 
-def test_nginx_passes_on_the_visitor_address_and_counts_logins_per_visitor(real_nginx):
+def test_nginx_passes_on_the_visitor_address_and_limits_logins(real_nginx):
     lab, door, ask = real_nginx.lab, real_nginx.door, real_nginx.ask
-    ask(lab, **{"CF-Connecting-IP": "203.0.113.9"})                           # forged on the laptop's door: ignored
-    ask(door, **{"CF-Connecting-IP": "203.0.113.9", "X-Forwarded-For": "9.9.9.9"})
-    ask(door, **{"CF-Connecting-IP": "2001:db8::7"})
-    ask(door, **{"CF-Connecting-IP": "1.2.3.4, evil"})                        # not an address: ignored
+    ask(lab, "/dashboard/", **{"CF-Connecting-IP": "203.0.113.9"})            # forged on the laptop's door: ignored
+    ask(door, "/dashboard/", **{"CF-Connecting-IP": "203.0.113.9", "X-Forwarded-For": "9.9.9.9"})
+    ask(door, "/dashboard/", **{"CF-Connecting-IP": "2001:db8::7"})
+    ask(door, "/dashboard/", **{"CF-Connecting-IP": "1.2.3.4, evil"})         # not an address: ignored
     assert real_nginx.seen == ["127.0.0.1", "203.0.113.9", "2001:db8::7", "127.0.0.1"]
     assert ask(door, "/dashboard")[:2] == (301, "/dashboard/")                # no host, no port
-    first = [ask(door, "/auth/login", "POST", **{"CF-Connecting-IP": "203.0.113.9"})[0] for _ in range(8)]
+    first = [ask(lab, "/auth/login", "POST")[0] for _ in range(8)]
     assert first[:6] == [200] * 6 and first[-1] == 429                        # 1 + a burst of 5, then refused
-    assert ask(door, "/auth/login", "POST", **{"CF-Connecting-IP": "198.51.100.4"})[0] == 200   # someone else
+
+
+def test_the_tunnel_door_serves_the_dashboard_only(real_nginx):
+    """DC-48 (29 Oct, before the gate opened to any e-mail): a web visitor reaches the dashboard and nothing else. The
+    API, its interactive documentation and RAN Guard's reports stay on the laptop's own door."""
+    lab, door, ask = real_nginx.lab, real_nginx.door, real_nginx.ask
+    for path in ("/docs", "/openapi.json", "/health", "/admin/users", "/audit/events", "/guard/reports",
+                 "/dashboard/../docs", "/dashboard/%2e%2e/docs", "/dashboardx", "/favicon.ico"):
+        assert ask(door, path)[0] == 404, path
+    assert ask(door, "/auth/login", "POST")[0] == 404 and ask(door, "/guard/reports", "POST")[0] == 404
+    assert real_nginx.seen == []                                              # none of them reached the lab
+    assert ask(door, "/")[:2] == (301, "/dashboard/")                         # the bare address: to the dashboard
+    for path in ("/dashboard/", "/dashboard/_stcore/health", "/dashboard/static/app.js"):
+        assert ask(door, path)[0] == 200, path
+    for path in ("/docs", "/openapi.json", "/health", "/"):                   # the laptop keeps every door
+        assert ask(lab, path)[0] == 200, path
+
+
+def test_the_tunnel_door_rule_is_checked_before_any_location():
+    door_map = NGINX.split('map "$server_port|$uri" $tunnel_door {', 1)[1].split("\n}", 1)[0]
+    rules = [line.split() for line in door_map.strip().splitlines()]
+    assert rules == [['"~^444\\|/dashboard(/.*)?$"', "0;"], ['"~^444\\|/$"', "2;"], ['"~^444\\|"', "1;"],
+                     ["default", "0;"]]
+    server = NGINX.split("listen 444 ssl;", 1)[1].split("\n    location", 1)[0]          # before the first location
+    assert "if ($tunnel_door = 1) {\n        return 404;" in server
+    assert "if ($tunnel_door = 2) {\n        return 301 /dashboard/;" in server
+    assert "return 404 '{\"detail\":\"Not Found\"}'" in NGINX                       # the API's own answer
 
 
 def test_nginx_gives_each_browser_one_random_identifier_for_the_dashboard(real_nginx):
