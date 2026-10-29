@@ -90,6 +90,15 @@ def test_missing_sites_are_found_only_in_a_full_export():
     assert found({"sites": trusted["sites"][:2]}, trusted, "AN-05") == []      # a partial upload says nothing
 
 
+def test_an_upload_of_half_the_trusted_sites_is_not_a_full_export():
+    """26 Oct: the lab's trusted data holds two datasets; an upload of one of them (exactly half) reported every
+    site of the other as missing, 997 findings. A full export holds at least 90% of the trusted sites."""
+    trusted = {"sites": [site(f"BH-CAP-{i:04d}") for i in range(1, 21)]}
+    assert found({"sites": trusted["sites"][:10]}, trusted, "AN-05") == []      # half: one dataset of two
+    assert found({"sites": trusted["sites"][:17]}, trusted, "AN-05") == []      # 85%: partial, says nothing
+    assert len(found({"sites": trusted["sites"][:18]}, trusted, "AN-05")) == 2  # 90%: a full export, 2 missing
+
+
 def test_capacity_jump_and_sector_overlap():
     link = {"link_id": "TX-1", "site_id": "BH-CAP-0001", "capacity_mbps": "1000"}
     assert found({"transmission": [{**link, "capacity_mbps": "10000"}]}, {"transmission": [link]}, "AN-06")

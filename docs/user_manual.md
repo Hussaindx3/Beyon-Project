@@ -254,7 +254,7 @@ upload is published, its workflow is over: a step that was not done before is sh
 | Button | Takes | What it does |
 |---|---|---|
 | **Quick check** | Seconds | Only the rules that block publication, with the approved corrections applied: how many records would be published and held back **if you published now**, by table and why. Nothing is stored |
-| **Deep check** | Longer | Every rule (a stored run, with the approved corrections if there are any), then anomalies against the trusted data, then the quality score; the steps are shown as they run, then one summary |
+| **Deep check** | Longer | Every rule (a stored run, with the approved corrections if there are any, the same for an engineer and an analyst), then anomalies against the trusted data, then the quality score; the steps are shown as they run, then one summary, and the run list below opens on the new run |
 
 The single steps (check, check again with the corrections, look for anomalies) are under *One step at a time*.
 Publishing still needs a corrected run that is up to date: a quick check is only an answer, never a run.

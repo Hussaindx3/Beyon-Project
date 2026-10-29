@@ -79,7 +79,7 @@ def test_rows_with_serious_problems_lower_the_score():
         row[7] = None                                    # ten sites without a latitude (High)
     quality = analysed(rows)["quality"]
     parts = {p["name"]: p["value"] for p in quality["parts"]}
-    assert parts["validity"] == pytest.approx(66.7, abs=0.1) and quality["score"] < 90
+    assert parts["validity"] == 66.6 and quality["score"] < 90                 # 2/3, cut down: never rounded up
 
 
 def test_a_sheet_with_a_high_problem_is_never_good():

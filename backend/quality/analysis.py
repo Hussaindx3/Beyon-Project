@@ -20,6 +20,7 @@ import statistics
 from collections import Counter
 from datetime import date, datetime
 
+from quality.score import floor_to
 from quality.sheets import clean, number, text
 
 TOP_VALUES = 5            # most frequent values listed per column
@@ -168,11 +169,12 @@ def repeated_identifiers(columns: list, rows: list, row_numbers: list) -> list:
 def score(parts: dict, high_problems: int) -> dict:
     """The weighted score and its grade. A sheet with a High problem is never Good, however few rows it
     touches: one wrong coordinate or a live formula is enough to stop it going on."""
-    total = round(100 * sum(SCORE_WEIGHTS[k] * parts[k] for k in SCORE_WEIGHTS), 1)
+    total = floor_to(100 * sum(SCORE_WEIGHTS[k] * parts[k] for k in SCORE_WEIGHTS), 1,
+                     perfect=all(parts[k] >= 1 for k in SCORE_WEIGHTS))      # never rounded up to 100 (score.py)
     grade = next(label for floor, label in GRADES if total >= floor)
     capped = grade == "Good" and high_problems > 0
     return {"score": total, "grade": "Fair" if capped else grade, "capped": capped,
-            "parts": [{"name": k, "weight": SCORE_WEIGHTS[k], "value": round(100 * parts[k], 1)}
+            "parts": [{"name": k, "weight": SCORE_WEIGHTS[k], "value": floor_to(100 * parts[k], 1, parts[k] >= 1)}
                       for k in SCORE_WEIGHTS]}
 
 

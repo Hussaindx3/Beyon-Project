@@ -2,6 +2,7 @@
 from the quality dimensions, clean records by table, clean sites by region, and the score over time."""
 import pytest
 
+from dashboard import logic
 from quality import score
 from tests.test_auth import bearer, client, db  # noqa: F401  (shared fixtures)
 from tests.test_corrections import dataset, decide, issues, lab, propose  # noqa: F401
@@ -32,6 +33,18 @@ def test_a_high_issue_keeps_the_grade_below_good_and_an_empty_upload_is_clean():
     assert score.run_score(1000, [("sites", "S1", "Validity", "High")])["capped"] is True
     assert [score.grade(s, 0)[0] for s in (90, 89.9, 75, 74.9)] == ["Good", "Fair", "Fair", "Poor"]
     assert score.run_score(0, [])["score"] == 100.0 and score.clean_pct(5, 0) == 100.0
+
+
+def test_a_score_or_share_with_any_issue_never_reads_100():
+    """28 Oct, before the UAT: one issue in 3,000 records scored 99.96, shown as "100.0" beside the grade Fair."""
+    one_high = score.run_score(3000, [("sites", "S1", "Validity", "High")])
+    assert (one_high["score"], one_high["grade"], one_high["capped"]) == (99.9, "Fair", True)
+    assert score.clean_pct(1, 100_000) == 99.99 and score.clean_pct(0, 100_000) == 100.0
+    assert score.clean_pct(1, 3) == 66.66                                      # cut down, not rounded up
+    assert score.floor_to(99.99999999, 1, perfect=False) == 99.9
+    assert score.floor_to(42.0, 1, perfect=True) == 100.0                      # only a perfect one reads 100
+    assert [logic.score_text(s, d) for s, d in ((99.96, 1), (99.6, 0), (100.0, 1), (100.0, 0), (68.0, 0))] == \
+        ["99.9", "99", "100.0", "100", "68"]
 
 
 def test_an_issue_is_placed_in_the_region_of_its_site_through_the_uploads_own_links():

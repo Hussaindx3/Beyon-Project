@@ -4,6 +4,7 @@ Which pages a user sees follows the permissions the API reports for them; this i
 only about not showing empty pages. The API itself refuses anything the role may
 not read, so hiding a page is never the protection.
 """
+import math
 import re
 from collections import Counter
 from datetime import datetime, timedelta, timezone
@@ -111,6 +112,15 @@ def history_rows(quality: dict) -> list:
     return rows
 
 
+def score_text(score: float, decimals: int = 0) -> str:
+    """The number in the score ring, cut down rather than rounded up: only 100 reads 100 (a sheet's 99.9 was
+    shown as "100" beside the grade Fair; 28 Oct, before the UAT)."""
+    if score >= 100:
+        return f"{100:.{decimals}f}"
+    step = 10 ** decimals
+    return f"{min(math.floor(score * step + 1e-6) / step, 100 - 1 / step):.{decimals}f}"
+
+
 def score_floor(rows: list) -> int:
     """Where the score axis starts: just under the lowest score, so small changes near 100 can be seen."""
     lowest = min((r["score"] for r in rows), default=100.0)
@@ -141,14 +151,18 @@ def hold_reasons(quick: dict) -> list:
     return sorted(rows, key=lambda r: (-r["records"], r["reason"]))
 
 
-def deep_check(api, batch_id: int, corrected: bool, step=lambda text: None) -> dict:
+def deep_check(api, batch_id: int, step=lambda text: None) -> dict:
     """Every rule (a stored run, with the approved corrections applied when there are any), then anomalies against
     the trusted data, then the run's quality score: three steps, each the API's own, as the user. `step` is told
-    what is being done, so the page can show the progress."""
-    step("Checking every rule" + (" with the approved corrections applied…" if corrected else "…"))
-    run = api.post("/validation/runs", {"batch_id": batch_id, "apply_corrections": corrected},
+    what is being done, so the page can show the progress.
+    Whether there are approved corrections is the API's to say ("if_any"), not the page's: an Analyst's list of
+    corrections holds only their own, so the page once ran an Analyst's deep check without them (F-32, DC-46)."""
+    step("Checking every rule, with the approved corrections when there are any…")
+    run = api.post("/validation/runs", {"batch_id": batch_id, "apply_corrections": "if_any"},
                    timeout=DEEP_TIMEOUT_SECONDS)
-    step(f"Run {run['run_id']}: {run['issue_count']:,} issues. Comparing the upload with the trusted data…")
+    used = (f"with {_count(run['corrections_applied'], 'approved correction', 'approved corrections')}"
+            if run["kind"] == "corrected" else "as uploaded: no approved correction")
+    step(f"Run {run['run_id']} ({used}): {run['issue_count']:,} issues. Comparing the upload with the trusted data…")
     anomalies = api.post("/anomalies/runs", {"batch_id": batch_id}, timeout=DEEP_TIMEOUT_SECONDS)
     step(f"Anomaly run {anomalies['run_id']}: {anomalies['anomaly_count']:,} findings. Scoring the check…")
     quality = api.get(f"/validation/runs/{run['run_id']}/quality")

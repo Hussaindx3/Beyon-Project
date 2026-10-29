@@ -7,7 +7,9 @@ every result can be traced to the exact rules that produced it.
 
 With "apply_corrections": true, the approved corrections for the batch are laid
 over the raw data first (staging itself never changes), so the run shows what
-is left after cleaning: the "after" figures for EM-01 to EM-03.
+is left after cleaning: the "after" figures for EM-01 to EM-03. With "if_any"
+(the dashboard's Deep check), the API itself decides: corrected when the batch
+has approved corrections, raw when it has none, whoever asks (DC-46).
 
 Runs are append-only for the API (INSERT and SELECT only). Issues can later
 change only their status, through the correction workflow.
@@ -47,7 +49,9 @@ logger = logging.getLogger("ran_api")
 class RunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     batch_id: int = Field(gt=0, le=MAX_ID)
-    apply_corrections: bool = Field(False, description="Check the data with its approved corrections applied")
+    apply_corrections: bool | Literal["if_any"] = Field(
+        False, description='true: check the data with its approved corrections applied. "if_any": with them only when '
+                           'the batch has some, decided here, the same for every role (the Deep check; DC-46)')
 
 
 class RunSummary(BaseModel):
@@ -253,16 +257,19 @@ def start_run(body: RunRequest, current: AuthContext = Depends(require("validati
         logger.exception("Rule catalogue could not be loaded")          # details in the server log only
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Rule catalogue unavailable")
 
-    tables, applied = read_batch(conn, body.batch_id), 0
-    if body.apply_corrections:
-        tables, applied = apply_corrections(tables, approved_corrections(conn, body.batch_id))
+    tables, applied, corrected = read_batch(conn, body.batch_id), 0, False
+    if body.apply_corrections:                       # true, or "if_any": an Analyst sees only their own requests
+        approved = approved_corrections(conn, body.batch_id)
+        corrected = body.apply_corrections is True or bool(approved)
+        if corrected:
+            tables, applied = apply_corrections(tables, approved)
     as_of = datetime.now(timezone.utc).date()
     issues = validate(tables, catalogue, as_of)
 
     run_id = conn.execute(insert(validation_run).values(
         batch_id=body.batch_id, started_by=current.username, as_of=as_of,
         catalogue_version=catalogue.version, catalogue_sha256=catalogue.sha256, issue_count=len(issues),
-        kind="corrected" if body.apply_corrections else "raw", corrections_applied=applied,
+        kind="corrected" if corrected else "raw", corrections_applied=applied,
     ).returning(validation_run.c.run_id)).scalar_one()
     if issues:
         conn.execute(insert(validation_issue), [{
@@ -272,7 +279,7 @@ def start_run(body: RunRequest, current: AuthContext = Depends(require("validati
         } for i in issues])
     conn.commit()
     security_log.info("validation_run run=%s batch=%s kind=%s corrections=%s username=%s issues=%s catalogue=%s",
-                      run_id, body.batch_id, "corrected" if body.apply_corrections else "raw", applied,
+                      run_id, body.batch_id, "corrected" if corrected else "raw", applied,
                       current.username, len(issues), catalogue.sha256[:12])
     return _summary(conn, _get_run(conn, run_id))
 
