@@ -57,7 +57,11 @@ detectors:
     kind: records_missing
     score: 70
     params:
-      full_export_min_share: 0.5   # only for uploads that look like a full export
+      # Only for an upload that holds at least 90% of the trusted sites, as a month's full export does (a few
+      # sites come and go each month). At 0.5, an upload of one of the lab's two datasets (exactly half of the
+      # trusted sites) reported the other 994 sites as missing: 997 findings on 26 Oct. An export cut short by
+      # more than 10% now counts as a partial upload, so no site is reported missing by this rule.
+      full_export_min_share: 0.9
     action: Check whether the site was deleted on purpose; trusted records are never removed silently
 
   - id: AN-06

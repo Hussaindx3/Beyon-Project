@@ -1,5 +1,7 @@
 """Two ways to check an upload (DC-39): a quick check (POST /validation/quick-check: only the rules that block
 publication, nothing stored, the quality gate's answer) and a deep check (every rule, anomalies, the score)."""
+from pathlib import Path
+
 import pytest
 from sqlalchemy import func, select
 
@@ -68,13 +70,42 @@ def test_a_deep_check_runs_every_rule_then_anomalies_then_scores_through_the_api
     from tests.test_dashboard import signed_in
     from dashboard.client import NotAllowed
     said = []
-    summary = logic.deep_check(signed_in(db, "eng1"), lab["batch_id"], corrected=False, step=said.append)
+    summary = logic.deep_check(signed_in(db, "eng1"), lab["batch_id"], step=said.append)
     assert summary["run"]["kind"] == "raw" and summary["run"]["issue_count"] == lab["run"]["issue_count"]
     assert summary["anomalies"]["batch_id"] == lab["batch_id"]
     assert summary["quality"]["run_id"] == summary["run"]["run_id"] and summary["quality"]["grade"]
-    assert said[0] == "Checking every rule…" and said[-1].startswith("Score ")
+    assert said[0] == "Checking every rule, with the approved corrections when there are any…"
+    assert "(as uploaded: no approved correction)" in said[1] and said[-1].startswith("Score ")
     with pytest.raises(NotAllowed):
-        logic.deep_check(signed_in(db, "auditor1"), lab["batch_id"], corrected=False)   # the API decides
+        logic.deep_check(signed_in(db, "auditor1"), lab["batch_id"])                    # the API decides
+
+
+def test_a_deep_check_applies_the_approved_corrections_whoever_runs_it(client, db, people, lab):
+    """29 Oct, the rehearsal before the UAT (F-32): an Analyst's deep check of upload 68 gave 15 issues where an
+    Engineer's gave 14. The page decided from its list of corrections, and an Analyst's list holds only their own,
+    so it ran without the one approved correction. Now the API decides ("if_any"), the same for every role."""
+    from tests.test_dashboard import signed_in
+    analyst = signed_in(db, "analyst1")
+    assert logic.deep_check(analyst, lab["batch_id"])["run"]["kind"] == "raw"          # none approved yet
+    coordinates = issues(client, lab, "VR-02")[0]                                    # a position outside Bahrain
+    proposed = propose(client, lab, "eng1", table="sites", record_id=coordinates["record_id"], action="update",
+                       field="latitude", proposed_value="26.200000", issue_id=coordinates["issue_id"])
+    assert decide(client, lab, "eng2", proposed.json()["request_id"]).status_code == 200
+    assert analyst.get("/corrections", batch_id=lab["batch_id"], limit=100) == []    # not the Analyst's own
+    said = []
+    by_analyst = logic.deep_check(analyst, lab["batch_id"], step=said.append)["run"]
+    by_engineer = logic.deep_check(signed_in(db, "eng1"), lab["batch_id"])["run"]
+    for run in (by_analyst, by_engineer):
+        assert (run["kind"], run["corrections_applied"]) == ("corrected", 1)
+    assert by_analyst["issue_count"] == by_engineer["issue_count"] < lab["run"]["issue_count"]
+    assert "(with 1 approved correction)" in said[1]
+
+
+def test_a_run_asks_for_the_corrections_in_one_of_three_ways_only(client, lab):
+    for wrong in ("yes please", "IF_ANY", 2, None):
+        response = client.post("/validation/runs", json={"batch_id": lab["batch_id"], "apply_corrections": wrong},
+                               headers=lab["tokens"]["eng1"])
+        assert response.status_code == 422, wrong
 
 
 # --------------------------------------------------------------------------- on the page
@@ -119,6 +150,48 @@ def test_the_quick_check_answer_is_shown_for_its_upload_only():
     page.session_state["quick-check"] = (8, QUICK)                          # an answer about another upload
     page.run()
     assert "Would be published" not in {m.label for m in page.metric}
+
+
+def test_after_a_deep_check_the_run_list_is_set_to_the_new_run():
+    """29 Oct (F-31): the page removed the run list's choice so that it would open on the new run. The page did use
+    the new run, but the browser kept showing the old run's name, and sent it back at the next click: an engineer
+    selected an issue of the new run and was shown one of the old. Setting the choice updates the browser too
+    (seen in Chromium with Streamlit 1.66). AppTest has no browser, so the source is checked as well."""
+    testing = pytest.importorskip("streamlit.testing.v1")
+    from tests.test_dashboard_workflow import MonthApi, run
+
+    class DeepApi(MonthApi):
+        def __init__(self, role):
+            super().__init__(role)
+            self.runs = [run(9)]
+
+        def get(self, path, **params):
+            answers = {"/validation/runs": self.runs,
+                       "/validation/runs/10": {**run(10, "corrected", 4, 1), "by_severity": {"Low": 4}},
+                       "/validation/runs/10/quality": {"run_id": 10, "score": 99.9, "grade": "Fair", "high": 0}}
+            if path == "/validation/issues" and params.get("run_id") == 10:
+                return {"total": 0, "items": []}
+            return answers[path] if path in answers else super().get(path, **params)
+
+        def post(self, path, body=None, timeout=None):
+            self.posts.append((path, body))
+            if path == "/validation/runs":
+                self.runs = [run(10, "corrected", 4, 1), *self.runs]
+                return self.runs[0]
+            return {"run_id": 44, "batch_id": 7, "anomaly_count": 0, "sites_high": 0}
+
+    page = testing.AppTest.from_function(month_page, default_timeout=30)
+    fake = page.session_state["api"] = DeepApi("Data Analyst")
+    page.run()
+    assert page.selectbox(key="run-of-7").value == 9
+    page.button(key="deep-7").click().run()
+    assert not page.exception
+    assert fake.posts[0] == ("/validation/runs", {"batch_id": 7, "apply_corrections": "if_any"})
+    assert page.session_state["run-of-7"] == 10 and page.selectbox(key="run-of-7").value == 10
+    page.run()                                                                # the next click
+    assert page.selectbox(key="run-of-7").value == 10
+    code = (Path(__file__).resolve().parent.parent / "frontend" / "dashboard" / "views.py").read_text(encoding="utf-8")
+    assert 'st.session_state.pop(f"run-of-' not in code
 
 
 def test_an_auditor_reads_the_upload_but_is_offered_no_check():

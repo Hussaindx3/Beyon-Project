@@ -7,6 +7,7 @@ of one of the six tables; an issue without a record (a whole-upload issue) count
 how much of the data is clean, not how many rules fired: one site with ten issues lowers it less than ten sites
 with one issue each.
 """
+import math
 from collections import defaultdict
 
 # How much each dimension counts; the weights add up to 1. Completeness and validity first: a missing or impossible
@@ -24,8 +25,20 @@ def grade(score: float, high: int) -> tuple[str, bool]:
     return ("Fair", True) if word == "Good" and high else (word, False)
 
 
+def floor_to(value: float, decimals: int, perfect: bool) -> float:
+    """A share or a score shown without rounding up: only a perfect one reads 100. Rounding made a run with
+    issues read "100.0" beside the grade Fair (99.96 rounded up); now it reads 99.9 (28 Oct, before the UAT)."""
+    if perfect:
+        return 100.0
+    step = 10 ** decimals
+    return min(math.floor(value * step + 1e-6) / step, 100 - 1 / step)
+
+
 def clean_pct(affected: int, total: int) -> float:
-    return round(100.0 * (1 - min(affected, total) / total), 2) if total else 100.0
+    if not total:
+        return 100.0
+    affected = min(affected, total)
+    return floor_to(100.0 * (1 - affected / total), 2, perfect=affected == 0)
 
 
 def run_score(records: int, issues: list) -> dict:
@@ -36,7 +49,7 @@ def run_score(records: int, issues: list) -> dict:
     parts = [{"name": name, "weight": weight, "value": clean_pct(len(affected[name]), records),
               "records_affected": len(affected[name]),
               "issues": sum(1 for _, _, d, _ in issues if d == name)} for name, weight in WEIGHTS.items()]
-    score = round(sum(p["value"] * p["weight"] for p in parts), 1)
+    score = floor_to(sum(p["value"] * p["weight"] for p in parts), 1, perfect=not issues)
     high = sum(1 for *_, severity in issues if severity == "High")
     word, capped = grade(score, high)
     every = set().union(*affected.values()) if affected else set()

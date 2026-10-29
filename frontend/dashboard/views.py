@@ -204,14 +204,15 @@ def risk_chart(data: list, label: str) -> alt.Chart:
 
 def score_chart(score: float, grade: str, decimals: int = 0) -> alt.Chart:
     """The quality score as a ring: the coloured part is the score out of 100, the grade under the number.
-    A run's score is shown with one decimal: 99.6 must not read as 100 next to a "Fair" grade."""
+    A run's score is shown with one decimal, and every score is cut down, never rounded up (logic.score_text):
+    99.6 must not read as 100 next to a "Fair" grade."""
     ring = pd.DataFrame({"part": ["score", "rest"], "value": [score, max(0.0, 100 - score)], "order": [0, 1]})
     arc = alt.Chart(ring).mark_arc(innerRadius=68, outerRadius=88, cornerRadius=4).encode(
         theta=alt.Theta("value:Q", stack=True), order=alt.Order("order:Q"),
         color=alt.Color("part:N", legend=None, scale=alt.Scale(domain=["score", "rest"],
                                                                range=[GRADE_COLOURS.get(grade, SERIES), TRACK])),
         tooltip=alt.value(None))
-    number = alt.Chart(pd.DataFrame({"t": [f"{score:.{decimals}f}"]})).mark_text(
+    number = alt.Chart(pd.DataFrame({"t": [logic.score_text(score, decimals)]})).mark_text(
         fontSize=44 if decimals == 0 else 38, fontWeight=700, color=INK, dy=-8, font=FONT).encode(text="t:N")
     word = alt.Chart(pd.DataFrame({"t": [grade]})).mark_text(
         fontSize=15, fontWeight=600, color=GRADE_COLOURS.get(grade, INK_SECONDARY), dy=26, font=FONT).encode(text="t:N")
@@ -960,7 +961,7 @@ def start_anomaly_run(batch_id: int) -> None:
 QUICK, DEEP = "quick-check", "deep-check"        # the last quick and deep check of this session: (upload, answer)
 
 
-def quick_and_deep(batch_id: int, data: dict) -> None:
+def quick_and_deep(batch_id: int) -> None:
     """Two ways to check an upload (DC-39): quick (seconds, nothing stored) and deep (every rule and anomalies)."""
     row = st.container(horizontal=True, wrap=True, gap="small")
     if row.button("Quick check", type="primary", icon=":material/bolt:", key=f"quick-{batch_id}",
@@ -976,15 +977,16 @@ def quick_and_deep(batch_id: int, data: dict) -> None:
             "Deep check", icon=":material/biotech:", key=f"deep-{batch_id}",
             help="Takes longer: every rule (a stored run, with the approved corrections when there are any), "
                  "anomalies against the trusted data, and the quality score."):
-        corrected = any(c["status"] == "approved" for c in data["corrections"])
         try:
             with st.status(f"Deep check of upload {batch_id}…", expanded=True) as progress:
-                summary = logic.deep_check(api(), batch_id, corrected, step=st.text)
+                summary = logic.deep_check(api(), batch_id, step=st.text)      # the API says if corrections apply
                 progress.update(label=f"Deep check of upload {batch_id}: done", state="complete")
         except ApiError as error:
             return handle(error)
         st.session_state[DEEP] = (batch_id, summary)
-        st.session_state.pop(f"run-of-{batch_id}", None)   # the run list below opens on the new run
+        # The run list below opens on the new run. It is set, not removed: removed, the page used the newest run
+        # while the browser still showed the old one's name, and went back to it at the next click (F-31).
+        st.session_state[f"run-of-{batch_id}"] = summary["run"]["run_id"]
         st.rerun()
     quick = st.session_state.get(QUICK)
     if quick and quick[0] == batch_id:
@@ -1039,7 +1041,7 @@ def one_step_at_a_time(batch_id: int) -> None:
 
 def check_tab(batch_id: int, data: dict) -> None:
     if api().can("validation:run"):
-        quick_and_deep(batch_id, data)
+        quick_and_deep(batch_id)
     if api().can("validation:run") or api().can("anomalies:run"):
         one_step_at_a_time(batch_id)
     if not data["runs"]:
