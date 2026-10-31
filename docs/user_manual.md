@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Husain Abdulla (202204456), Bahrain Polytechnic · CLP at Beyon (Batelco), RAN Radio Back-office |
-| **Version** | 1.1 draft, 25 October 2026 (screenshots; RAN Guard 1.3.1; the browser's *Not secure* in the lab) · 1.0, 25 October 2026 |
+| **Version** | 1.2 draft, 30 October 2026 (RAN Guard in Chrome and Edge, section 10) · 1.1, 25 October 2026 (screenshots; RAN Guard 1.3.1; the browser's *Not secure* in the lab) · 1.0, 25 October 2026 |
 | **For** | Everyone who uses the system: RAN engineers, data analysts, auditors, administrators and interns, and every staff member with RAN Guard on their computer |
 | **Related** | `README.md` (every feature, for the people who run the lab), `docs/handover/runbook.md` (operations) |
 
@@ -307,6 +307,19 @@ opening*, green *Nothing risky found*. A green link is still only one you expect
 the verdict and the reason codes, never the file's name or content. Clean files are never reported.
 
 **Remove it:** Settings > Apps > RAN Guard > Uninstall. Nothing is left behind.
+
+### RAN Guard in Chrome and Edge
+
+RAN Guard also checks **every site before it opens** in Chrome and Edge, with the same link rules. A safe site opens as usual and you see nothing. Otherwise a RAN Guard page appears instead of the site, **before the site is contacted**:
+
+| You see | What to do |
+|---|---|
+| ! **WARNING** (amber) and the reason, such as *not encrypted* or *a link shortener hides the real address* | **Go back**, unless you know and trust the site. **Continue to …** opens it, and that site is not asked again in that tab until you close the browser |
+| ✕ **BLOCKED** (red) | The site cannot be opened from here. **Go back**. If you expected it, tell Information Security |
+
+Your own computer (the lab's dashboard at `https://127.0.0.1:8443`) is never stopped. RAN Guard judges the address on your computer only: it does not read the pages, keep your history or send any address anywhere.
+
+**Install it (lab laptop):** in Chrome open `chrome://extensions` (in Edge `edge://extensions`), turn on **Developer mode**, choose **Load unpacked** and pick the project's `extension` folder. On company computers IT installs it for you.
 
 ## 11. Getting help
 

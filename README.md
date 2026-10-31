@@ -14,6 +14,7 @@ Senior Project (CLP), Bahrain Polytechnic, with Batelco (Beyon).
 backend/      the back end: everything in the API image (api, jobs and migrate services)
 frontend/     the front end: the dashboard (its own image)
 infra/        the HTTPS proxy (Nginx settings)
+extension/    RAN Guard for the browser (Chrome and Edge)
 tools/        developer tools, not in any image
 tests/        automated tests
 docs/         documents and diagrams
@@ -28,6 +29,7 @@ docs/         documents and diagrams
 | `backend/Dockerfile`, `backend/requirements.txt` | Builds the API image (Python 3.12, non-root user) and its pinned packages |
 | `frontend/dashboard/` | Streamlit dashboard (role-based pages that read the API with the user's token), with its own `Dockerfile` |
 | `infra/nginx/` | The HTTPS proxy: the only way into the lab |
+| `extension/` | RAN Guard for the browser: the Chrome and Edge extension that checks every site before it opens |
 | `tools/` | Security scan, evaluation report, site-sheet import and check, database diagrams |
 | `tests/` | Automated tests (pytest) |
 | `docs/` | Design, threat model, data dictionary, evaluation report, security test report, diagrams, back-end walkthrough and work log |
@@ -644,6 +646,16 @@ the Start menu. Design: DC-30; results: `docs/security_test_report.md`, section 
 .venv\Scripts\python -m tools.make_link_samples           # test files in data\samples\links (outside Git)
 .venv\Scripts\python -m guard data\samples\links\remote_template.docx   # RAN Guard on one of them
 ```
+
+## RAN Guard for the browser (Chrome and Edge)
+
+The extension in `extension/` checks the address of every site before it opens, with the same link rules (DC-49): a site on the block list is BLOCKED, one with a reason to doubt it (http, an IP address, a look-alike name, `@` before the name, a shortener, an unusual port) gets a WARNING page with *Go back* or *Continue*, anything else opens with nothing shown. The browser applies its rules before the page's request leaves the computer; the extension reads no page, keeps no history and sends no address anywhere. Install it on the lab laptop: `chrome://extensions` or `edge://extensions` > *Developer mode* > *Load unpacked* > the `extension` folder.
+
+```powershell
+.venv\Scripts\python -m tools.build_extension     # after changing link_blocklist.txt or links.py: rewrites extension\rules.js
+```
+
+Then press the extension's reload button in `chrome://extensions`.
 
 ## Machine learning beside the rules
 
