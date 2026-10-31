@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RAN Guard: check this site</title>
+  <link rel="stylesheet" href="warning.css">
+</head>
+<body>
+  <main class="card" id="card">
+    <header class="brand"><img src="icons/icon48.png" alt="" width="28" height="28"><span>RAN Guard</span></header>
+    <p class="badge" id="badge">Checking</p>
+    <h1 id="title">Checking this site…</h1>
+    <p class="lead" id="lead"></p>
+    <dl class="facts">
+      <dt>Site</dt><dd id="host">-</dd>
+      <dt>Address</dt><dd id="address" class="address">-</dd>
+    </dl>
+    <h2>Why</h2>
+    <ul id="reasons"></ul>
+    <div class="actions">
+      <button id="back" class="primary" type="button">Go back</button>
+      <button id="continue" class="quiet" type="button" hidden>Continue to this site</button>
+    </div>
+    <p class="note">RAN Guard judged the address on this computer only: it was not sent anywhere, and the site was
+      not opened. If you think this is wrong, tell Information Security.</p>
+  </main>
+  <script type="module" src="warning.js"></script>
+</body>
+</html>

@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Part of** | D12 Handover package (`docs/handover/README.md`) |
-| **Version** | 1.4 draft, 28 October 2026 (web access through Cloudflare for invited e-mails, section 13) · 1.3, 25 October 2026 (access for invited devices through the private tailnet, section 12) · 1.2, 25 October 2026 (the backup and restore drill, section 7; F-22 and F-23) · 1.1, 25 October 2026 (RAN Guard on the staff computers, the network checks, the link block list) · 1.0, 13 October 2026 |
+| **Version** | 1.5 draft, 30 October 2026 (RAN Guard for the browser, section 9; the block list rebuilt into it, section 10) · 1.4, 28 October 2026 (web access through Cloudflare for invited e-mails, section 13) · 1.3, 25 October 2026 (access for invited devices through the private tailnet, section 12) · 1.2, 25 October 2026 (the backup and restore drill, section 7; F-22 and F-23) · 1.1, 25 October 2026 (RAN Guard on the staff computers, the network checks, the link block list) · 1.0, 13 October 2026 |
 | **For** | Whoever runs the lab: start it, keep it healthy, back it up and react when a check fails |
 
 The README explains every feature step by step; this runbook is the short operational view. Commands
@@ -194,6 +194,8 @@ In a company: install it per machine through the software distribution, sign `RA
 company's code-signing certificate, and turn it on for Office, PDF and ZIP files by policy
 (`security_test_report.md`, recommendation 7).
 
+**RAN Guard for the browser** (`extension/`, DC-49): on the lab laptop it is loaded by hand (*Load unpacked* in `chrome://extensions` and `edge://extensions`). On company computers it would be installed by IT through the browsers' policy (*ExtensionInstallForcelist*), after Information Security approves it, so a person cannot remove or switch it off (planned, not done). After a change to the extension's files, press its reload button.
+
 ## 10. Network checks and the link block list
 
 * **Only the lab's own address** (`127.0.0.1`) is ever scanned, captured or tested. A company network is
@@ -205,7 +207,8 @@ company's code-signing certificate, and turn it on for Office, PDF and ZIP files
   again by hand (a second import adds nothing). The lab's own rules are `infra/suricata/ran-lab.rules`.
 * **Link block list:** `backend/quality/link_blocklist.txt`, one name per line, its subdomains blocked too. Add
   names from the phishing reports through a pull request (a change is reviewed and versioned like code); the
-  API and RAN Guard read it, so rebuild both after a change.
+  API and RAN Guard read it, so rebuild both after a change, and run `python -m tools.build_extension` so the
+  browser extension gets it too (then reload the extension).
 
 ## 11. When something goes wrong
 
