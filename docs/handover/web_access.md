@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Part of** | D12 Handover package (`docs/handover/README.md`) |
-| **Version** | 1.2 draft, 29 October 2026 (the tunnel's door serves the dashboard only, DC-48) · 1.1, 28 October 2026 (the route moved to the tunnel's own door, port 8444, and tried on the laptop, TC-43) · 1.0, 28 October 2026 (set-up and first tests of 27 October recorded) |
+| **Version** | 1.3 draft, 31 October 2026 (RAN Guard on testers' own computers, section 8, DC-50) · 1.2, 29 October 2026 (the tunnel's door serves the dashboard only, DC-48) · 1.1, 28 October 2026 (the route moved to the tunnel's own door, port 8444, and tried on the laptop, TC-43) · 1.0, 28 October 2026 (set-up and first tests of 27 October recorded) |
 | **For** | The lab's Admin (the student), and the people he invites |
 | **Approval** | The written approval of Information Security covers Tailscale only (`remote_access.md`). Web access was asked for on 28 October 2026 (one-page request: what, who, until 31 December 2026, the controls below); date, approved by and conditions to be recorded here. Until then, only the student's own e-mails are on the list. The approval itself is not kept in the repository |
 
@@ -34,7 +34,7 @@ browser ──HTTPS──► Cloudflare Access: lab.ranguard.tech
 | The lab's own sign-in behind it | A second, independent lock: a personal account, the least role, a temporary first password, lockout after 5 wrong tries, every action in the audit chain |
 | Tunnel, not an open port | Nothing listens on the laptop's network or the router; the tunnel starts by hand (`start= demand`), on the home network only |
 | Stop switch | `sc stop cloudflared` ends all web access at once; visitors get Cloudflare error 1033 and no page of the lab (seen 27 Oct) |
-| The tunnel's door serves the dashboard only (DC-48) | `/dashboard/` and nothing else: the API, its documentation (`/docs`) and RAN Guard's reports answer 404 through the web address and stay on the laptop's own door (8443) |
+| The tunnel's door serves the dashboard only (DC-48), and RAN Guard's reports (DC-50) | `/dashboard/` and `/guard/reports`, nothing else: the rest of the API and its documentation (`/docs`) answer 404 through the web address and stay on the laptop's own door (8443) |
 | Nginx's door for the tunnel, port 444 (`127.0.0.1:8444`) | Only cloudflared on the laptop connects there, so only there is the visitor's address taken from Cloudflare's `CF-Connecting-IP` header (when it is an address); on 8443 the header is ignored. The login limit, the API's limit and the audit log then count each visitor, not "the laptop" (T-54) |
 | Bots blocked on the domain (Search, Agent, Training; chosen at onboarding, to confirm under *Security* > *Bots*) | Search engines and AI crawlers are asked to stay away; the gate stops them anyway |
 | Accounts | Cloudflare account with two-factor authentication; the domain at Porkbun in the student's name with WHOIS privacy, the domain lock on and automatic renewal off |
@@ -115,3 +115,35 @@ a second check behind the gate).
 * `Everyone`, or *Emails ending in* a public domain (such as `@gmail.com`), in a policy.
 * The tunnel's token, a code or a password in a screenshot, a chat, an e-mail or a file.
 * A Docker port on anything but `127.0.0.1`.
+
+## 8. RAN Guard on a tester's own computer (DC-50)
+
+Testers outside the company may install RAN Guard 1.4.0 and the browser extension on **their own** computers, with
+their consent. Company computers only with the written approval of IT and Information Security. Their reports reach
+*Blocked files* while the tunnel runs; meanwhile they wait on the computer.
+
+**Once, in Cloudflare (Zero Trust):**
+
+1. *Access controls* > *Service credentials* > *Service Tokens* > *Create Service Token*: name `ran-guard-reports`,
+   duration until the end of the pilot. Cloudflare shows the two lines `CF-Access-Client-Id: ...` and
+   `CF-Access-Client-Secret: ...` **once**: paste them into `secrets\cloudflare_access.txt` on the laptop (outside
+   Git), never into a chat, an e-mail or a screenshot.
+2. *Access controls* > *Applications* > *Add an application* > *Self-hosted*: name `RAN Guard reports`, domain
+   `lab.ranguard.tech`, path `guard/reports`; a policy `RAN Guard computers` with action **Service Auth**, Include
+   *Service Token* `ran-guard-reports`. Its path is more specific than the dashboard's application, so only the
+   service token opens it.
+
+**For each computer (5 minutes):**
+
+1. On the laptop: `.venv\Scripts\python -m tools.enrol_device <computer-name>`; note the token ID it prints.
+2. On a USB stick: `RAN-Guard-Setup-1.4.0.exe`, the `extension` folder, `data\devices\<computer-name>.token` and
+   `secrets\cloudflare_access.txt`.
+3. At that computer, in person: install RAN Guard; load the extension (*Load unpacked*); then
+   `"%LOCALAPPDATA%\Programs\RAN Guard\RAN Guard.exe" --connect https://lab.ranguard.tech <computer-name>.token
+   system cloudflare_access.txt`.
+4. Delete the two files on that computer, on the USB stick, and the token file on the laptop.
+
+**Ending it:** one computer: `tools.enrol_device --revoke <token-id>`; every computer at once: delete the service
+token `ran-guard-reports` in Cloudflare. **If reports do not arrive** while the tunnel runs: `guard.log` on that
+computer says `waiting=`; check the application's path and policy, and that *Security* > *Bots* > *Bot Fight Mode*
+is not stopping RAN Guard (it names itself `RAN-Guard/1.4.0`).

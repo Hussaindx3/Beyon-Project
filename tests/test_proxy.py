@@ -238,15 +238,19 @@ def test_nginx_passes_on_the_visitor_address_and_limits_logins(real_nginx):
     assert first[:6] == [200] * 6 and first[-1] == 429                        # 1 + a burst of 5, then refused
 
 
-def test_the_tunnel_door_serves_the_dashboard_only(real_nginx):
+def test_the_tunnel_door_serves_the_dashboard_and_ran_guard_reports_only(real_nginx):
     """DC-48 (29 Oct, before the gate opened to any e-mail): a web visitor reaches the dashboard and nothing else. The
-    API, its interactive documentation and RAN Guard's reports stay on the laptop's own door."""
+    API and its interactive documentation stay on the laptop's own door. DC-50 (31 Oct): RAN Guard's reports from
+    testers' computers come in too, on their one path (Cloudflare's service token, then the device token)."""
     lab, door, ask = real_nginx.lab, real_nginx.door, real_nginx.ask
-    for path in ("/docs", "/openapi.json", "/health", "/admin/users", "/audit/events", "/guard/reports",
-                 "/dashboard/../docs", "/dashboard/%2e%2e/docs", "/dashboardx", "/favicon.ico"):
+    for path in ("/docs", "/openapi.json", "/health", "/admin/users", "/audit/events", "/guard/devices",
+                 "/guard/reports/x", "/guard/reportsx", "/guard/../docs", "/dashboard/../docs",
+                 "/dashboard/%2e%2e/docs", "/dashboardx", "/favicon.ico"):
         assert ask(door, path)[0] == 404, path
-    assert ask(door, "/auth/login", "POST")[0] == 404 and ask(door, "/guard/reports", "POST")[0] == 404
+    assert ask(door, "/auth/login", "POST")[0] == 404 and ask(door, "/guard/devices", "POST")[0] == 404
     assert real_nginx.seen == []                                              # none of them reached the lab
+    assert ask(door, "/guard/reports", "POST")[0] == 200 and len(real_nginx.seen) == 1     # RAN Guard's reports
+    real_nginx.seen.clear()
     assert ask(door, "/")[:2] == (301, "/dashboard/")                         # the bare address: to the dashboard
     for path in ("/dashboard/", "/dashboard/_stcore/health", "/dashboard/static/app.js"):
         assert ask(door, path)[0] == 200, path
@@ -257,8 +261,8 @@ def test_the_tunnel_door_serves_the_dashboard_only(real_nginx):
 def test_the_tunnel_door_rule_is_checked_before_any_location():
     door_map = NGINX.split('map "$server_port|$uri" $tunnel_door {', 1)[1].split("\n}", 1)[0]
     rules = [line.split() for line in door_map.strip().splitlines()]
-    assert rules == [['"~^444\\|/dashboard(/.*)?$"', "0;"], ['"~^444\\|/$"', "2;"], ['"~^444\\|"', "1;"],
-                     ["default", "0;"]]
+    assert rules == [['"~^444\\|/dashboard(/.*)?$"', "0;"], ['"~^444\\|/guard/reports$"', "0;"],
+                     ['"~^444\\|/$"', "2;"], ['"~^444\\|"', "1;"], ["default", "0;"]]
     server = NGINX.split("listen 444 ssl;", 1)[1].split("\n    location", 1)[0]          # before the first location
     assert "if ($tunnel_door = 1) {\n        return 404;" in server
     assert "if ($tunnel_door = 2) {\n        return 301 /dashboard/;" in server

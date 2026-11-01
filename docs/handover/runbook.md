@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Part of** | D12 Handover package (`docs/handover/README.md`) |
-| **Version** | 1.5 draft, 30 October 2026 (RAN Guard for the browser, section 9; the block list rebuilt into it, section 10) · 1.4, 28 October 2026 (web access through Cloudflare for invited e-mails, section 13) · 1.3, 25 October 2026 (access for invited devices through the private tailnet, section 12) · 1.2, 25 October 2026 (the backup and restore drill, section 7; F-22 and F-23) · 1.1, 25 October 2026 (RAN Guard on the staff computers, the network checks, the link block list) · 1.0, 13 October 2026 |
+| **Version** | 1.6 draft, 31 October 2026 (RAN Guard 1.4.0 on testers' own computers through the web address, section 9) · 1.5, 30 October 2026 (RAN Guard for the browser, section 9; the block list rebuilt into it, section 10) · 1.4, 28 October 2026 (web access through Cloudflare for invited e-mails, section 13) · 1.3, 25 October 2026 (access for invited devices through the private tailnet, section 12) · 1.2, 25 October 2026 (the backup and restore drill, section 7; F-22 and F-23) · 1.1, 25 October 2026 (RAN Guard on the staff computers, the network checks, the link block list) · 1.0, 13 October 2026 |
 | **For** | Whoever runs the lab: start it, keep it healthy, back it up and react when a check fails |
 
 The README explains every feature step by step; this runbook is the short operational view. Commands
@@ -184,7 +184,7 @@ depends on (a key is added with `--add-key NAME` only when the README says so).
 |---|---|
 | Build the installer | `packaging\build_installer.bat` (needs Inno Setup): `build\installer\RAN-Guard-Setup-<version>.exe` |
 | Install or update | Run the installer as the user (no administrator rights); a newer version installs over the old one |
-| Connect a computer | Admin, on the laptop: `.venv\Scripts\python -m tools.enrol_device <computer-name>` writes its device token to `data\devices\` (or `POST /guard/devices`); on the computer `"RAN Guard.exe" --connect https://<server>:8443 <token file> <certificate file>`, then delete the token file |
+| Connect a computer | Admin, on the laptop: `.venv\Scripts\python -m tools.enrol_device <computer-name>` writes its device token to `data\devices\` (or `POST /guard/devices`) and prints the command for that computer: `"RAN Guard.exe" --connect https://lab.ranguard.tech <token file> system cloudflare_access.txt` (a tester's own computer, DC-50, `web_access.md` section 8), then delete both files |
 | Stop a computer reporting | Admin: `.venv\Scripts\python -m tools.enrol_device --revoke <token-id>` (or `POST /guard/devices/revoke`) |
 | Check a link | Start menu, *Check a link (RAN Guard)*: the link is judged, never opened |
 | Log | `%LOCALAPPDATA%\RANGuard\guard.log` (verdicts and reports, never a token or a link) |

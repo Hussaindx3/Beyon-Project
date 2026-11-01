@@ -1,4 +1,4 @@
-"""Enrol an invited person's computer for RAN Guard reports, from the lab laptop (docs/handover/remote_access.md).
+"""Enrol a tester's computer for RAN Guard reports, from the lab laptop (docs/handover/web_access.md, DC-50).
 
     python -m tools.enrol_device <computer-name>          an Admin, on the lab laptop
     python -m tools.enrol_device --revoke <token-id>      stop that computer's reports at once
@@ -10,14 +10,12 @@ Git), never on the screen. Take the file to that computer in person (a USB stick
 the end there, then delete the file everywhere: RAN Guard keeps the token encrypted with that Windows user's
 own key (DPAPI). Never send the file by e-mail or chat.
 
-The lab is reached at https://127.0.0.1:8443 and only its own certificate (secrets\\tls_cert) is trusted.
+The lab is reached at https://127.0.0.1:8443 and only its own certificate (secrets\\tls_cert) is trusted. The tester's
+computer sends its reports through the web address (https://lab.ranguard.tech) with Cloudflare's service token for
+RAN Guard: the Admin keeps it in secrets\\cloudflare_access.txt (outside Git) and takes a copy on the same USB stick.
 """
 import getpass
-import json
 import re
-import shutil
-# Tailscale only, to print the tailnet name; fixed arguments, no shell (Bandit B404 reviewed 25 Oct)
-import subprocess  # nosec B404
 import sys
 import urllib.error
 from pathlib import Path
@@ -28,25 +26,13 @@ ROOT = Path(__file__).resolve().parent.parent
 LAB = "https://127.0.0.1:8443"
 LAB_CERT = ROOT / "secrets" / "tls_cert"
 OUT = ROOT / "data" / "devices"
-ROOTS = r"packaging\letsencrypt_roots.pem"
+WEB = "https://lab.ranguard.tech"
+ACCESS = ROOT / "secrets" / "cloudflare_access.txt"
 DEVICE = re.compile(r"^[A-Za-z0-9_.-]{1,40}$")         # the API's own rule for a computer name
 TOKEN_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 REASONS = {401: "Wrong user name or password, or the account is locked.",
            403: "Only an Admin enrols computers (or the temporary password must be changed first).",
            429: "Too many attempts: wait a minute and try again."}
-
-
-def tailnet_url() -> str:
-    """https://<laptop>.<tailnet>.ts.net:8443 when Tailscale runs here, else a placeholder to fill in."""
-    cli = shutil.which("tailscale") or r"C:\Program Files\Tailscale\tailscale.exe"
-    try:
-        # A fixed command (Bandit B603 reviewed 25 Oct)
-        proc = subprocess.run([cli, "status", "--json"], capture_output=True, text=True, timeout=20,  # nosec B603
-                              check=False)
-        name = (json.loads(proc.stdout).get("Self") or {}).get("DNSName", "").rstrip(".")
-    except (OSError, ValueError, subprocess.SubprocessError):
-        name = ""
-    return f"https://{name}:8443" if name.endswith(".ts.net") else "https://<laptop>.<tailnet>.ts.net:8443"
 
 
 def as_admin(path: str, body: dict, username: str, password: str, call=_call) -> dict:
@@ -106,12 +92,19 @@ def main() -> int:
         return 1
     print(f"Enrolled {done['device']}. Token in {done['file'].relative_to(ROOT)} (never shown); token ID "
           f"{done['token_id']} (to revoke it later); valid until {str(done['expires_at'])[:10]}.")
-    print("On that computer, with RAN Guard installed, copy the token file and the trust file there and run:")
-    print(f'  "%LOCALAPPDATA%\\Programs\\RAN Guard\\RAN Guard.exe" --connect {tailnet_url()} '
-          f"{done['device']}.token letsencrypt_roots.pem")
-    print(f"The trust file is {ROOTS} (public). Then delete the token file on that computer, on the USB stick and "
-          "here. Never send it by e-mail or chat.")
+    print("\n".join(next_steps(done["device"])))
     return 0
+
+
+def next_steps(device: str) -> list[str]:
+    """What the Admin does at the tester's computer, with RAN Guard 1.4.0 or later installed there."""
+    have = "" if ACCESS.is_file() else (f" (not found: save Cloudflare's service token for RAN Guard in "
+                                        f"{ACCESS.relative_to(ROOT)} first)")
+    return ["On that computer, copy the token file and cloudflare_access.txt from the USB stick, then run:",
+            f'  "%LOCALAPPDATA%\\Programs\\RAN Guard\\RAN Guard.exe" --connect {WEB} {device}.token system '
+            "cloudflare_access.txt",
+            f"cloudflare_access.txt is {ACCESS.relative_to(ROOT)}{have}. Then delete both files on that computer, on "
+            "the USB stick, and the token file here. Never send them by e-mail or chat."]
 
 
 if __name__ == "__main__":
