@@ -2,8 +2,10 @@
 
     python -m guard.report enrol <server> <certificate-file>     (an Admin, at the computer)
         e.g. python -m guard.report enrol https://127.0.0.1:8443 secrets\\tls_cert
-    RAN Guard.exe --connect <server> <token-file> <certificate-file>
+    RAN Guard.exe --connect <server> <token-file> <certificate-file> [<access-file>]
         (when the Admin enrolled the computer elsewhere, with POST /guard/devices)
+    RAN Guard.exe --connect https://lab.ranguard.tech <token-file> system <access-file>
+        (a tester's own computer, through the web address: DC-50)
 
 "enrol" signs the Admin in, enrols this computer and keeps its device token, so the token is never
 shown, copied or saved in a file. The Admin's password is only typed, never stored, and the Admin's
@@ -11,7 +13,11 @@ session is closed at once. Security behaviour:
 * the token is kept encrypted with Windows DPAPI (only this Windows user on this computer can read
   it), never in plain text; delete the token file after connecting;
 * the server's certificate is the ONLY one trusted for these reports (certificate pinning): a fake
-  server with another certificate gets nothing;
+  server with another certificate gets nothing. Through the web address (DC-50) the certificate is
+  Cloudflare's, from a public authority: "system" trusts Windows' own list instead, and the reports pass
+  Cloudflare's gate with a service token (the access file), kept encrypted like the device token;
+* redirects are never followed: Cloudflare's gate answering with its sign-in page means "not now",
+  and the report waits in the outbox;
 * a report holds the fingerprint, the real type, the extension, the verdict and reason codes, never
   the file name or its content;
 * when the server cannot be reached, reports wait in an outbox and are sent with the next report;
@@ -36,6 +42,11 @@ from pathlib import Path
 HOME = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "RANGuard"
 SERVER_FILE, TOKEN_FILE, CERT_FILE, OUTBOX = (HOME / "server.json", HOME / "device.token",
                                               HOME / "server.pem", HOME / "outbox.jsonl")
+ACCESS_FILE = HOME / "access.key"            # Cloudflare's service token, encrypted (web address only)
+SYSTEM = "system"                            # trust Windows' own certificate authorities (a public name)
+VERSION = "1.4.0"
+ACCESS_ID = re.compile(r"^[A-Za-z0-9]{16,64}\.access$")         # Cloudflare's Client ID
+ACCESS_SECRET = re.compile(r"^[A-Za-z0-9]{32,128}$")            # Cloudflare's Client Secret
 TIMEOUT = 5                     # seconds per request
 OUTBOX_MAX = 500                # oldest reports are dropped beyond this
 REFUSED_FOR_GOOD = {400, 422}   # the request itself is wrong: sending it again cannot succeed
@@ -65,21 +76,36 @@ def _dpapi(data: bytes, protect: bool) -> bytes:
 
 # --------------------------------------------------------------------------- set-up
 
-def _context(cert_file: Path) -> ssl.SSLContext:
-    """Trust the framework's own certificate and nothing else (certificate pinning)."""
+def _context(cert_file) -> ssl.SSLContext:
+    """Trust the framework's own certificate and nothing else (certificate pinning); or, for the web
+    address, the authorities Windows itself trusts ("system")."""
+    if str(cert_file) == SYSTEM:
+        return ssl.create_default_context()
     context = ssl.create_default_context(cafile=str(cert_file))
     context.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
     return context
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect is an answer, not a new address to go to: Cloudflare's gate sends a refused program to its
+    sign-in page, which must not be read as the framework's answer."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 # An empty default means "no token yet" (the sign-in call), not a password (Bandit B107 reviewed 20 Oct)
-def _call(url: str, body: dict | None, context: ssl.SSLContext, token: str = "") -> dict:  # nosec B107
-    headers = {"Content-Type": "application/json"}
+def _call(url: str, body: dict | None, context: ssl.SSLContext, token: str = "",  # nosec B107
+          access: dict | None = None) -> dict:
+    headers = {"Content-Type": "application/json", "User-Agent": f"RAN-Guard/{VERSION}"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
+    if access:                                        # Cloudflare's gate, for the web address only
+        headers["CF-Access-Client-Id"], headers["CF-Access-Client-Secret"] = access["id"], access["secret"]
     request = urllib.request.Request(url, data=json.dumps(body or {}).encode(), method="POST", headers=headers)
-    # Only https:// addresses get here (check_server), and only to the pinned server (Bandit B310 reviewed 20 Oct)
-    with urllib.request.urlopen(request, timeout=TIMEOUT, context=context) as response:  # nosec B310
+    opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=context), _NoRedirect())
+    # Only https:// addresses get here (check_server), and only to the trusted server (Bandit B310 reviewed 20 Oct)
+    with opener.open(request, timeout=TIMEOUT) as response:  # nosec B310
         raw = response.read()
     return json.loads(raw) if raw else {}
 
@@ -90,11 +116,37 @@ def _check_server(server: str) -> str:
     return server.rstrip("/")
 
 
-def _save(server: str, token: str, cert_file: Path) -> None:
+def _save(server: str, token: str, cert_file, access: dict | None = None) -> None:
     HOME.mkdir(parents=True, exist_ok=True)
     TOKEN_FILE.write_bytes(_dpapi(token.encode(), protect=True))
-    CERT_FILE.write_bytes(Path(cert_file).read_bytes())
-    SERVER_FILE.write_text(json.dumps({"server": server}), encoding="utf-8")
+    if str(cert_file) == SYSTEM:
+        CERT_FILE.unlink(missing_ok=True)
+    else:
+        CERT_FILE.write_bytes(Path(cert_file).read_bytes())
+    if access:
+        ACCESS_FILE.write_bytes(_dpapi(json.dumps(access).encode(), protect=True))
+    else:
+        ACCESS_FILE.unlink(missing_ok=True)
+    trust = SYSTEM if str(cert_file) == SYSTEM else "pinned"
+    SERVER_FILE.write_text(json.dumps({"server": server, "trust": trust}), encoding="utf-8")
+
+
+def read_access(access_file: Path) -> dict:
+    """Cloudflare's service token from the file the Admin saved: the two lines Cloudflare shows,
+    "CF-Access-Client-Id: ..." and "CF-Access-Client-Secret: ..." (or "Client ID:" / "Client Secret:").
+    Neither value is ever repeated in a message."""
+    found = {}
+    for line in Path(access_file).read_text(encoding="utf-8-sig").splitlines():
+        name, _, value = line.partition(":")
+        name = re.sub(r"[^a-z]", "", name.lower())
+        if name in ("cfaccessclientid", "clientid"):
+            found["id"] = value.strip()
+        elif name in ("cfaccessclientsecret", "clientsecret"):
+            found["secret"] = value.strip()
+    if not ACCESS_ID.match(found.get("id", "")) or not ACCESS_SECRET.match(found.get("secret", "")):
+        raise ValueError("That file does not hold Cloudflare's service token: it needs the two lines "
+                         "CF-Access-Client-Id: ... and CF-Access-Client-Secret: ... as Cloudflare shows them.")
+    return found
 
 
 def device_name() -> str:
@@ -123,18 +175,25 @@ def enrol(server: str, cert_file: Path, username: str, password: str) -> str:
     return device
 
 
-def connect(server: str, token_file: Path, cert_file: Path) -> None:
+def connect(server: str, token_file: Path, cert_file, access_file: Path | None = None) -> None:
     server = _check_server(server)
+    access = read_access(access_file) if access_file else None
     # The file may hold just the token, the token in quotes, or the whole answer of POST /guard/devices
     text = Path(token_file).read_text(encoding="utf-8-sig")
     found = TOKEN.search(text)
     if not found:
         raise ValueError("That file does not hold a device token. Copy the token from POST /guard/devices.")
-    _save(server, found.group(0), cert_file)
+    _save(server, found.group(0), cert_file, access)
+
+
+def _settings() -> dict:
+    return json.loads(SERVER_FILE.read_text(encoding="utf-8"))
 
 
 def configured() -> bool:
-    return SERVER_FILE.exists() and TOKEN_FILE.exists() and CERT_FILE.exists()
+    if not (SERVER_FILE.exists() and TOKEN_FILE.exists()):
+        return False
+    return _settings().get("trust") == SYSTEM or CERT_FILE.exists()
 
 
 # --------------------------------------------------------------------------- sending
@@ -149,9 +208,11 @@ def payload(report) -> dict:
 
 
 def _post(body: dict) -> None:
-    server = json.loads(SERVER_FILE.read_text(encoding="utf-8"))["server"]
+    settings = _settings()
     token = _dpapi(TOKEN_FILE.read_bytes(), protect=False).decode()
-    answer = _call(f"{server}/guard/reports", body, _context(CERT_FILE), token)
+    access = json.loads(_dpapi(ACCESS_FILE.read_bytes(), protect=False)) if ACCESS_FILE.exists() else None
+    trust = SYSTEM if settings.get("trust") == SYSTEM else CERT_FILE
+    answer = _call(f"{settings['server']}/guard/reports", body, _context(trust), token, access)
     if answer.get("recorded") is not True:
         raise OSError("the server did not record the report")
 

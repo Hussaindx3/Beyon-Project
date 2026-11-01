@@ -603,10 +603,13 @@ T-48 to T-51 in `docs/threat_model.md`; results in `docs/security_test_report.md
 packaging\build_installer.bat                       # builds RAN Guard.exe, then build\installer\RAN-Guard-Setup-<version>.exe
 .venv\Scripts\python -m guard <file>                # scan one file from the command line
 .venv\Scripts\python -m guard.report enrol https://127.0.0.1:8443 secrets\tls_cert   # an Admin enrols this computer
+.venv\Scripts\python -m tools.enrol_device <computer-name>   # a tester's own computer: its token for a USB stick (DC-50)
 .venv\Scripts\python -m tools.make_guard_samples     # harmless test files in data\samples\guard (outside Git)
 .venv\Scripts\python -m guard.content <file>        # what the content rules find
 .venv\Scripts\python -m tools.measure_guard --stop <risky files> --clean <clean files>   # EM-12
 ```
+
+RAN Guard 1.4.0 also reports from testers' own computers through the web address, with Cloudflare's service token for RAN Guard and each computer's device token (DC-50; `docs/handover/web_access.md`, section 8).
 
 Its log is `%LOCALAPPDATA%\RANGuard\guard.log` (every start, verdict and report; never a token). Only
 harmless samples are used for testing; no real malware.

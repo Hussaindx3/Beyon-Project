@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Husain Abdulla (202204456), Bahrain Polytechnic · CLP at Beyon (Batelco), RAN Radio Back-office |
-| **Version** | 1.2 draft, 30 October 2026 (RAN Guard in Chrome and Edge, section 10) · 1.1, 25 October 2026 (screenshots; RAN Guard 1.3.1; the browser's *Not secure* in the lab) · 1.0, 25 October 2026 |
+| **Version** | 1.3 draft, 31 October 2026 (RAN Guard 1.4.0 on a tester's own computer) · 1.2, 30 October 2026 (RAN Guard in Chrome and Edge, section 10) · 1.1, 25 October 2026 (screenshots; RAN Guard 1.3.1; the browser's *Not secure* in the lab) · 1.0, 25 October 2026 |
 | **For** | Everyone who uses the system: RAN engineers, data analysts, auditors, administrators and interns, and every staff member with RAN Guard on their computer |
 | **Related** | `README.md` (every feature, for the people who run the lab), `docs/handover/runbook.md` (operations) |
 
@@ -281,7 +281,7 @@ engineer or analyst can propose a correction.
 RAN Guard checks a file **before it opens**: what it really is, macros, risky content, the links inside it and
 Windows Defender. It also checks every file that finishes downloading.
 
-**Install or update:** run `RAN-Guard-Setup-1.3.1.exe` and follow the steps; no administrator rights are needed.
+**Install or update:** run `RAN-Guard-Setup-1.4.0.exe` and follow the steps; no administrator rights are needed.
 An update installs over the older version and stops it first. To scan
 on every double-click, open **Settings > Apps > Default apps > RAN Guard** and choose it for Office, PDF and ZIP
 files (Windows lets only you change this).
@@ -307,6 +307,8 @@ opening*, green *Nothing risky found*. A green link is still only one you expect
 the verdict and the reason codes, never the file's name or content. Clean files are never reported.
 
 **Remove it:** Settings > Apps > RAN Guard > Uninstall. Nothing is left behind.
+
+**On your own computer, as a tester:** the administrator brings RAN Guard, the browser extension and two small files on a USB stick, and connects RAN Guard with you; then deletes the files. RAN Guard works on its own from then on; what it blocks also reaches the administrator while the lab is on line, with no file name and no content, as above.
 
 ### RAN Guard in Chrome and Edge
 

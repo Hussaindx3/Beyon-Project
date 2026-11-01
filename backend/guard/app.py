@@ -7,7 +7,7 @@ installer runs.
     RAN Guard.exe --uninstall     remove everything again (uninstaller)
     RAN Guard.exe --watch         watch the Downloads folder (started at sign-in, guard/watch.py)
     RAN Guard.exe --link [<link>] check a link without opening it (Start menu: "Check a link")
-    RAN Guard.exe --connect <server> <token-file> <certificate-file>
+    RAN Guard.exe --connect <server> <token-file> <certificate-file|system> [<access-file>]
                                   send blocked files to the framework's dashboard (guard/report.py)
     RAN Guard.exe                 short help, with a button to the Default apps settings
 
@@ -89,17 +89,19 @@ def main() -> None:
             from guard.window import link_main
             link_main(args[1] if len(args) == 2 else "")
             log("link_checked")                     # never the link itself: it can hold names or tokens
-        elif len(args) == 4 and args[0] == "--connect":
-            from guard.report import connect
+        elif len(args) in (4, 5) and args[0] == "--connect":
+            from guard.report import SYSTEM, connect
             try:
-                connect(args[1], Path(args[2]), Path(args[3]))
+                connect(args[1], Path(args[2]), SYSTEM if args[3].lower() == SYSTEM else Path(args[3]),
+                        Path(args[4]) if len(args) == 5 else None)
             except (ValueError, OSError) as problem:           # a wrong file or address: say what to fix
                 log(f"connect_failed {type(problem).__name__}")
                 message(f"RAN Guard is not connected.\n\n{problem}", MB_ICONERROR)
                 return
             log(f"connected server={args[1]}")
             message(f"RAN Guard now reports blocked files to {args[1]}.\n\n"
-                    "Delete the device token file now: RAN Guard keeps its own encrypted copy.", MB_ICONINFO)
+                    "Delete the device token file (and the access file) now: RAN Guard keeps its own encrypted "
+                    "copy.", MB_ICONINFO)
         elif not args:
             if message(HELP, MB_ICONINFO | MB_YESNO) == IDYES:
                 # A fixed address of a Windows settings page, not a program (Bandit B606 reviewed 20 Oct)
