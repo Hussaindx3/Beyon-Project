@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Part of** | D12 Handover package (`docs/handover/README.md`) |
-| **Version** | 1.3 draft, 31 October 2026 (RAN Guard on testers' own computers, section 8, DC-50) · 1.2, 29 October 2026 (the tunnel's door serves the dashboard only, DC-48) · 1.1, 28 October 2026 (the route moved to the tunnel's own door, port 8444, and tried on the laptop, TC-43) · 1.0, 28 October 2026 (set-up and first tests of 27 October recorded) |
+| **Version** | 1.4 draft, 1 November 2026 (the installer for testers is RAN Guard 1.5.0, with the checks of DC-51) · 1.3, 31 October 2026 (RAN Guard on testers' own computers, section 8, DC-50) · 1.2, 29 October 2026 (the tunnel's door serves the dashboard only, DC-48) · 1.1, 28 October 2026 (the route moved to the tunnel's own door, port 8444, and tried on the laptop, TC-43) · 1.0, 28 October 2026 (set-up and first tests of 27 October recorded) |
 | **For** | The lab's Admin (the student), and the people he invites |
 | **Approval** | The written approval of Information Security covers Tailscale only (`remote_access.md`). Web access was asked for on 28 October 2026 (one-page request: what, who, until 31 December 2026, the controls below); date, approved by and conditions to be recorded here. Until then, only the student's own e-mails are on the list. The approval itself is not kept in the repository |
 
@@ -118,7 +118,7 @@ a second check behind the gate).
 
 ## 8. RAN Guard on a tester's own computer (DC-50)
 
-Testers outside the company may install RAN Guard 1.4.0 and the browser extension on **their own** computers, with
+Testers outside the company may install RAN Guard 1.5.0 (1.4.0 or later) and the browser extension on **their own** computers, with
 their consent. Company computers only with the written approval of IT and Information Security. Their reports reach
 *Blocked files* while the tunnel runs; meanwhile they wait on the computer.
 
@@ -136,7 +136,7 @@ their consent. Company computers only with the written approval of IT and Inform
 **For each computer (5 minutes):**
 
 1. On the laptop: `.venv\Scripts\python -m tools.enrol_device <computer-name>`; note the token ID it prints.
-2. On a USB stick: `RAN-Guard-Setup-1.4.0.exe`, the `extension` folder, `data\devices\<computer-name>.token` and
+2. On a USB stick: `RAN-Guard-Setup-1.5.0.exe`, the `extension` folder, `data\devices\<computer-name>.token` and
    `secrets\cloudflare_access.txt`.
 3. At that computer, in person: install RAN Guard; load the extension (*Load unpacked*); then
    `"%LOCALAPPDATA%\Programs\RAN Guard\RAN Guard.exe" --connect https://lab.ranguard.tech <computer-name>.token
@@ -146,4 +146,4 @@ their consent. Company computers only with the written approval of IT and Inform
 **Ending it:** one computer: `tools.enrol_device --revoke <token-id>`; every computer at once: delete the service
 token `ran-guard-reports` in Cloudflare. **If reports do not arrive** while the tunnel runs: `guard.log` on that
 computer says `waiting=`; check the application's path and policy, and that *Security* > *Bots* > *Bot Fight Mode*
-is not stopping RAN Guard (it names itself `RAN-Guard/1.4.0`).
+is not stopping RAN Guard (it names itself `RAN-Guard/` and its version, `RAN-Guard/1.5.0`).

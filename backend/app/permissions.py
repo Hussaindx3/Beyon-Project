@@ -39,6 +39,8 @@ PERMISSIONS: dict[str, frozenset] = {
     "risk:read":             frozenset({ENGINEER, ANALYST, AUDITOR}),
     # Exports (always masked; the read permission of the data is needed as well)
     "data:export":           frozenset({ENGINEER, ANALYST, AUDITOR}),
+    # Checking any file before opening it (RAN Guard's checks on the server; nothing is stored)
+    "files:scan":            EVERYONE,
     # Dashboards
     "dashboard:quality":     EVERYONE,
     "dashboard:security":    frozenset({ADMIN, AUDITOR}),

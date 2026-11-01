@@ -18,6 +18,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
 # The validation engine and its rule catalogue
 COPY quality ./quality
+# RAN Guard's checks, for "Check a file" (POST /files/scan, app/file_scan.py): only the scan runs here,
+# never the Windows parts (the window, file types, Windows Defender, reporting)
+COPY guard ./guard
 COPY alembic.ini .
 COPY migrations ./migrations
 

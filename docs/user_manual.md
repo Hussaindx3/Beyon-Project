@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Husain Abdulla (202204456), Bahrain Polytechnic · CLP at Beyon (Batelco), RAN Radio Back-office |
-| **Version** | 1.3 draft, 31 October 2026 (RAN Guard 1.4.0 on a tester's own computer) · 1.2, 30 October 2026 (RAN Guard in Chrome and Edge, section 10) · 1.1, 25 October 2026 (screenshots; RAN Guard 1.3.1; the browser's *Not secure* in the lab) · 1.0, 25 October 2026 |
+| **Version** | 1.4 draft, 1 November 2026 (*Check a file* for every role, section 5a; RAN Guard 1.5.0) · 1.3, 31 October 2026 (RAN Guard 1.4.0 on a tester's own computer) · 1.2, 30 October 2026 (RAN Guard in Chrome and Edge, section 10) · 1.1, 25 October 2026 (screenshots; RAN Guard 1.3.1; the browser's *Not secure* in the lab) · 1.0, 25 October 2026 |
 | **For** | Everyone who uses the system: RAN engineers, data analysts, auditors, administrators and interns, and every staff member with RAN Guard on their computer |
 | **Related** | `README.md` (every feature, for the people who run the lab), `docs/handover/runbook.md` (operations) |
 
@@ -55,6 +55,7 @@ If you did not try to sign in and your account is locked, tell the auditor: some
 | Site profile | ✓ | ✓ | ✓ | ✓ (no history) | ✓ (masked, no history) |
 | Monthly data | ✓ | ✓ | ✓ (reads only) | | |
 | Check a sheet | ✓ | ✓ | | | |
+| Check a file | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Anomalies and site risk | ✓ | ✓ | ✓ | | |
 | Security | | | ✓ | ✓ | |
 | Blocked files | | | ✓ | ✓ | |
@@ -146,6 +147,30 @@ link to check before anyone opens it (not encrypted, an IP address, a look-alike
 hidden before `@`). Never click a link to "see if it is safe".
 
 The page refuses a file that is not really a sheet, holds macros, or is too large, and says which.
+
+## 5a. Check a file (everyone)
+
+Check **any file before you open it**: an e-mail attachment, a download, a file from a USB stick. The system
+checks it the way RAN Guard does on a computer, **without opening it**, then deletes it. Its name is never
+sent: only its type (for example `.pdf`).
+
+1. Open **Check a file**, choose the file (any type, at most 20 MB) and press **Check the file**.
+2. Read the verdict at the top and do what it says:
+
+| Verdict | What to do |
+|---|---|
+| **BLOCKED** | Do not open it. Delete it; if you need what it holds, ask IT security to look at it. Do not forward it |
+| **WARNING** | Open it only if you expected it: check each point marked *Warning* with the person who sent it |
+| **CLEAN** | No risk found by these checks. It is **not an antivirus scan**: known viruses are found by Windows Defender on your computer |
+
+3. The table lists every check, the reasons first: what the file really is (a program under another name is
+   blocked; scripts, installers, shortcuts and disk images are warned about), macros, risky parts of Office
+   files, what a ZIP holds, scripts and launch actions in a PDF, and every link inside, judged without being
+   opened. A link shown there comes from the file: do not open or copy it.
+
+Not checked here: known viruses, what a script would do, archives other than ZIP (RAR, 7-Zip, which are
+warned about) and files protected by a password. Ten files a minute; if others are being checked, wait a
+minute and try again. To check a sheet's **data** (problems by row, quality score), use *Check a sheet*.
 
 ## 6. Anomalies and site risk (RAN Engineers, Data Analysts and Auditors)
 
@@ -274,14 +299,16 @@ engineer or analyst can propose a correction.
 |---|---|
 | The month's six RAN tables as CSV files, under any names | **Upload as the month's data**: the system recognises each table by its first row (its column names) and stores all six or none |
 | One Excel (.xlsx) or CSV file on its own, for example a department's site sheet | **Check this file**: its problems, quality score and columns are shown, as on *Check a sheet*; the file is not stored and goes no further |
-| Any other kind of file (PDF, Word, a program, an Excel file with macros, the old .xls format) | Refused with the reason; nothing is sent |
+| Any other file on its own: a PDF, a Word or PowerPoint file, a text file, a program | **Check this file for safety**: the same checks and verdict as *Check a file* (section 5a); only its type is sent, never its name, and it is not stored |
+| Other files together with CSV or Excel files | Listed with the reason; nothing is sent. Choose such a file on its own to check it for safety |
 
 ## 10. RAN Guard on your computer
 
-RAN Guard checks a file **before it opens**: what it really is, macros, risky content, the links inside it and
-Windows Defender. It also checks every file that finishes downloading.
+RAN Guard checks a file **before it opens**: what it really is, macros, risky content, what a ZIP holds, the
+scripts and links inside a PDF, the links inside it and Windows Defender. It also checks every file that
+finishes downloading. Without RAN Guard, use *Check a file* on the dashboard (section 5a).
 
-**Install or update:** run `RAN-Guard-Setup-1.4.0.exe` and follow the steps; no administrator rights are needed.
+**Install or update:** run `RAN-Guard-Setup-1.5.0.exe` and follow the steps; no administrator rights are needed.
 An update installs over the older version and stops it first. To scan
 on every double-click, open **Settings > Apps > Default apps > RAN Guard** and choose it for Office, PDF and ZIP
 files (Windows lets only you change this).

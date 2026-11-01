@@ -3,7 +3,7 @@
 ; Build RAN Guard.exe first (packaging\build_exe.bat): this script packs build\dist\RAN Guard.
 
 #define AppName "RAN Guard"
-#define AppVersion "1.4.0"
+#define AppVersion "1.5.0"
 #define AppExe "RAN Guard.exe"
 
 [Setup]

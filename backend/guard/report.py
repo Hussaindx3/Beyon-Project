@@ -44,7 +44,7 @@ SERVER_FILE, TOKEN_FILE, CERT_FILE, OUTBOX = (HOME / "server.json", HOME / "devi
                                               HOME / "server.pem", HOME / "outbox.jsonl")
 ACCESS_FILE = HOME / "access.key"            # Cloudflare's service token, encrypted (web address only)
 SYSTEM = "system"                            # trust Windows' own certificate authorities (a public name)
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 ACCESS_ID = re.compile(r"^[A-Za-z0-9]{16,64}\.access$")         # Cloudflare's Client ID
 ACCESS_SECRET = re.compile(r"^[A-Za-z0-9]{32,128}$")            # Cloudflare's Client Secret
 TIMEOUT = 5                     # seconds per request

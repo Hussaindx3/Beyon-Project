@@ -8,6 +8,7 @@ import math
 import re
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+from pathlib import PurePosixPath
 
 REGIONS = ("Capital", "Muharraq", "Northern", "Southern")
 SITE_STATUSES = ("Active", "Planned", "Decommissioned")
@@ -27,6 +28,7 @@ PAGES = {
     "anomalies": ("Anomalies and site risk", "anomalies:read"),
     "security": ("Security", "dashboard:security"),
     "sheets": ("Check a sheet", "datasets:upload"),
+    "files": ("Check a file", "files:scan"),
     "guard": ("Blocked files", "audit:read"),
     "audit": ("Audit log", "audit:read"),
     "admin": ("Accounts and devices", "users:manage"),
@@ -257,7 +259,12 @@ GUARD_REASONS = {"macros": "Macros (not allowed)", "disguised_program": "Program
                  "embedded_object": "Embedded object", "activex": "ActiveX control",
                  "content_unchecked": "Could not be fully checked",
                  # links inside the file (phase 4)
-                 "dangerous_link": "Link that must not be opened", "link_to_check": "Link to check before opening"}
+                 "dangerous_link": "Link that must not be opened", "link_to_check": "Link to check before opening",
+                 # any file type (DC-51, RAN Guard 1.5.0)
+                 "runs_code": "Runs code when opened (script, installer, shortcut)",
+                 "program_inside": "Program or script inside", "archive_unchecked": "Archive not opened",
+                 "pdf_launch": "PDF that can start a program", "pdf_javascript": "PDF with JavaScript",
+                 "pdf_encrypted": "Encrypted PDF", "pdf_unchecked": "PDF not fully checked"}
 FINGERPRINT_SHOWN = 12                                      # characters of the SHA-256 shown in the table
 FIELD = re.compile(r"(?:^| )([a-z0-9_]+)=(\S*)")
 
@@ -277,6 +284,63 @@ def guard_report(event: dict) -> dict:
             "extension": "" if fields.get("ext") in (None, "-") else fields["ext"],
             "reasons": "; ".join(GUARD_REASONS.get(code, code) for code in reasons),
             "fingerprint": fields.get("sha256", "")}
+
+
+# --------------------------------------------------------------------------- check a file (DC-51)
+
+EXTENSION = re.compile(r"^\.[a-z0-9][a-z0-9-]{0,19}$")             # guard/identify.py EXTENSION
+FILE_VERDICTS = {   # verdict: (what it means, what to do next)
+    "BLOCKED": ("Do not open this file.",
+                "Delete it. If you need what it holds, ask IT Security to look at it; do not forward it."),
+    "WARNING": ("Open it only if you expected it.",
+                "Check each point marked Warning with the person who sent it before you open the file."),
+    "CLEAN": ("No risk found by these checks.",
+              "This is not an antivirus scan: known viruses are found by Windows Defender on your computer."),
+}
+CHECK_STATUS = {"ok": "OK", "warn": "Warning", "block": "Blocked"}       # always written, never colour alone
+FILE_CHECKS = [   # what "Check a file" looks at, for the page's "What is checked" list
+    ("Real type", "Every file", "What the file really is, from its first bytes, against its name. A program "
+                                "under another name is blocked; programs, scripts, installers, shortcuts and "
+                                "disk images are warned about."),
+    ("Macros", "Office files", "Macros (VBA and Excel 4.0), read without running them: any macro blocks the file."),
+    ("Content rules", "Office files and ZIP", "DDE links, links to network shares, ActiveX controls, embedded "
+                                              "objects and links to other workbooks, in every part."),
+    ("Inside the package", "ZIP", "Programs, scripts and archives packed inside, by their type."),
+    ("Active content", "PDF and RTF", "JavaScript, launch actions and embedded files, compressed parts too."),
+    ("Links", "Office, PDF, RTF and .url", "Every link, judged on its text without being opened."),
+]
+NOT_CHECKED = ("Not checked here: known viruses (there is no antivirus on the server: Windows Defender finds them on "
+               "your computer), what a script would do, archives other than ZIP (RAR, 7-Zip) and files protected "
+               "by a password.")
+
+
+def upload_name(name: str) -> str:
+    """The name sent with the file: "upload" and the file's extension only, so the API never even receives its
+    name (it may be personal data, Bahrain PDPL). Trailing dots and spaces go, as Windows drops them."""
+    suffix = PurePosixPath(str(name or "").rstrip(". ").replace("\\", "/")).suffix.lower()
+    return "upload" + (suffix if EXTENSION.match(suffix) else "")
+
+
+def readable_size(size: int) -> str:
+    for unit in ("bytes", "KB", "MB"):
+        if size < 1024 or unit == "MB":
+            return f"{size:,} {unit}" if unit == "bytes" else f"{size:,.1f} {unit}"
+        size /= 1024
+
+
+def file_view(result: dict) -> dict:
+    """The answer of POST /files/scan as the page shows it: the verdict in words, what to do, and one row per
+    check with its result written out. Text that came from inside the file (a link, a macro keyword) is
+    neutralised by table() like every cell."""
+    meaning, next_step = FILE_VERDICTS[result["verdict"]]
+    checks = [{"check": c["name"], "result": CHECK_STATUS.get(c["status"], c["status"]), "detail": c["detail"]}
+              for c in result["checks"]]
+    order = {"Blocked": 0, "Warning": 1, "OK": 2}
+    return {"verdict": result["verdict"], "meaning": meaning, "next_step": next_step,
+            "checks": sorted(checks, key=lambda c: order.get(c["result"], 3)),       # the reasons first
+            "found": sum(1 for c in checks if c["result"] != "OK"),
+            "type": result["type_name"], "extension": result["extension"] or "none",
+            "size": readable_size(result["size"]), "sha256": result["sha256"], "seconds": result["seconds"]}
 
 
 # --------------------------------------------------------------------------- audit log explorer (DC-41)
@@ -432,7 +496,7 @@ MACROS = "an Excel file with macros: macros are never accepted; save it as an Ex
 REFUSED_TYPES = {".xlsm": MACROS, ".xltm": MACROS, ".xlam": MACROS,
                  ".xls": "the old Excel format: open it in Excel and save it as an Excel Workbook (.xlsx)",
                  ".xlsb": "a binary Excel workbook: save it as an Excel Workbook (.xlsx)"}
-NOT_A_SHEET = "not an Excel (.xlsx) or CSV file, so it cannot be checked"
+NOT_A_SHEET = "not an Excel (.xlsx) or CSV file: choose it on its own to check it for safety"
 
 
 def file_type(name: str) -> str:
@@ -446,15 +510,21 @@ def upload_plan(names: list) -> dict:
     checks every one's content (type, size, columns, macros) whatever the page decided.
     * "month": six CSV files, uploaded together as the month's data (the API finds which table each one is);
     * "check": one Excel (.xlsx) or CSV file, checked as a sheet and kept nowhere;
-    * "problem": what to change; files that cannot be checked at all are listed in "refused" with the reason."""
-    plan = {"mode": "none", "problem": None, "refused": []}
+    * "scan": one file of any other type (a PDF, a Word file, a program...), checked for safety with RAN Guard's
+      checks (POST /files/scan, DC-51) and kept nowhere; "note" says why its data cannot be checked, if it looks
+      like a sheet;
+    * "problem": what to change; files that cannot go with the others are listed in "refused" with the reason."""
+    plan = {"mode": "none", "problem": None, "refused": [], "note": None}
     if not names:
         return plan
+    if len(names) == 1 and file_type(names[0]) not in CHECKED_TYPES:
+        return {**plan, "mode": "scan", "note": REFUSED_TYPES.get(file_type(names[0]))}
     plan["refused"] = [(n, REFUSED_TYPES.get(file_type(n), NOT_A_SHEET)) for n in names
                        if file_type(n) not in CHECKED_TYPES]
     if plan["refused"]:
         return {**plan, "mode": "problem",
-                "problem": "Only Excel (.xlsx) and CSV files can be checked. Remove the files listed below."}
+                "problem": "Only Excel (.xlsx) and CSV files go together. Choose any other file on its own to check "
+                           "it for safety, or remove the files listed below."}
     if len(set(names)) != len(names):
         return {**plan, "mode": "problem", "problem": "The same file was chosen twice."}
     if len(names) == 1:

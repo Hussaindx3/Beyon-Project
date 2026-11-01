@@ -15,9 +15,9 @@ from app.users import create_user
 # --------------------------------------------------------------------------- without the API
 
 def test_any_file_can_be_chosen_and_the_page_says_what_it_will_do_with_it():
-    assert logic.upload_plan([]) == {"mode": "none", "problem": None, "refused": []}
+    assert logic.upload_plan([]) == {"mode": "none", "problem": None, "refused": [], "note": None}
     month = ["Controllers Oct.csv", "sites_oct.CSV", "sectors.csv", "my cells.csv", "equipment (2).csv", "tx.csv"]
-    assert logic.upload_plan(month) == {"mode": "month", "problem": None, "refused": []}   # any names: the API
+    assert logic.upload_plan(month) == {"mode": "month", "problem": None, "refused": [], "note": None}   # the API
     assert logic.upload_plan(["Bahrain_Site_Database.xlsx"])["mode"] == "check"           # finds each table
     assert logic.upload_plan(["anomalies_run38_2026-10-12.csv"])["mode"] == "check"       # one file: checked only
     plan = logic.upload_plan(["report.pdf", "macro.xlsm", "old.XLS", "no extension", "sites.csv"])
@@ -25,6 +25,9 @@ def test_any_file_can_be_chosen_and_the_page_says_what_it_will_do_with_it():
                                                                                  "no extension"]
     assert plan["refused"][0][1] == logic.NOT_A_SHEET and "macros are never accepted" in plan["refused"][1][1]
     assert "old Excel format" in plan["refused"][2][1] and plan["problem"].startswith("Only Excel (.xlsx) and CSV")
+    for name in ("report.pdf", "Slides.PPTX", "letter.docx", "notes.txt", "tool.exe", "no extension"):   # DC-51
+        assert logic.upload_plan([name]) == {"mode": "scan", "problem": None, "refused": [], "note": None}
+    assert "macros are never accepted" in logic.upload_plan(["macro.xlsm"])["note"]     # checked for safety instead
     assert logic.upload_plan(["a.csv", "a.csv"])["problem"] == "The same file was chosen twice."
     assert "An Excel file is checked on its own" in logic.upload_plan(month[:5] + ["book.xlsx"])["problem"]
     assert logic.upload_plan(month[:2])["problem"].startswith("2 files chosen. Choose one file to check it")
@@ -220,7 +223,8 @@ class UploadApi(MonthApi):
     def post_file(self, path: str, filename: str, data: bytes):
         self.posts.append((path, filename))
         from tests.test_dashboard import SHEET_RESULT
-        return SHEET_RESULT
+        from tests.test_dashboard_files import BLOCKED
+        return BLOCKED if path == "/files/scan" else SHEET_RESULT
 
     def post_files(self, path: str, files: list):
         self.posts.append((path, [name for name, _ in files]))
@@ -265,10 +269,24 @@ def test_six_csv_files_under_any_names_are_sent_together_as_the_month():
     assert page.session_state["month-files-round"] == 1                    # an empty picker: not sent twice
 
 
-def test_files_that_cannot_be_checked_are_refused_before_anything_is_sent():
+def test_any_other_file_on_its_own_is_checked_for_safety_and_its_name_never_sent():
+    page, fake = chosen_page("Data Analyst", ["Ahmed contract (signed).PDF"])
+    assert [b.label for b in page.button] == ["Check this file for safety"] and not fake.posts
+    page.button[0].click().run()
+    assert not page.exception and fake.posts == [("/files/scan", "upload.pdf")]          # the extension only
+    assert page.error[0].value.startswith("BLOCKED: Do not open this file.")
+    assert [m.label for m in page.metric][:2] == ["Verdict", "Points found"]
+    page.session_state["chosen"] = []                                                   # the file is removed
+    page.run()
+    assert "month-check" not in page.session_state and not page.error                   # and its result goes
+    page, fake = chosen_page("RAN Engineer", ["macro.xlsm"])
+    assert "macros are never accepted" in page.info[0].value and page.button[0].label == "Check this file for safety"
+
+
+def test_files_that_cannot_go_together_are_refused_before_anything_is_sent():
     page, fake = chosen_page("Data Analyst", ["=cmd|' /C calc'!A0.pdf", "macro.xlsm", "sites.csv"])
     assert not page.button and not fake.posts
-    assert page.warning[0].value.startswith("Only Excel (.xlsx) and CSV files can be checked")
+    assert page.warning[0].value.startswith("Only Excel (.xlsx) and CSV files go together. Choose any other file")
     refused = page.dataframe[0].value
     assert refused["file"].tolist() == ["'=cmd|' /C calc'!A0.pdf", "macro.xlsm"]        # a name is only text
     assert "macros are never accepted" in refused["refused_because"][1]
