@@ -6,3 +6,8 @@
 #
 # The entry below is a reserved test name (RFC 2606 ".example"): it never belongs to anyone.
 phishing-test.example
+#
+# Google's own test pages for Safe Browsing: harmless by design, kept by Google for testing a protection. Listed
+# (1 Nov 2026) to show the block list at work in a demonstration: a name added here is blocked in the sheet check,
+# in RAN Guard's Check a link and in the browser for everyone, once each is rebuilt or reloaded.
+testsafebrowsing.appspot.com

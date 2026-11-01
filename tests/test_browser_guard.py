@@ -40,6 +40,7 @@ CASES = [
     "https://admin:Secret123@evil.example/", "http://127.0.0.1:8443/dashboard/", "https://lab.ranguard.tech/dashboard/",
     "https://sub.bit.ly/x", "localhost:8080/x", "https://[::1]:8443/", "http://user@1.2.3.4:81/", "https://example.com:80/",
     "https://xn--80ak6aa92e.com/", "https://a.b.xn--p1ai/", "https://198.51.100.7:8080/x?y=1",
+    "https://testsafebrowsing.appspot.com/s/phishing.html", "https://appspot.com/", "https://other.appspot.com/",
     "http://www.example.com:443/", "https://www.example.com:8/", "https://www.example.com:79/", "https://www.example.com:81/",
     "https://www.example.com:442/", "https://www.example.com:444/", "https://www.example.com:4430/", "https://[2001:db8::1]:80/",
 ]
@@ -54,6 +55,7 @@ def test_the_rule_lists_are_the_python_ones():
     assert build_extension.main(["--check"]) == 0
     rules = build_extension.rules()
     assert rules["shorteners"] == sorted(links.SHORTENERS) and "phishing-test.example" in rules["blocklist"]
+    assert "testsafebrowsing.appspot.com" in rules["blocklist"] and "appspot.com" not in rules["blocklist"]
 
 
 def test_the_extension_asks_for_the_least_it_needs():
