@@ -25,8 +25,9 @@ documents are in English; talk to the student in Gulf Arabic, simply, a few step
 ## How the code is built
 
 * `backend/app` the API (FastAPI): every rule, role, seal and log. `backend/quality` the rules.
-  `backend/guard` RAN Guard (Windows). `extension/` RAN Guard for the browser (Chrome, Edge).
-  `frontend/dashboard` the dashboard (Streamlit). `tools/` scripts.
+  `backend/guard` RAN Guard (Windows; its scan also runs in the API for "Check a file").
+  `extension/` RAN Guard for the browser (Chrome, Edge). `frontend/dashboard` the dashboard (Streamlit).
+  `tools/` scripts.
 * The API decides everything; the dashboard only shows and asks, as the signed-in user
   (`dashboard/client.py`). A new page: its data in `logic.py` (no Streamlit there, so it is testable), its
   look in `views.py`, its menu entry in `app.py` and `logic.PAGES`, by permission (`backend/app/permissions.py`).

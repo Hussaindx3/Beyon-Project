@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Part of** | D12 Handover package (`docs/handover/README.md`) |
-| **Version** | 1.6 draft, 31 October 2026 (RAN Guard 1.4.0 on testers' own computers through the web address, section 9) · 1.5, 30 October 2026 (RAN Guard for the browser, section 9; the block list rebuilt into it, section 10) · 1.4, 28 October 2026 (web access through Cloudflare for invited e-mails, section 13) · 1.3, 25 October 2026 (access for invited devices through the private tailnet, section 12) · 1.2, 25 October 2026 (the backup and restore drill, section 7; F-22 and F-23) · 1.1, 25 October 2026 (RAN Guard on the staff computers, the network checks, the link block list) · 1.0, 13 October 2026 |
+| **Version** | 1.7 draft, 1 November 2026 (*Check a file* on the dashboard, RAN Guard 1.5.0, sections 9 and 11) · 1.6, 31 October 2026 (RAN Guard 1.4.0 on testers' own computers through the web address, section 9) · 1.5, 30 October 2026 (RAN Guard for the browser, section 9; the block list rebuilt into it, section 10) · 1.4, 28 October 2026 (web access through Cloudflare for invited e-mails, section 13) · 1.3, 25 October 2026 (access for invited devices through the private tailnet, section 12) · 1.2, 25 October 2026 (the backup and restore drill, section 7; F-22 and F-23) · 1.1, 25 October 2026 (RAN Guard on the staff computers, the network checks, the link block list) · 1.0, 13 October 2026 |
 | **For** | Whoever runs the lab: start it, keep it healthy, back it up and react when a check fails |
 
 The README explains every feature step by step; this runbook is the short operational view. Commands
@@ -187,6 +187,7 @@ depends on (a key is added with `--add-key NAME` only when the README says so).
 | Connect a computer | Admin, on the laptop: `.venv\Scripts\python -m tools.enrol_device <computer-name>` writes its device token to `data\devices\` (or `POST /guard/devices`) and prints the command for that computer: `"RAN Guard.exe" --connect https://lab.ranguard.tech <token file> system cloudflare_access.txt` (a tester's own computer, DC-50, `web_access.md` section 8), then delete both files |
 | Stop a computer reporting | Admin: `.venv\Scripts\python -m tools.enrol_device --revoke <token-id>` (or `POST /guard/devices/revoke`) |
 | Check a link | Start menu, *Check a link (RAN Guard)*: the link is judged, never opened |
+| Check a file without RAN Guard | Dashboard, *Check a file* (every role): the same checks on the server, without Windows Defender; the file is deleted after the check, its name never sent (DC-51) |
 | Log | `%LOCALAPPDATA%\RANGuard\guard.log` (verdicts and reports, never a token or a link) |
 | Remove | Settings > Apps > RAN Guard > Uninstall: no `Run` entry, program folder or log is left |
 
@@ -229,6 +230,8 @@ company's code-signing certificate, and turn it on for Office, PDF and ZIP files
 | `ids_scan --live` says Suricata stopped before it started | A sensor of an earlier run still exists, or the lab is not running | The tool removes an old sensor by itself; start the lab (`docker compose up -d`) and try again |
 | Every page answers 502 or 503 | API or dashboard restarting after a rebuild | Wait 30 seconds; `docker compose ps`; if it stays, `docker compose restart proxy` |
 | Sign-in answers 429 | Rate limit (10 per minute) | Wait one minute |
+| *Check a file* says BLOCKED with `scan_failed` | The check could not finish within its limits (60 s, 1 GB): a file built to stop scanners, or the API was overloaded | Treat the file as blocked; `docker compose logs api` shows `file_checked … reasons=scan_failed`; ask IT security to look at the file |
+| *Check a file* answers 503 (*try again in a minute*) or 429 | Two checks already running, or more than ten a minute in one session | Wait a minute |
 | Upload or sheet check answers 413, 415 or 422 | File too large, wrong type, macros, or too much work | The message says which; never weaken the limit to make a file pass |
 | A container keeps restarting | Missing or wrong secret, full disk | `docker compose logs <service>`; check free disk space; never paste a secret into a ticket |
 

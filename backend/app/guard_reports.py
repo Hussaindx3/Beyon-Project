@@ -52,14 +52,18 @@ REPORT_LIMIT = "60/minute"
 DEVICE_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$"
 DEVICE_NAME = re.compile(DEVICE_PATTERN)
 
-Kind = Literal["zip", "ole", "exe", "pdf", "png", "text", "empty", "unknown"]
+Kind = Literal["zip", "ole", "exe", "pdf", "rtf", "png", "jpeg", "gif", "archive", "text", "empty", "unknown"]
 Reason = Literal["disguised_program", "program", "macros", "damaged_office", "malware",
                  "antivirus_unavailable", "other",
                  # content rules (backend/guard/rules/workbook.yar)
                  "excel4_macros", "dde_link", "unc_link", "external_link", "embedded_object", "activex",
                  "content_unchecked",
                  # links inside a file, judged without opening them (guard/officelinks.py, quality/links.py)
-                 "dangerous_link", "link_to_check"]
+                 "dangerous_link", "link_to_check",
+                 # any file type (DC-51, RAN Guard 1.5.0): scripts and installers by name, what an archive holds,
+                 # and what a PDF could do (guard/documents.py)
+                 "runs_code", "program_inside", "archive_unchecked", "pdf_launch", "pdf_javascript",
+                 "pdf_encrypted", "pdf_unchecked"]
 
 
 class DeviceIn(BaseModel):

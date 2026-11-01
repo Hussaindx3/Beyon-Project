@@ -28,3 +28,7 @@ cryptography==50.0.2
 # defusedxml guards the XML parser
 openpyxl==3.1.5
 defusedxml==0.7.1
+# RAN Guard's checks on any file (backend/guard: POST /files/scan on the server, and RAN Guard.exe):
+# macros in Office files (oletools, which reads them without running them) and the content rules (YARA)
+oletools==0.60.2
+yara-python==4.5.4

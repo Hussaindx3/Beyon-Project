@@ -884,7 +884,7 @@ def workflow_page() -> None:
         publish_tab(data)
 
 
-MONTH_CHECK = "month-check"      # the check of one file chosen here: (its file id, the API's answer)
+MONTH_CHECK = "month-check"      # the check of one file chosen here: (its file id, "check" or "scan", the API's answer)
 UPLOAD_ROUND = "month-files-round"   # a new, empty file picker after each upload, so a month is not sent twice
 
 
@@ -893,7 +893,8 @@ def upload_panel() -> None:
         st.caption("Choose any file on this computer, at most 20 MB each. The month's six RAN tables as CSV files, "
                    "under any names (" + ", ".join(logic.MONTH_TABLES) + "), are uploaded together: the API "
                    "recognises each table by its columns and stores all six or none. One Excel (.xlsx) or CSV file "
-                   "on its own is checked here and kept nowhere. Other kinds of file are refused.")
+                   "on its own is checked here and kept nowhere. Any other file on its own (PDF, Word, PowerPoint, a "
+                   "program...) is checked for safety with RAN Guard's checks, and kept nowhere either.")
         files = st.file_uploader("Files", accept_multiple_files=True,
                                  key=f"month-files-{st.session_state.get(UPLOAD_ROUND, 0)}",
                                  help="Any file can be chosen; the API checks its real type and content.")
@@ -907,10 +908,12 @@ def upload_actions(files: list) -> None:
         st.warning(plan["problem"], icon=":material/warning:")
     if plan["refused"]:                                     # the chosen names only in a table, neutralised
         table([{"file": n, "refused_because": r} for n, r in plan["refused"]], ["file", "refused_because"])
-    if plan["mode"] != "check":
+    if plan["mode"] not in ("check", "scan"):
         st.session_state.pop(MONTH_CHECK, None)              # a check goes when its file is removed
     if plan["mode"] == "check":
         check_one_file(files[0])
+    elif plan["mode"] == "scan":
+        scan_one_file(files[0], plan["note"])
     elif plan["mode"] == "month" and st.button("Upload as the month's data", type="primary",
                                                icon=":material/upload:"):
         try:
@@ -930,12 +933,30 @@ def check_one_file(upload) -> None:
                 result = api().post_file("/sheets/check", upload.name, upload.getvalue())
         except ApiError as error:
             return handle(error)
-        st.session_state[MONTH_CHECK] = (upload.file_id, result)
+        st.session_state[MONTH_CHECK] = (upload.file_id, "check", result)
     saved = st.session_state.get(MONTH_CHECK)
-    if saved and saved[0] == upload.file_id:                 # never the result of another file
+    if saved and saved[:2] == (upload.file_id, "check"):    # never the result of another file
         st.caption("Checked only: this file was not stored and goes no further. To upload the month's data, "
                    "choose its six CSV files together.")
-        sheet_result(saved[1])
+        sheet_result(saved[2])
+
+
+def scan_one_file(upload, note: str | None) -> None:
+    """One file of another type chosen on its own: the API checks it for safety (POST /files/scan, the same checks
+    as the Check a file page); its name never leaves the browser and nothing is stored."""
+    if note:                                                 # our own words, from the extension only
+        st.info(f"Its data cannot be checked as a sheet: {note}. It can still be checked for safety.",
+                icon=":material/info:")
+    if st.button("Check this file for safety", type="primary", icon=":material/policy:"):
+        try:
+            with st.spinner("Checking the file…"):
+                result = api().post_file("/files/scan", logic.upload_name(upload.name), upload.getvalue())
+        except ApiError as error:
+            return handle(error)
+        st.session_state[MONTH_CHECK] = (upload.file_id, "scan", result)
+    saved = st.session_state.get(MONTH_CHECK)
+    if saved and saved[:2] == (upload.file_id, "scan"):     # never the result of another file
+        file_result(saved[2])
 
 
 def start_run(batch_id: int, corrected: bool) -> None:
@@ -1254,7 +1275,8 @@ def sheet_page() -> None:
     with st.container(border=True):
         upload = st.file_uploader("Sheet to check", type=["xlsx", "csv"],
                                   help="One Excel (.xlsx) or CSV file, any name and layout, at most 20 MB. Macros, "
-                                       "oversized files and other file types are refused.")
+                                       "oversized files and other file types are refused: check any other file for "
+                                       "safety on the Check a file page.")
         if upload is not None and st.button("Check the sheet", type="primary", icon=":material/fact_check:"):
             try:
                 with st.spinner("Checking and analysing the sheet…"):
@@ -1268,6 +1290,57 @@ def sheet_page() -> None:
     saved = st.session_state.get("sheet_check")
     if saved and saved[0] == upload.file_id:                # never the result of another file
         sheet_result(saved[1])
+
+
+def file_page() -> None:
+    header("Check a file", "Any file, before you open it: an attachment, a download, a file from a USB stick. The "
+                           "API checks it with RAN Guard's checks without opening it, then deletes it. Its name is "
+                           "never sent: only its type.")
+    with st.container(border=True):
+        upload = st.file_uploader("File to check", help="Any type, at most 20 MB. The dashboard sends the file as "
+                                                        "\"upload\" plus its extension, so its name never leaves "
+                                                        "your browser.")
+        if upload is not None and st.button("Check the file", type="primary", icon=":material/policy:"):
+            try:
+                with st.spinner("Checking the file…"):
+                    result = api().post_file("/files/scan", logic.upload_name(upload.name), upload.getvalue())
+            except ApiError as error:
+                return handle(error)
+            st.session_state["file_check"] = (upload.file_id, result)
+    if upload is None:
+        st.session_state.pop("file_check", None)          # the result goes when the file is removed
+        what_is_checked()
+        return
+    saved = st.session_state.get("file_check")
+    if saved and saved[0] == upload.file_id:                # never the result of another file
+        file_result(saved[1])
+
+
+def file_result(result: dict) -> None:
+    view = logic.file_view(result)
+    show = {"BLOCKED": (st.error, ":material/block:"), "WARNING": (st.warning, ":material/warning:"),
+            "CLEAN": (st.success, ":material/check_circle:")}[view["verdict"]]
+    show[0](f"{view['verdict']}: {view['meaning']} {view['next_step']}", icon=show[1])
+    figures([("Verdict", view["verdict"]), ("Points found", view["found"]), ("Real type", view["type"]),
+             ("Size", view["size"])],
+            {"Points found": "Checks that gave Blocked or Warning.",
+             "Real type": "From the file's first bytes, not from its name. Extension sent: " + view["extension"]})
+    with panel("Checks", "Blocked and Warning first. A link or a macro word shown here comes from inside the file: "
+                         "do not open or copy it."):
+        table(view["checks"], ["check", "result", "detail"], column_config={
+            "check": st.column_config.TextColumn("Check", width="small"),
+            "result": st.column_config.TextColumn("Result", width="small"),
+            "detail": st.column_config.TextColumn("Detail", width="large", help="Select a cell to read all of it.")})
+    st.caption(logic.NOT_CHECKED)
+    st.caption(f"Checked in {view['seconds']:.1f} s. The file was deleted after the check. Its fingerprint (SHA-256), "
+               "kept in the audit log with the verdict, for IT Security:")
+    st.code(view["sha256"], language=None)
+
+
+def what_is_checked() -> None:
+    with panel("What is checked", "The same checks as RAN Guard on a computer, except the antivirus."):
+        st.markdown("\n".join(f"* **{name}** ({kinds}): {what}" for name, kinds, what in logic.FILE_CHECKS))   # our text
+        st.caption(logic.NOT_CHECKED)
 
 
 def score_panel(result: dict, analysis: dict) -> None:

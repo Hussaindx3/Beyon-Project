@@ -7,9 +7,8 @@ requests==2.33.1
 # Security scanning (python -m tools.security_scan): code analysis and known-vulnerability audit
 bandit==1.9.4
 pip-audit==2.10.1
-# RAN Guard desktop tool (backend\guard) and its build (packaging\build_exe.bat)
-oletools==0.60.2
-yara-python==4.5.4
+# RAN Guard desktop tool (backend\guard) and its build (packaging\build_exe.bat); oletools and
+# yara-python come with backend/requirements.txt (the API checks files with them too)
 pyinstaller==6.22.3
 # Machine learning beside the behaviour rules (python -m tools.behaviour_ml; phase 5)
 scikit-learn==1.9.1
