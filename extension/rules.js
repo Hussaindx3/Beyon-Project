@@ -32,6 +32,7 @@ export const RULES = Object.freeze({
   "maxLength": 2000,
   "maxText": 32767,
   "blocklist": [
-    "phishing-test.example"
+    "phishing-test.example",
+    "testsafebrowsing.appspot.com"
   ]
 });

@@ -87,6 +87,8 @@ def test_the_block_list_covers_subdomains_and_ignores_comments(tmp_path):
     result = links.check_link("https://login.phishing-test.example/", names)
     assert result.verdict == "BLOCK" and result.reasons[0].code == "blocklisted"
     assert links.check_link("https://notphishing-test.example/", names).verdict == "ALLOW"   # not a subdomain
+    google_test = links.check_link("https://testsafebrowsing.appspot.com/s/phishing.html", names)
+    assert google_test.verdict == "BLOCK" and links.check_link("https://example.appspot.com/", names).verdict == "ALLOW"
     assert links._blocklist(tmp_path / "missing.txt") == frozenset()
 
 
