@@ -135,9 +135,9 @@ def main() -> None:
     settings.audit_signing_key()
     settings.data_encryption_secret()
 
-    from app.db import engine                     # imported here so the module can be tested without a database
+    from app.db import audit_engine, engine                     # imported here so the module can be tested without a database
     security_log.setLevel(logging.INFO)
-    audit.target_engine = engine
+    audit.target_engine = audit_engine                # its own connections (F-36)
     security_log.addHandler(audit.AuditChainHandler())
 
     stop = threading.Event()
