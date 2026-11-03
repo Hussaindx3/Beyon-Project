@@ -143,7 +143,10 @@ def packages() -> Result:
             continue
         counted.append(f"{name} ({count})")
         findings += lines
-    summary = f"{', '.join(counted) or 'nothing'} packages: {len(findings)} known vulnerabilit{'y' if len(findings) == 1 else 'ies'}"
+    checked = f"{', '.join(counted)} packages" if counted else "no requirement file checked"
+    summary = f"{checked}: {len(findings)} known vulnerabilit{'y' if len(findings) == 1 else 'ies'}"
+    if errors:
+        summary += f" ({len(errors)} not checked: see below)"
     return Result("pip-audit, files", not findings and not errors, summary, findings + errors)
 
 
@@ -154,7 +157,7 @@ def frozen(text: str) -> list:
 def containers() -> Result:
     if shutil.which("docker") is None:
         return Result("pip-audit, running", None, "skipped: Docker not found")
-    counted, findings, missing = [], [], []
+    counted, findings, errors, missing = [], [], [], []
     with tempfile.TemporaryDirectory() as folder:
         for service in SERVICES:
             proc = run(["docker", "compose", "exec", "-T", service, "python", "-m", "pip", "freeze"])
@@ -165,17 +168,20 @@ def containers() -> Result:
             path = Path(folder) / f"{service}.txt"
             path.write_text("\n".join(pins) + "\n", encoding="utf-8")
             count, lines = audit(path, f"{service} container", pinned_only=True)
-            if count is None:
-                findings += lines
+            if count is None:                     # pip-audit did not run: not a vulnerability (3 Nov)
+                errors += lines
                 continue
             counted.append(f"{service} ({count})")
             findings += lines
-    if not counted and missing:
+    if not counted and not errors and missing:
         return Result("pip-audit, running", None, "skipped: start the lab first (docker compose up -d)")
-    summary = f"{', '.join(counted)} installed packages: {len(findings)} known vulnerabilit{'y' if len(findings) == 1 else 'ies'}"
+    checked = f"{', '.join(counted)} installed packages" if counted else "no installed package checked"
+    summary = f"{checked}: {len(findings)} known vulnerabilit{'y' if len(findings) == 1 else 'ies'}"
+    if errors:
+        summary += f" ({len(errors)} not checked: see below)"
     if missing:
         summary += f" (not running: {', '.join(missing)})"
-    return Result("pip-audit, running", not findings, summary, findings)
+    return Result("pip-audit, running", not findings and not errors, summary, findings + errors)
 
 
 # --------------------------------------------------------------------------- 4. hardening

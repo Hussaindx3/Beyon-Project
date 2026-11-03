@@ -149,3 +149,21 @@ def test_zap_alerts_are_summarised_by_risk():
     assert not result.passed and result.summary == "27 read endpoints attacked: 1 medium/high, 2 low/info, 0 reviewed"
     assert result.details[0] == "high 40018 SQL Injection (2 URLs)"
     assert scan.summarise_zap({"site": [{"alerts": report["site"][0]["alerts"][1:]}]}, endpoints=27).passed
+
+
+def test_a_package_audit_that_could_not_run_is_not_counted_as_a_vulnerability(monkeypatch):
+    """3 Nov: with no internet for PyPI, the scan said '2 known vulnerabilities' when there were none: it had
+    counted the two audits that did not run. They are listed as not checked, and the check still fails."""
+    from types import SimpleNamespace
+    monkeypatch.setattr(scan.shutil, "which", lambda name: "docker")
+    monkeypatch.setattr(scan, "run", lambda command: SimpleNamespace(returncode=0, stdout="fastapi==0.141.1\n",
+                                                                     stderr=""))
+    offline = "pip-audit did not run (internet needed for PyPI): Failed to resolve 'pypi.org'"
+    monkeypatch.setattr(scan, "audit", lambda path, source, pinned_only=False: (None, [f"{source}: {offline}"]))
+    result = scan.containers()
+    assert result.passed is False
+    assert result.summary == "no installed package checked: 0 known vulnerabilities (2 not checked: see below)"
+    assert result.details == [f"api container: {offline}", f"dashboard container: {offline}"]
+    files = scan.packages()
+    assert files.passed is False
+    assert files.summary == "no requirement file checked: 0 known vulnerabilities (3 not checked: see below)"

@@ -41,6 +41,20 @@ engine = create_engine(
     connect_args={"connect_timeout": 5},
 )
 
+# The audit chain's own connections (F-36). A request holds a connection from `engine` while it logs a
+# security event, and the event is written at once (app/audit.py). Taken from the same pool, a busy API could
+# hold every connection with requests that each waited for one more to log: everything stalled for the pool's
+# 30 s, the event being written was lost, and requests failed meanwhile (seen in the ZAP scan of 3 Nov).
+# One writer at a time (audit._chain_lock), so two connections are enough; it never waits for the requests.
+audit_engine = create_engine(
+    app_url,
+    pool_pre_ping=True,
+    pool_size=2,
+    max_overflow=0,
+    pool_timeout=10,
+    connect_args={"connect_timeout": 5},
+)
+
 
 def get_connection():
     """FastAPI dependency: one database connection per request, always closed afterwards."""

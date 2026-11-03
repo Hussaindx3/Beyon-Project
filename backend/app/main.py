@@ -6,13 +6,14 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 
 from slowapi.errors import RateLimitExceeded
 
 from app import (admin, anomalies, audit, auth, corrections, datasets, exports, file_scan, guard_reports,
                  integrity, publications, security_monitor, sheets, sites, validation)
 from app.config import settings
-from app.db import engine
+from app.db import audit_engine, engine
 from app.ratelimit import limiter, too_many_requests
 from app.responses import UNAVAILABLE
 
@@ -31,7 +32,7 @@ settings.data_encryption_secret()
 # Every security event also goes into the tamper-evident audit chain in the database (F-04).
 # The level is set here so the audit trail never depends on how logging is configured elsewhere.
 security_log.setLevel(logging.INFO)
-audit.target_engine = engine
+audit.target_engine = audit_engine                     # its own connections, never the requests' (F-36)
 security_log.addHandler(audit.AuditChainHandler())
 
 app = FastAPI(
@@ -103,6 +104,16 @@ async def invalid_request(request: Request, exc: RequestValidationError) -> JSON
     route = getattr(request.scope.get("route"), "path", "unknown")  # route template, never raw user text
     security_log.info("request_rejected reason=invalid_input route=%s fields=%s", route, ",".join(fields))
     return JSONResponse(status_code=422, content={"detail": "Invalid request", "fields": fields})
+
+
+@app.exception_handler(PoolTimeout)
+async def service_busy(request: Request, exc: PoolTimeout) -> JSONResponse:
+    """Every database connection was in use for 30 s (F-36): a clear 503 that says to try again, logged, instead
+    of a 500 and a stack trace. Many of them in a short time are a sign of a flood (denial of service)."""
+    route = getattr(request.scope.get("route"), "path", "unknown")  # route template, never raw user text
+    security_log.warning("service_busy reason=database_pool route=%s", route)
+    return JSONResponse(status_code=503, content={"detail": "The service is busy; try again in a minute"},
+                        headers={"Retry-After": "30"})
 
 
 @app.get("/health")

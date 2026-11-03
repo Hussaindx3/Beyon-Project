@@ -164,11 +164,11 @@ def main(argv: list[str] | None = None) -> int:
 
     from app import audit
     from app.config import settings
-    from app.db import engine                          # imported here so the module can be tested without a database
+    from app.db import audit_engine, engine                          # imported here so the module can be tested without a database
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     settings.audit_signing_key()                      # fail fast: without the chain key no evidence can be written
     security_log.setLevel(logging.INFO)
-    audit.target_engine = engine
+    audit.target_engine = audit_engine                # its own connections (F-36)
     security_log.addHandler(audit.AuditChainHandler())
     with engine.connect() as conn:
         result = import_alerts(conn, groups, counted, args[0])
