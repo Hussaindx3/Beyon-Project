@@ -17,6 +17,13 @@ from guard.report import report_async
 from quality.links import check_link
 
 
+# BLOCKED only because the file could not be fully checked (too large to unpack within the limits, damaged, or
+# protected by a password): nothing harmful was found, the check simply could not finish. The user may open such a
+# file anyway after typing a confirmation, and the Admin is told (DC-52). Every other reason to block (malware, a
+# disguised program, macros, a dangerous link, a launch action ...) is final.
+OPEN_ANYWAY = {"content_unchecked"}
+
+
 @dataclass
 class Check:
     name: str          # what was checked
@@ -39,6 +46,12 @@ class ScanReport:
         if "block" in statuses:
             return "BLOCKED"
         return "WARNING" if "warn" in statuses else "CLEAN"
+
+    @property
+    def can_open_anyway(self) -> bool:
+        """BLOCKED only because it could not be fully checked (OPEN_ANYWAY), for no other reason."""
+        blocking = {check.code for check in self.checks if check.status == "block"}
+        return self.verdict == "BLOCKED" and bool(blocking) and blocking <= OPEN_ANYWAY
 
 
 def judge_links(links: list[OfficeLink], shares_reported: bool) -> tuple[list, list]:
