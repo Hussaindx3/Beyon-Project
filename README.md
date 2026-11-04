@@ -613,6 +613,8 @@ packaging\build_installer.bat                       # builds RAN Guard.exe, then
 .venv\Scripts\python -m tools.measure_guard --stop <risky files> --clean <clean files>   # EM-12
 ```
 
+A file blocked only because it could not be fully checked (too large to unpack, damaged, locked) can be opened after typing OPEN; the Admin sees it on *Blocked files* as *Opened anyway by the user* (DC-52). Every other block is final.
+
 RAN Guard 1.4.0 and later also report from testers' own computers through the web address, with Cloudflare's service token for RAN Guard and each computer's device token (DC-50; `docs/handover/web_access.md`, section 8).
 
 Its log is `%LOCALAPPDATA%\RANGuard\guard.log` (every start, verdict and report; never a token). Only

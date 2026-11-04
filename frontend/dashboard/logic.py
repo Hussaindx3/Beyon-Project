@@ -264,7 +264,8 @@ GUARD_REASONS = {"macros": "Macros (not allowed)", "disguised_program": "Program
                  "runs_code": "Runs code when opened (script, installer, shortcut)",
                  "program_inside": "Program or script inside", "archive_unchecked": "Archive not opened",
                  "pdf_launch": "PDF that can start a program", "pdf_javascript": "PDF with JavaScript",
-                 "pdf_encrypted": "Encrypted PDF", "pdf_unchecked": "PDF not fully checked"}
+                 "pdf_encrypted": "Encrypted PDF", "pdf_unchecked": "PDF not fully checked",
+                 "user_override": "Opened anyway by the user"}                    # DC-52
 FINGERPRINT_SHOWN = 12                                      # characters of the SHA-256 shown in the table
 FIELD = re.compile(r"(?:^| )([a-z0-9_]+)=(\S*)")
 

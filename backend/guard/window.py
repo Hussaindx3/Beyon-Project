@@ -15,6 +15,7 @@ from tkinter import messagebox, ttk
 from guard.identify import sha256_of
 from guard.scan import ScanReport, scan_file
 from guard.launch import open_file
+from guard.report import report_async
 from quality.links import check_link
 
 
@@ -40,6 +41,20 @@ VERDICTS = {  # verdict: (status, title, what the user should do next)
     "BLOCKED": ("block", "Blocked",
                 "Not opened. If you expected this file, ask the sender for a clean copy."),
 }
+
+
+CONFIRM_WORD = "OPEN"                 # typed to open a file RAN Guard could not fully check (DC-52)
+OPEN_ANYWAY_TEXT = (
+    "RAN Guard found nothing harmful, but it could not check everything inside this file. Files are sometimes "
+    "made very large, damaged or locked with a password on purpose, to hide something from scanners.",
+    "Open it only if you know where it came from and you expected it. Your administrator will see that you "
+    "opened it (its fingerprint, never its name).",
+)
+
+
+def confirmed(text: str) -> bool:
+    """The confirmation word, typed by the person (spaces and capitals do not matter)."""
+    return text.strip().upper() == CONFIRM_WORD
 
 
 def size_text(size: int) -> str:
@@ -131,6 +146,9 @@ class GuardWindow:
 
         # The verdict: a coloured stripe, a title and the next step, readable at a glance
         status, title, message = VERDICTS[report.verdict]
+        if report.can_open_anyway:
+            message = ("Not opened: RAN Guard could not check all of it. Ask the sender for a smaller or unlocked "
+                       "copy, or open it anyway if you know this file.")
         text, background, accent = STATUS[status]
         banner = tk.Frame(self.root, bg=background)
         banner.pack(fill="x", pady=(0, 14))
@@ -153,22 +171,74 @@ class GuardWindow:
             button(buttons, "Open anyway", self._open, primary=False)
         else:
             primary = button(buttons, "Close", self.root.destroy, primary=True)
+            if report.can_open_anyway:                 # could not be fully checked: nothing else was wrong
+                button(buttons, "Open anyway…", self._confirm_open, primary=False)
         self._keys(primary)
         centre(self.root)
+
+    def _confirm_open(self):
+        """A file blocked only because it could not be fully checked opens after the person types OPEN; the safe
+        choice (Cancel) stays the coloured button, and Enter presses it."""
+        dialog = self.dialog = tk.Toplevel(self.root)
+        dialog.title("RAN Guard")
+        dialog.configure(bg="white", padx=20, pady=16)
+        dialog.resizable(False, False)
+        dialog.transient(self.root)
+        tk.Label(dialog, text="Open a file RAN Guard could not fully check?", font=(FONT, 12, "bold"), fg=INK,
+                 bg="white").pack(anchor="w")
+        for line in OPEN_ANYWAY_TEXT:
+            tk.Label(dialog, text=line, font=(FONT, 10), fg=INK, bg="white", wraplength=420,
+                     justify="left").pack(anchor="w", pady=(6, 0))
+        tk.Label(dialog, text=f"Type {CONFIRM_WORD} to confirm", font=(FONT, 10, "bold"), fg=INK,
+                 bg="white").pack(anchor="w", pady=(10, 2))
+        self.confirm_text = tk.StringVar(dialog)
+        entry = self.confirm_entry = tk.Entry(dialog, textvariable=self.confirm_text, font=("Consolas", 11),
+                                              width=12, relief="solid", bd=1)
+        entry.pack(anchor="w", ipady=3)
+        buttons = tk.Frame(dialog, bg="white")
+        buttons.pack(fill="x", pady=(14, 0))
+        cancel = button(buttons, "Cancel", dialog.destroy, primary=True)
+        go = self.confirm_button = button(buttons, "Open", self._open_anyway, primary=False)
+        go.config(state="disabled")
+        self.confirm_text.trace_add("write", lambda *_: self._update_confirm())   # typed or pasted
+        dialog.bind("<Return>", lambda e: cancel.invoke())
+        dialog.bind("<Escape>", lambda e: dialog.destroy())
+        centre(dialog)
+        entry.focus_set()
+        dialog.after(50, self._hold_focus)
+
+    def _update_confirm(self):
+        self.confirm_button.config(state="normal" if confirmed(self.confirm_text.get()) else "disabled")
+
+    def _hold_focus(self):
+        try:                                          # the confirmation keeps the focus until it is answered
+            self.dialog.grab_set()
+        except tk.TclError:                           # not on screen yet, or already closed
+            pass
+
+    def _open_anyway(self):
+        if not confirmed(self.confirm_text.get()):
+            return
+        self.dialog.destroy()
+        self._open(opened_anyway=True)
 
     def _keys(self, primary: tk.Button):
         """Enter presses the safe button, Escape closes."""
         self.root.bind("<Return>", lambda e: primary.invoke())
         primary.focus_set()
 
-    def _open(self):
+    def _open(self, opened_anyway: bool = False):
         # The file must still be the one that was scanned: it could have been swapped in the meantime
         if sha256_of(self.path) != self.report.sha256:
             messagebox.showerror("RAN Guard", "The file changed after the scan. Scan it again.")
             return
+        if opened_anyway:                              # recorded on this computer and reported to the Admin
+            from guard.app import log                  # late import: guard.app starts this window
+            log(f"opened_anyway kind={self.report.kind} sha256={self.report.sha256[:12]}")
+            report_async(self.report, opened_anyway=True)
         if hasattr(os, "startfile"):                   # Windows: open with the file's usual program
-            # Opened only after a scan that allowed it, and only if the file is unchanged since
-            # (Bandit B606 reviewed 19 Oct)
+            # Opened only after a scan that allowed it, or that the person confirmed for a file that could not
+            # be fully checked (DC-52), and only if the file is unchanged since (Bandit B606 reviewed 3 Nov)
             open_file(self.path)                    # nosec B606
         self.root.destroy()
 

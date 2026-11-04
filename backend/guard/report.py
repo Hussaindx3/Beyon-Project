@@ -198,10 +198,15 @@ def configured() -> bool:
 
 # --------------------------------------------------------------------------- sending
 
-def payload(report) -> dict:
+OPENED_ANYWAY = "user_override"              # the user opened a blocked file after confirming (DC-52)
+
+
+def payload(report, opened_anyway: bool = False) -> dict:
     """The report the API accepts: codes and fingerprints only (see app/guard_reports.py)."""
     extension = report.path.suffix.lower()
     reasons = sorted({check.code for check in report.checks if check.status != "ok" and check.code}) or ["other"]
+    if opened_anyway:
+        reasons = sorted(set(reasons) | {OPENED_ANYWAY})
     return {"sha256": report.sha256, "kind": report.kind,
             "extension": extension if EXTENSION.match(extension) else "",
             "verdict": report.verdict, "reasons": reasons}
@@ -239,12 +244,13 @@ def _send_all(new: dict) -> None:
     log(f"report sent={len(queue) - len(unsent) - dropped} waiting={len(unsent)} dropped={dropped}")
 
 
-def report_async(report) -> None:
-    """Send a BLOCKED or WARNING result in the background; clean files are never reported."""
+def report_async(report, opened_anyway: bool = False) -> None:
+    """Send a BLOCKED or WARNING result in the background; clean files are never reported. A blocked file the
+    user opened anyway is reported again, with the reason user_override."""
     if report.verdict == "CLEAN" or not configured() or sys.platform != "win32":
         return
     # Not a daemon thread: closing the window still lets the report finish (at most a few seconds)
-    threading.Thread(target=_send_all, args=(payload(report),), name="guard-report").start()
+    threading.Thread(target=_send_all, args=(payload(report, opened_anyway),), name="guard-report").start()
 
 
 if __name__ == "__main__":

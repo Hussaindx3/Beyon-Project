@@ -63,7 +63,9 @@ Reason = Literal["disguised_program", "program", "macros", "damaged_office", "ma
                  # any file type (DC-51, RAN Guard 1.5.0): scripts and installers by name, what an archive holds,
                  # and what a PDF could do (guard/documents.py)
                  "runs_code", "program_inside", "archive_unchecked", "pdf_launch", "pdf_javascript",
-                 "pdf_encrypted", "pdf_unchecked"]
+                 "pdf_encrypted", "pdf_unchecked",
+                 # the user opened a blocked file anyway after confirming (DC-52, guard/window.py)
+                 "user_override"]
 
 
 class DeviceIn(BaseModel):

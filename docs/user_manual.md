@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Husain Abdulla (202204456), Bahrain Polytechnic · CLP at Beyon (Batelco), RAN Radio Back-office |
-| **Version** | 1.4 draft, 1 November 2026 (*Check a file* for every role, section 5a; RAN Guard 1.5.0) · 1.3, 31 October 2026 (RAN Guard 1.4.0 on a tester's own computer) · 1.2, 30 October 2026 (RAN Guard in Chrome and Edge, section 10) · 1.1, 25 October 2026 (screenshots; RAN Guard 1.3.1; the browser's *Not secure* in the lab) · 1.0, 25 October 2026 |
+| **Version** | 1.5 draft, 3 November 2026 (RAN Guard: *Open anyway* for a file that could not be fully checked) · 1.4, 1 November 2026 (*Check a file* for every role, section 5a; RAN Guard 1.5.0) · 1.3, 31 October 2026 (RAN Guard 1.4.0 on a tester's own computer) · 1.2, 30 October 2026 (RAN Guard in Chrome and Edge, section 10) · 1.1, 25 October 2026 (screenshots; RAN Guard 1.3.1; the browser's *Not secure* in the lab) · 1.0, 25 October 2026 |
 | **For** | Everyone who uses the system: RAN engineers, data analysts, auditors, administrators and interns, and every staff member with RAN Guard on their computer |
 | **Related** | `README.md` (every feature, for the people who run the lab), `docs/handover/runbook.md` (operations) |
 
@@ -323,6 +323,7 @@ default. A new download is scanned by itself; a clean download stays quiet.
 | ✓ **Clean** | Open it with **Open** (RAN Guard checks again that the file was not changed since the scan) |
 | ! **Be careful** | Open it only if you trust where it came from (**Open anyway**); otherwise close it and ask the sender |
 | ✕ **Blocked** | It is not opened. If you expected the file, ask the sender for a clean copy. Never try to open it another way |
+| ✕ **Blocked**, *could not be fully checked* only | Nothing harmful was found, but the file is too large to unpack, damaged or locked with a password. Ask the sender for a smaller or unlocked copy; if you know the file, **Open anyway…**, read the warning and type **OPEN**. The administrator sees that you opened it (never its name). Any other reason to block has no *Open anyway* |
 
 **Check a link:** open the Start menu, type **Check a link**, paste the link you were sent and press **Check**.
 RAN Guard judges it from its text and **never opens it**: red *Do not open it*, yellow *Check it before
