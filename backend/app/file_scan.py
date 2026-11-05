@@ -7,8 +7,9 @@ an attachment too. Before this, the dashboard could only check sheets (.xlsx and
 What is checked: the real type against the name (a disguised program is blocked), types that run code
 (scripts, installers, shortcuts), macros in Office files, the content rules and the links inside Office
 files, the programs, scripts and archives inside a ZIP, and the scripts, launch actions, embedded files and
-links of a PDF or an RTF document. What is not: known viruses. There is no antivirus on the server
-(Windows Defender runs only on the computers), and the answer says so (antivirus=false).
+links of a PDF or an RTF document. Known viruses: by ClamAV, the lab's antivirus in its own container (DC-53,
+app/antivirus.py), when it is set (ANTIVIRUS_HOST); the answer says whether it ran (antivirus) and which
+signatures it used. ClamAV not reachable gives WARNING, never CLEAN.
 
 Trust boundary TB-2: the file is untrusted, and parsing it is the risk (threat model T-59).
 * at most 20 MB: the request size is checked before the body is read (UploadSizeLimit), then the bytes;
@@ -37,6 +38,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field, ValidationError
 
+from app import antivirus
 from app.auth import AuthContext
 from app.authz import require
 from app.ratelimit import limiter
@@ -86,7 +88,8 @@ class FileScanOut(BaseModel):
     size: int
     sha256: str
     checks: list[FileCheck]
-    antivirus: bool = False           # no antivirus ran: there is none on the server
+    antivirus: bool = False           # ClamAV scanned it (clean or found); false when it is not set or not reachable
+    antivirus_version: str = ""       # ClamAV's version and the date of its signatures
     seconds: float
 
 
@@ -120,6 +123,18 @@ def run_worker(target: Path, kind: str) -> WorkerOut:
     return result if result.checks else failed(kind, "no check ran")
 
 
+def antivirus_check(data: bytes, result: WorkerOut) -> tuple[bool, str]:
+    """ClamAV's answer as one more check (in memory: the bytes, never the name). (scanned, version)."""
+    if not antivirus.configured():
+        return False, ""
+    answer = antivirus.scan(data)
+    status, code = {"clean": ("ok", ""), "threat": ("block", "malware")}.get(answer.status,
+                                                                            ("warn", "antivirus_unavailable"))
+    result.checks.append(FileCheck(name="Antivirus", status=status, detail=answer.detail, code=code))
+    scanned = answer.status in ("clean", "threat")
+    return scanned, antivirus.version() if scanned else ""
+
+
 @router.post("/scan", response_model=FileScanOut, responses=REFUSED)
 @limiter.limit(LIMIT, key_func=session_key)
 def scan_file(request: Request,
@@ -144,6 +159,7 @@ def scan_file(request: Request,
             with os.fdopen(descriptor, "wb") as copy:
                 copy.write(data)
             result = run_worker(target, kind)
+        scanned, av_version = antivirus_check(data, result)
     finally:
         SLOTS.release()
     seconds = round(time.monotonic() - started, 2)
@@ -155,4 +171,5 @@ def scan_file(request: Request,
                      verdict, result.kind, extension or "-", ",".join(reasons) or "-", len(data), sha256, seconds,
                      current.username)
     return FileScanOut(verdict=verdict, kind=result.kind, type_name=TYPE_NAMES.get(result.kind, result.kind),
-                       extension=extension, size=len(data), sha256=sha256, checks=checks, seconds=seconds)
+                       extension=extension, size=len(data), sha256=sha256, checks=checks, antivirus=scanned,
+                       antivirus_version=av_version, seconds=seconds)
