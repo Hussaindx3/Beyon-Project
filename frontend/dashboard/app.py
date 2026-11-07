@@ -3,7 +3,8 @@
 Security behaviour:
 * sign-in goes to the API (same lockout, rate limit and logging as /docs); the token is kept
   on the server only, never in a cookie or in the browser; a refresh finds it again through the
-  browser's random HttpOnly identifier (sessions.py, DC-44), for as long as the API still accepts it;
+  browser's random HttpOnly identifier and the tab's own (sessions.py, DC-44, DC-54), for as long as
+  the API still accepts it, so two tabs signed in as two people stay two people (a new tab signs in);
 * the dashboard has no password, key or database account of its own: every page asks the API
   with the user's token, so roles, masking and logging are exactly the API's;
 * pages are offered by permission, but the API is what refuses (hiding is not the protection);
@@ -54,6 +55,27 @@ def this_browser() -> str | None:
     return sessions.browser_id(cookies())
 
 
+def address_tab() -> str | None:
+    """The tab identifier in this tab's address (?tab=, DC-54), or None."""
+    try:
+        return sessions.tab_id(st.query_params.get(sessions.TAB))
+    except Exception:
+        return None
+
+
+def keep_tab_in_address() -> None:
+    """Put this tab's identifier back in its address: moving to another page of the menu clears the address's
+    parameters, and a refresh must find this tab's own sign-in."""
+    tab = st.session_state.get("tab")
+    if tab and address_tab() != tab:
+        st.query_params[sessions.TAB] = tab
+
+
+def drop_tab_from_address() -> None:
+    if sessions.TAB in st.query_params:
+        del st.query_params[sessions.TAB]
+
+
 def front_page(form_title: str):
     """The two halves of the sign-in and password pages: the name and the form on the left, the drawing on
     the right. On a phone the halves stack in that order, so the form comes before the drawing.
@@ -95,9 +117,11 @@ def sign_in() -> None:
                      icon=":material/error:")
             return
     st.session_state["api"] = api
+    st.session_state["tab"] = tab = sessions.new_tab_id()      # a new one at every sign-in, never one from a link
     st.session_state["must_change"] = result.get("password_change_required", False)
     if not st.session_state["must_change"]:              # a temporary password is never kept for a refresh
-        sessions.STORE.remember(this_browser(), api.token, api.me, result.get("expires_in", 0))
+        sessions.STORE.remember(this_browser(), tab, api.token, api.me, result.get("expires_in", 0))
+    keep_tab_in_address()
     st.rerun()
 
 
@@ -126,15 +150,17 @@ def change_password() -> None:
         except ApiError as error:
             st.error(error.detail, icon=":material/error:")
             return
-    sessions.STORE.forget(this_browser())
+    sessions.STORE.forget(this_browser(), st.session_state.get("tab"))
     st.session_state.clear()                       # every older session ended; sign in again
+    drop_tab_from_address()
     st.success("Password changed. Sign in again with your new password.", icon=":material/check_circle:")
 
 
 def sign_out() -> None:
-    sessions.STORE.forget(this_browser())          # a refresh after Sign out shows the sign-in page
+    sessions.STORE.forget(this_browser(), st.session_state.get("tab"))   # a refresh then shows the sign-in page
     st.session_state["api"].logout()
     st.session_state.clear()
+    drop_tab_from_address()
 
 
 def only(page) -> None:
@@ -146,11 +172,13 @@ def only(page) -> None:
 
 def main() -> None:
     if "api" not in st.session_state:
-        resumed = sessions.resume(cookies(), sessions.STORE, lambda: Api(client_ip=client_ip()))
+        tab = address_tab()
+        resumed = sessions.resume(cookies(), tab, sessions.STORE, lambda: Api(client_ip=client_ip()))
         if resumed is None:
             only(sign_in)
             return
-        st.session_state["api"] = resumed                 # a refresh: the same sign-in, checked again by the API
+        st.session_state["api"], st.session_state["tab"] = resumed, tab   # a refresh: this tab's own sign-in
+    keep_tab_in_address()
     if st.session_state.get("must_change"):
         only(change_password)
         return

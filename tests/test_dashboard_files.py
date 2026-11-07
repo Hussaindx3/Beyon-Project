@@ -1,4 +1,5 @@
-"""The dashboard's "Check a file" page (DC-51, TC-58): any file, every role, the name never sent."""
+"""The dashboard's "Check a file" page (DC-51, DC-53, TC-58, TC-61): any file, every role, the name never sent, and
+whether the antivirus (ClamAV) scanned it, never claimed when it did not."""
 import pytest
 
 from dashboard import logic
@@ -16,6 +17,10 @@ BLOCKED = {"verdict": "BLOCKED", "kind": "zip", "type_name": "ZIP package (Offic
                        "code": "macros"}]}
 CLEAN = {**BLOCKED, "verdict": "CLEAN", "kind": "text", "type_name": "Text", "extension": "", "size": 10,
          "checks": [{"name": "Real type", "status": "ok", "detail": "Text", "code": ""}]}
+VERSION = "ClamAV 1.5.4, signatures 27812 of Tue Nov  3 08:21:04 2026"
+SCANNED = {**CLEAN, "antivirus": True, "antivirus_version": VERSION,
+           "checks": CLEAN["checks"] + [{"name": "Antivirus", "status": "ok", "detail": "No known malware (ClamAV)",
+                                         "code": ""}]}
 
 
 @pytest.mark.parametrize("name, sent", [
@@ -43,7 +48,22 @@ def test_the_view_puts_the_reasons_first_and_writes_each_result():
     assert [c["result"] for c in view["checks"]] == ["Blocked", "Warning", "OK"]     # never colour alone
     assert (view["found"], view["size"], view["extension"]) == (2, "22.9 KB", ".xlsm")
     assert logic.file_view(CLEAN)["extension"] == "none"
-    assert "not an antivirus scan" in logic.file_view(CLEAN)["next_step"]
+
+
+def test_a_clean_file_says_whether_the_antivirus_scanned_it():
+    """CLEAN never claims an antivirus scan that did not run (ClamAV not set, or not reachable)."""
+    scanned, not_scanned = logic.file_view(SCANNED), logic.file_view(CLEAN)
+    assert "scanned by the ClamAV antivirus" in scanned["next_step"] and scanned["antivirus"] == VERSION
+    assert scanned["not_checked"] == logic.NOT_CHECKED
+    assert "No antivirus scanned it" in not_scanned["next_step"] and not_scanned["antivirus"] == ""
+    assert not_scanned["not_checked"].startswith("The antivirus did not scan this file")
+    blocked = logic.file_view(BLOCKED)                                    # the other verdicts keep their own words
+    assert blocked["next_step"] == logic.FILE_VERDICTS["BLOCKED"][1] and "antivirus did not" in blocked["not_checked"]
+
+
+def test_the_antivirus_version_is_shown_as_text():
+    view = logic.file_view({**SCANNED, "antivirus_version": "=HYPERLINK(\"http://x\")"})
+    assert view["antivirus"].startswith("'=")                           # like every text that comes from outside
 
 
 def file_page():
@@ -67,7 +87,8 @@ def test_the_page_says_what_is_checked_and_keeps_nothing_without_a_file():
     assert not page.exception and [t.value for t in page.title] == ["Check a file"]
     assert "file_check" not in page.session_state and not page.button          # nothing to check yet
     assert not page.dataframe and all(f"**{name}**" in page.markdown[0].value for name, _, _ in logic.FILE_CHECKS)
-    assert any("no antivirus on the server" in c.value for c in page.caption)
+    assert "**Antivirus** (Every file)" in page.markdown[0].value and "ClamAV" in page.markdown[0].value
+    assert any(c.value == logic.NOT_CHECKED for c in page.caption)
 
 
 def test_a_blocked_file_is_shown_with_its_reasons_first_and_text_from_the_file_neutralised():
@@ -86,10 +107,23 @@ def test_a_blocked_file_is_shown_with_its_reasons_first_and_text_from_the_file_n
     assert [c.value for c in page.code] == [SHA]
 
 
-def test_a_clean_file_says_it_was_not_an_antivirus_scan():
+def test_a_clean_file_scanned_by_the_antivirus_shows_its_signatures():
+    testing = pytest.importorskip("streamlit.testing.v1")
+    page = testing.AppTest.from_function(file_result_page, default_timeout=30)
+    page.session_state["result"] = SCANNED
+    page.run()
+    assert not page.exception and not page.error and not page.warning
+    assert "scanned by the ClamAV antivirus" in page.success[0].value
+    assert f"Antivirus: {VERSION}." in [c.value for c in page.caption]
+    [checks] = page.dataframe
+    assert list(checks.value["check"]) == ["Real type", "Antivirus"]
+
+
+def test_a_clean_file_without_the_antivirus_says_so():
     testing = pytest.importorskip("streamlit.testing.v1")
     page = testing.AppTest.from_function(file_result_page, default_timeout=30)
     page.session_state["result"] = CLEAN
     page.run()
-    assert not page.exception and not page.error and not page.warning
-    assert "not an antivirus scan" in page.success[0].value
+    assert not page.exception and "No antivirus scanned it" in page.success[0].value
+    assert not any(c.value.startswith("Antivirus:") for c in page.caption)
+    assert any(c.value.startswith("The antivirus did not scan this file") for c in page.caption)

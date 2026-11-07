@@ -38,10 +38,13 @@ def test_only_the_proxy_is_published_and_only_on_this_laptop():
 
 def test_networks_keep_the_proxy_away_from_the_database():
     nets = {name: set(svc.get("networks", [])) for name, svc in services().items()}
-    assert nets == {"db": {"backend"}, "migrate": {"backend"}, "jobs": {"backend"}, "api": {"edge", "backend"},
-                    "proxy": {"edge"}, "dashboard": {"edge"}}
+    assert nets == {"db": {"backend"}, "migrate": {"backend"}, "jobs": {"backend"},
+                    "api": {"edge", "backend", "scanning"}, "proxy": {"edge"}, "dashboard": {"edge"},
+                    "antivirus": {"scanning", "updates"}}                  # ClamAV never reaches the database (DC-53)
     compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
     assert compose["networks"]["backend"]["internal"] is True          # no internet for the database
+    assert compose["networks"]["scanning"]["internal"] is True         # the API and ClamAV only
+    assert {name for name, n in nets.items() if "updates" in n} == {"antivirus"}   # the one way out: signatures
 
 
 def test_tls_key_goes_only_to_the_proxy():

@@ -104,6 +104,7 @@ services:
       DATA_ENCRYPTION_KEY_ID: ${DATA_ENCRYPTION_KEY_ID:-e1}
       ENABLE_DOCS: ${ENABLE_DOCS:-false}
       LOGIN_RATE_LIMIT: ${LOGIN_RATE_LIMIT:-10/minute}
+      ANTIVIRUS_HOST: antivirus       # ClamAV for "Check a file" (DC-53), on the scanning network
     secrets:
       - app_db_password
       - jwt_secret
@@ -125,6 +126,7 @@ services:
     networks:
       - edge
       - backend
+      - scanning                   # to reach the antivirus (DC-53)
 
   # Scheduled jobs (backend/app/jobs.py): integrity check, behaviour analysis, audit chain anchor and
   # clean-up of expired token revocations, every hour by default. No port, not on the proxy network, and neither
@@ -225,6 +227,30 @@ services:
     networks:
       - edge
 
+  # ClamAV, the antivirus of "Check a file" (DC-53, backend/app/antivirus.py). The API sends it each file's bytes
+  # on a network of their own ("scanning": port 3310, never published) and reads "OK" or "FOUND <signature>". It
+  # holds no key, no database account and no lab data, and cannot reach the database: ClamAV reads hostile files,
+  # so it is kept apart (T-62). It is the only service that reaches the internet, and only to update its
+  # signatures (freshclam, four times a day; the signature files are signed by Cisco Talos). The image comes with
+  # signatures; the volume keeps the updates across restarts.
+  antivirus:
+    <<: *hardened
+    image: clamav/clamav:1.5.4
+    # The image's start-up script runs as root, gives /var/lib/clamav to its "clamav" user, then starts freshclam
+    # and clamd as that user
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    tmpfs: ["/tmp:size=64m", "/run/clamav:size=1m", "/run/lock:size=1m", "/var/log/clamav:size=16m"]
+    volumes:
+      - clamav_db:/var/lib/clamav
+    environment:
+      FRESHCLAM_CHECKS: "4"
+      TZ: Asia/Bahrain
+    mem_limit: 3g                  # the signatures take about 1.2 GB, and twice that while an update is loaded
+    restart: unless-stopped
+    networks:
+      - scanning
+      - updates
+
 secrets:
   postgres_password:
     file: ./secrets/postgres_password
@@ -246,8 +272,12 @@ secrets:
 volumes:
   db_data:
   anchors:
+  clamav_db:                       # ClamAV's signatures and their updates
 
 networks:
   edge:
   backend:
     internal: true          # no route to the internet
+  scanning:
+    internal: true          # the API and the antivirus only: ClamAV never reaches the database
+  updates:                  # the antivirus's way out, for its signature updates only (no other service is on it)

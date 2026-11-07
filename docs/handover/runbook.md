@@ -21,11 +21,12 @@ are for Windows (Command Prompt) in the project folder unless marked otherwise. 
 | `jobs` | Hourly integrity check, behaviour analysis, chain anchor, clean-up | No port | Application account, seal, audit and data keys |
 | `db` (PostgreSQL 17) | `staging`, `core`, `app`, `audit` | No port: Docker network only | Administrator password |
 | `migrate` | Creates and updates tables, then exits (`Exited (0)` is normal) | — | Administrator and application passwords |
+| `antivirus` (ClamAV 1.5.4) | Scans every file of *Check a file* (DC-53); updates its signatures four times a day, the only service that reaches the internet | No port: its own network with the API | Nothing secret; its signatures in the `clamav_db` volume |
 | Suricata sensor (on demand) | Network intrusion detection after TLS, inside Nginx's network; started by `tools.ids_scan --live`, never by `docker compose up` | No port | Nothing secret; its results stay in `data/suricata` |
 | RAN Guard (staff computers) | Scans a file before it opens; checks links; reports blocked files to `POST /guard/reports` | Windows program, per user | A device token, encrypted with DPAPI |
 | Tailscale (only while invited devices use the lab) | `tailscale serve` passes HTTPS on the laptop's tailnet address, port 8443, to Nginx on `127.0.0.1:8443`; tailnet only, never Funnel | `https://ran-lab.<tailnet>.ts.net:8443` (invited devices) | Its own certificate (Let's Encrypt), kept by Tailscale |
 
-Volumes: `db_data` (the database) and `anchors` (copies of the audit-chain head, outside the database).
+Volumes: `db_data` (the database), `anchors` (copies of the audit-chain head, outside the database) and `clamav_db` (the antivirus's signatures; safe to lose: the image brings them again).
 Secrets: files in the `secrets` folder (ignored by Git), mounted at `/run/secrets`, each container only its own.
 
 ## 2. First installation
@@ -49,7 +50,7 @@ The first Admin's temporary password is shown once and must be changed at first 
 |---|---|---|
 | Start (or after a reboot) | Start Docker Desktop, wait a minute | Every service restarts by itself (`unless-stopped`) |
 | Start by hand | `docker compose up -d` | |
-| Status | `docker compose ps` | All `Up` or `healthy`; `migrate` `Exited (0)` |
+| Status | `docker compose ps` | All `Up` or `healthy`; `migrate` `Exited (0)`; `antivirus` takes a minute or two to load its signatures (`health: starting`), and uses about 1.5 GB of memory |
 | Stop | `docker compose stop` | Keeps every container and volume |
 | Restart one service | `docker compose restart api` | The proxy follows the API and dashboard by itself |
 
@@ -62,6 +63,7 @@ The first Admin's temporary password is shown once and must be changed at first 
 |---|---|---|
 | API and database | `https://127.0.0.1:8443/health` and `/health/db` | `{"status":"ok"}`, `{"database":"ok"}` |
 | Scheduled jobs | `docker compose logs --tail 20 jobs` | `job_finished` lines every hour, no `job_failed` |
+| Antivirus | `docker compose exec api python -m app.antivirus` | `ClamAV 1.5.4, signatures … of <date within a day>` and `EICAR test file: threat`; the update log: `docker compose logs --tail 20 antivirus` |
 | Database privileges | `docker compose exec api python -m app.db_checks` | Every check passed |
 | Trusted data | Auditor: `POST /integrity/verify` | `mismatched`, `unsealed`, `missing` all 0 |
 | Audit chain | Auditor: `POST /audit/verify-chain` or Security page | `valid: true` |
@@ -187,7 +189,7 @@ depends on (a key is added with `--add-key NAME` only when the README says so).
 | Connect a computer | Admin, on the laptop: `.venv\Scripts\python -m tools.enrol_device <computer-name>` writes its device token to `data\devices\` (or `POST /guard/devices`) and prints the command for that computer: `"RAN Guard.exe" --connect https://lab.ranguard.tech <token file> system cloudflare_access.txt` (a tester's own computer, DC-50, `web_access.md` section 8), then delete both files |
 | Stop a computer reporting | Admin: `.venv\Scripts\python -m tools.enrol_device --revoke <token-id>` (or `POST /guard/devices/revoke`) |
 | Check a link | Start menu, *Check a link (RAN Guard)*: the link is judged, never opened |
-| Check a file without RAN Guard | Dashboard, *Check a file* (every role): the same checks on the server, without Windows Defender; the file is deleted after the check, its name never sent (DC-51) |
+| Check a file without RAN Guard | Dashboard, *Check a file* (every role): the same checks on the server, with ClamAV in place of Windows Defender; the file is deleted after the check, its name never sent (DC-51, DC-53) |
 | Log | `%LOCALAPPDATA%\RANGuard\guard.log` (verdicts and reports, never a token or a link) |
 | Remove | Settings > Apps > RAN Guard > Uninstall: no `Run` entry, program folder or log is left |
 
@@ -231,6 +233,8 @@ company's code-signing certificate, and turn it on for Office, PDF and ZIP files
 | Every page answers 502 or 503 | API or dashboard restarting after a rebuild | Wait 30 seconds; `docker compose ps`; if it stays, `docker compose restart proxy` |
 | Sign-in answers 429 | Rate limit (10 per minute) | Wait one minute |
 | *Check a file* says BLOCKED with `scan_failed` | The check could not finish within its limits (60 s, 1 GB): a file built to stop scanners, or the API was overloaded | Treat the file as blocked; `docker compose logs api` shows `file_checked … reasons=scan_failed`; ask IT security to look at the file |
+| *Check a file* says WARNING with *The antivirus (ClamAV) could not be reached* | `antivirus` still loading its signatures after a start, stopped, or restarted after running out of memory | `docker compose ps antivirus`; wait until it is `healthy` and check the file again; `docker compose logs --tail 50 antivirus`; if it restarts again and again, give Docker Desktop more memory (it needs about 3 GB while an update loads) |
+| The antivirus's signatures are more than a day old | freshclam cannot reach the internet (no connection, or a network that blocks it); or, after the first start, freshclam updated them while clamd was still loading (TC-61) | `docker compose logs antivirus | findstr /i "daily error"`: `ERROR` lines mean no connection (the old signatures keep working; never give `antivirus` another network to fix it); `daily.cld updated` means clamd has not loaded them yet: `docker compose restart antivirus` |
 | *Check a file* answers 503 (*try again in a minute*) or 429 | Two checks already running, or more than ten a minute in one session | Wait a minute |
 | Upload or sheet check answers 413, 415 or 422 | File too large, wrong type, macros, or too much work | The message says which; never weaken the limit to make a file pass |
 | A container keeps restarting | Missing or wrong secret, full disk | `docker compose logs <service>`; check free disk space; never paste a secret into a ticket |

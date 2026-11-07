@@ -461,14 +461,14 @@ Desktop and wait about a minute.
 | Audit log | Admin, Auditor | Every event of a period (24 hours to 90 days) filtered by severity, type, user and words; events per day and by type; the newest whole-chain check; one event's own seal and link to the one before (*Intact* or *Broken*); a *Live* switch that shows the newest events as they arrive |
 | Accounts and devices | Admin | Accounts by role and state (change a role, disable, enable, unlock; never one's own); RAN Guard computers from the audit chain (revoke a token). No password is ever made or shown here: `python -m app.users create --temporary` / `reset` on the laptop |
 | Check a sheet | Engineer, Analyst | Upload any .xlsx or .csv site sheet (20 MB): problems by severity and rule, with their Excel row, a quality score, every column profiled, distributions, repeats and far-out values; nothing is stored |
-| Check a file | All | Upload any file (20 MB) before opening it: RAN Guard's checks on the server, without the antivirus (real type, scripts and installers, macros, content rules, what a ZIP holds, scripts and launch actions in a PDF or RTF, every link), the verdict BLOCKED, WARNING or CLEAN with the reasons first; the file is sent as `upload` plus its extension, checked in a separate limited process and deleted; logged as `file_checked` (DC-51) |
+| Check a file | All | Upload any file (20 MB) before opening it: RAN Guard's checks on the server and the ClamAV antivirus (DC-53) (real type, scripts and installers, macros, content rules, what a ZIP holds, scripts and launch actions in a PDF or RTF, every link), the verdict BLOCKED, WARNING or CLEAN with the reasons first; the file is sent as `upload` plus its extension, checked in a separate limited process and deleted; logged as `file_checked` (DC-51) |
 
 The dashboard is only a client of the API: it signs in through `POST /auth/login` and reads every
 page with **your own token**, so it shows exactly what the API allows your role, masked the same way.
 It has no password, key or database access of its own. The token stays on the server: the browser
 holds only a random identifier from Nginx (an HttpOnly cookie no script can read), so **refreshing the
-page keeps you signed in** for as long as the token is valid (one hour), and *Sign out* revokes the
-token and forgets the browser (DC-44). A temporary password must be changed there first. Streamlit's own table downloads are
+page keeps you signed in** for as long as the token is valid (one hour), each tab as its own account (DC-54),
+and *Sign out* revokes the token and forgets that tab (DC-44). A temporary password must be changed there first. Streamlit's own table downloads are
 switched off; the *Prepare … / Download …* buttons fetch files from the API's exports instead.
 
 ## Exports (CSV)
@@ -596,8 +596,9 @@ guard, intrusion detection, link check, machine learning) is in
 RAN Guard (`backend/guard`) scans a file **before it opens** on a Windows computer: its real type, macros
 (oletools), the project's own content rules (`backend/guard/rules/workbook.yar`, YARA), what a ZIP holds,
 the scripts, launch actions, embedded files and links of a PDF or RTF (`guard/documents.py`, 1.5.0) and
-Windows Defender. The same checks, without Defender, run on the server for the dashboard's *Check a file*
-(`POST /files/scan`, DC-51).
+Windows Defender. The same checks run on the server for the dashboard's *Check a file*
+(`POST /files/scan`, DC-51), with ClamAV in a container of its own in place of Defender (`antivirus`,
+`backend/app/antivirus.py`, DC-53).
 It runs from the right-click menu, on a double-click (after the user turns it on in Settings > Apps >
 Default apps) and on every finished download, and reports what it blocks to the framework's audit chain
 (dashboard page *Blocked files*). Design: DC-26 to DC-28 in `docs/design_spec.md`; threats T-44, T-45 and

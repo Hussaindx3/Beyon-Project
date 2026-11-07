@@ -54,6 +54,12 @@ class Settings(BaseSettings):
     temp_password_hours: int = 24        # a temporary password must be replaced within this time
     upload_max_mb: int = 100             # largest dataset upload (all six files together)
 
+    # The antivirus of "Check a file" (ClamAV, its own container, app/antivirus.py, DC-53). Empty: none is used, and
+    # the answer says so (antivirus=false), as in the tests and on a computer without the lab.
+    antivirus_host: str = Field("", pattern=r"^[A-Za-z0-9._-]{0,100}$")
+    antivirus_port: int = Field(3310, ge=1, le=65535)
+    antivirus_timeout_seconds: int = Field(60, ge=5, le=300)
+
     # Integrity seals (HMAC-SHA256) on trusted records. Only the API holds this key; the
     # database stores the seals but never the key, so nobody with database access alone
     # can change a record and make a matching seal (threat model T-08, SR-06).

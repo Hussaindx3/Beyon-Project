@@ -36,7 +36,7 @@ before real data goes in. It is not an approval to do so.
 | 2 | Keys and passwords made on a laptop | Generate new ones on the server; keep them in the company's secret store or a locked folder; offline backup held by two named people |
 | 3 | Accounts with passwords only | Personal accounts only, no shared ones; add single sign-on or a second factor (out of the project's scope) |
 | 4 | Alerts stay in the log (finding F-13) | Forward ERROR and WARNING security events to the company's monitoring or SIEM |
-| 5 | The upload points check type, macros and size, not malware (ClamAV deferred, DC-27) | Scan every file with the company's antivirus before it reaches the upload or the sheet check; RAN Guard covers the staff computers |
+| 5 | The upload points check type, macros and size, not malware (ClamAV deferred, DC-27; since 4 Nov ClamAV scans *Check a file* only, DC-53) | Scan every file with the company's antivirus before it reaches the upload or the sheet check; RAN Guard covers the staff computers |
 | 6 | Backup and restore practised in the lab only, by hand once a month (`tools.restore_drill`, TC-40) | Schedule backups on the server, encrypted and off the server; run the drill there before go-live and after every update; keep the keys of every backup still kept |
 | 7 | Interactive `/docs` page | Keep `ENABLE_DOCS=false` (the default) on the server |
 | 8 | Synthetic data and demo tools in the repository | Do not run the generator, the drift tool or the importer's test folders on the server |

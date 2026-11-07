@@ -111,7 +111,7 @@ on the staff computer, as a Windows program with an installer (DC-27, DC-28 in `
 
 | Planned | As built | Why |
 |---|---|---|
-| ClamAV container in front of the two upload points | RAN Guard on the computer uses **Windows Defender**, already on every company computer and updated daily; the upload points keep their type, macro and size checks; ClamAV deferred | The harm is done when a file is opened on a computer, before the framework sees it; no signatures of our own to keep up to date |
+| ClamAV container in front of the two upload points | RAN Guard on the computer uses **Windows Defender**, already on every company computer and updated daily; the upload points keep their type, macro and size checks; ClamAV deferred, then built on 4 Nov for *Check a file* in a container of its own, updated four times a day (DC-53; the two upload points still planned) | The harm is done when a file is opened on a computer, before the framework sees it; no signatures of our own to keep up to date |
 | oletools | Built: any VBA macro blocked, a damaged Office file blocked (fail closed) | Company policy: no macros |
 | YARA rules for risky workbook content | Built: six rules (`backend/guard/rules/workbook.yar`) on the file and on every part unpacked, with limits against zip bombs | Covers what oletools and Defender do not: DDE links, Excel 4.0 macro sheets, links to network shares |
 | "Scan and open" in the *Send to* menu; default file associations not changed | "Scan with RAN Guard" in the right-click menu; on a double-click once the user turns RAN Guard on in Default apps (Windows lets only the user change defaults); a **Downloads watcher** that scans every finished download | A warning before the double-click; nothing changed behind the user's back |

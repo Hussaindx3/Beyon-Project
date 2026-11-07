@@ -55,11 +55,12 @@ ZAP_ACCEPTED: dict = {
              "it at all (reviewed 25 Oct)",
 }
 CHECKS = ["bandit", "packages", "containers", "hardening", "gitleaks"]
-# Capabilities a service may keep: the official database and Nginx images start as root, prepare their
+# Capabilities a service may keep: the official database, Nginx and ClamAV images start as root, prepare their
 # folders and then switch to their own user. Every other service keeps none.
 ALLOWED_CAPABILITIES = {"db": {"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"},
-                        "proxy": {"CHOWN", "SETGID", "SETUID", "NET_BIND_SERVICE"}}
-STARTS_AS_ROOT = {"db", "proxy"}
+                        "proxy": {"CHOWN", "SETGID", "SETUID", "NET_BIND_SERVICE"},
+                        "antivirus": {"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"}}   # DC-53
+STARTS_AS_ROOT = {"db", "proxy", "antivirus"}
 PUBLISHED = {"proxy"}
 STARTING = {"bandit": "Bandit on our code (a few seconds)",
             "packages": "pip-audit on the requirement files (about a minute: it resolves every package)",

@@ -296,8 +296,10 @@ FILE_VERDICTS = {   # verdict: (what it means, what to do next)
     "WARNING": ("Open it only if you expected it.",
                 "Check each point marked Warning with the person who sent it before you open the file."),
     "CLEAN": ("No risk found by these checks.",
-              "This is not an antivirus scan: known viruses are found by Windows Defender on your computer."),
+              "Also scanned by the ClamAV antivirus. Still, open it only if you expected it."),
 }
+CLEAN_WITHOUT_ANTIVIRUS = ("No antivirus scanned it this time: known viruses are found by Windows Defender on your "
+                           "computer.")
 CHECK_STATUS = {"ok": "OK", "warn": "Warning", "block": "Blocked"}       # always written, never colour alone
 FILE_CHECKS = [   # what "Check a file" looks at, for the page's "What is checked" list
     ("Real type", "Every file", "What the file really is, from its first bytes, against its name. A program "
@@ -309,10 +311,13 @@ FILE_CHECKS = [   # what "Check a file" looks at, for the page's "What is checke
     ("Inside the package", "ZIP", "Programs, scripts and archives packed inside, by their type."),
     ("Active content", "PDF and RTF", "JavaScript, launch actions and embedded files, compressed parts too."),
     ("Links", "Office, PDF, RTF and .url", "Every link, judged on its text without being opened."),
+    ("Antivirus", "Every file", "Known viruses, worms and trojans, with ClamAV, the lab's antivirus; it also looks "
+                                "inside archives such as RAR and 7-Zip. Its signatures are updated four times a day."),
 ]
-NOT_CHECKED = ("Not checked here: known viruses (there is no antivirus on the server: Windows Defender finds them on "
-               "your computer), what a script would do, archives other than ZIP (RAR, 7-Zip) and files protected "
-               "by a password.")
+NOT_CHECKED = ("Not checked here: what a script would do, a virus too new to have a signature yet, files protected "
+               "by a password, and in archives other than ZIP (RAR, 7-Zip) anything but known viruses.")
+NO_ANTIVIRUS = ("The antivirus did not scan this file: known viruses are found by Windows Defender on your computer. "
+                "Check the file again in a minute.")
 
 
 def upload_name(name: str) -> str:
@@ -334,10 +339,15 @@ def file_view(result: dict) -> dict:
     check with its result written out. Text that came from inside the file (a link, a macro keyword) is
     neutralised by table() like every cell."""
     meaning, next_step = FILE_VERDICTS[result["verdict"]]
+    scanned = bool(result.get("antivirus"))
+    if result["verdict"] == "CLEAN" and not scanned:
+        next_step = CLEAN_WITHOUT_ANTIVIRUS                              # never claim a scan that did not run
     checks = [{"check": c["name"], "result": CHECK_STATUS.get(c["status"], c["status"]), "detail": c["detail"]}
               for c in result["checks"]]
     order = {"Blocked": 0, "Warning": 1, "OK": 2}
     return {"verdict": result["verdict"], "meaning": meaning, "next_step": next_step,
+            "antivirus": neutralise(result.get("antivirus_version") or "ClamAV") if scanned else "",
+            "not_checked": NOT_CHECKED if scanned else NO_ANTIVIRUS + " " + NOT_CHECKED,
             "checks": sorted(checks, key=lambda c: order.get(c["result"], 3)),       # the reasons first
             "found": sum(1 for c in checks if c["result"] != "OK"),
             "type": result["type_name"], "extension": result["extension"] or "none",

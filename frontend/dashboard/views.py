@@ -1294,8 +1294,8 @@ def sheet_page() -> None:
 
 def file_page() -> None:
     header("Check a file", "Any file, before you open it: an attachment, a download, a file from a USB stick. The "
-                           "API checks it with RAN Guard's checks without opening it, then deletes it. Its name is "
-                           "never sent: only its type.")
+                           "API checks it with RAN Guard's checks and the ClamAV antivirus without opening it, then "
+                           "deletes it. Its name is never sent: only its type.")
     with st.container(border=True):
         upload = st.file_uploader("File to check", help="Any type, at most 20 MB. The dashboard sends the file as "
                                                         "\"upload\" plus its extension, so its name never leaves "
@@ -1331,14 +1331,17 @@ def file_result(result: dict) -> None:
             "check": st.column_config.TextColumn("Check", width="small"),
             "result": st.column_config.TextColumn("Result", width="small"),
             "detail": st.column_config.TextColumn("Detail", width="large", help="Select a cell to read all of it.")})
-    st.caption(logic.NOT_CHECKED)
+    if view["antivirus"]:
+        st.caption(f"Antivirus: {view['antivirus']}.")                 # which signatures were used
+    st.caption(view["not_checked"])
     st.caption(f"Checked in {view['seconds']:.1f} s. The file was deleted after the check. Its fingerprint (SHA-256), "
                "kept in the audit log with the verdict, for IT Security:")
     st.code(view["sha256"], language=None)
 
 
 def what_is_checked() -> None:
-    with panel("What is checked", "The same checks as RAN Guard on a computer, except the antivirus."):
+    with panel("What is checked", "The same checks as RAN Guard on a computer; the antivirus is ClamAV here, "
+                                  "Windows Defender there."):
         st.markdown("\n".join(f"* **{name}** ({kinds}): {what}" for name, kinds, what in logic.FILE_CHECKS))   # our text
         st.caption(logic.NOT_CHECKED)
 

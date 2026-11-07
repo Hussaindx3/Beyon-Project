@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Husain Abdulla (202204456), Bahrain Polytechnic · CLP at Beyon (Batelco), RAN Radio Back-office |
-| **Version** | 1.5 draft, 3 November 2026 (RAN Guard: *Open anyway* for a file that could not be fully checked) · 1.4, 1 November 2026 (*Check a file* for every role, section 5a; RAN Guard 1.5.0) · 1.3, 31 October 2026 (RAN Guard 1.4.0 on a tester's own computer) · 1.2, 30 October 2026 (RAN Guard in Chrome and Edge, section 10) · 1.1, 25 October 2026 (screenshots; RAN Guard 1.3.1; the browser's *Not secure* in the lab) · 1.0, 25 October 2026 |
+| **Version** | 1.7 draft, 5 November 2026 (each tab keeps its own sign-in: two accounts can be tested at once) · 1.6, 4 November 2026 (*Check a file*: every file is also scanned by the ClamAV antivirus) · 1.5, 3 November 2026 (RAN Guard: *Open anyway* for a file that could not be fully checked) · 1.4, 1 November 2026 (*Check a file* for every role, section 5a; RAN Guard 1.5.0) · 1.3, 31 October 2026 (RAN Guard 1.4.0 on a tester's own computer) · 1.2, 30 October 2026 (RAN Guard in Chrome and Edge, section 10) · 1.1, 25 October 2026 (screenshots; RAN Guard 1.3.1; the browser's *Not secure* in the lab) · 1.0, 25 October 2026 |
 | **For** | Everyone who uses the system: RAN engineers, data analysts, auditors, administrators and interns, and every staff member with RAN Guard on their computer |
 | **Related** | `README.md` (every feature, for the people who run the lab), `docs/handover/runbook.md` (operations) |
 
@@ -34,9 +34,11 @@ built or run; for that, see the README and the runbook. The lab holds **syntheti
 2. **First sign-in:** the system asks you to choose your own password before anything else (15 to 128
    characters, not a common password, and without your username). Then sign in again with the new one.
    A temporary password stops working after 24 hours.
-3. **A sign-in lasts one hour.** Refreshing the page or opening another tab keeps you signed in; closing the
-   browser forgets it.
-4. **Sign out** (left menu) when you finish: it ends your session at once, in every tab of that browser.
+3. **A sign-in lasts one hour, in its own tab.** Refreshing the page keeps that tab signed in, as the same
+   account; a new tab asks you to sign in (a duplicated tab keeps its account); closing the browser forgets them
+   all. To try two accounts at once (an Admin and an engineer, say), sign in to each in its own tab.
+4. **Sign out** (left menu) when you finish: it ends that tab's sign-in at once (and a duplicate of that tab).
+   Accounts signed in other tabs stay signed in until you sign them out too.
 
 | Message | What it means | What to do |
 |---|---|---|
@@ -151,8 +153,8 @@ The page refuses a file that is not really a sheet, holds macros, or is too larg
 ## 5a. Check a file (everyone)
 
 Check **any file before you open it**: an e-mail attachment, a download, a file from a USB stick. The system
-checks it the way RAN Guard does on a computer, **without opening it**, then deletes it. Its name is never
-sent: only its type (for example `.pdf`).
+checks it the way RAN Guard does on a computer, **without opening it**, scans it with the **ClamAV
+antivirus**, then deletes it. Its name is never sent: only its type (for example `.pdf`).
 
 1. Open **Check a file**, choose the file (any type, at most 20 MB) and press **Check the file**.
 2. Read the verdict at the top and do what it says:
@@ -161,15 +163,17 @@ sent: only its type (for example `.pdf`).
 |---|---|
 | **BLOCKED** | Do not open it. Delete it; if you need what it holds, ask IT security to look at it. Do not forward it |
 | **WARNING** | Open it only if you expected it: check each point marked *Warning* with the person who sent it |
-| **CLEAN** | No risk found by these checks. It is **not an antivirus scan**: known viruses are found by Windows Defender on your computer |
+| **CLEAN** | No risk found by these checks, and the antivirus found no known virus. Still, open it only if you expected it. If the page says *No antivirus scanned it this time*, the antivirus was not reachable: check the file again in a minute |
 
 3. The table lists every check, the reasons first: what the file really is (a program under another name is
    blocked; scripts, installers, shortcuts and disk images are warned about), macros, risky parts of Office
-   files, what a ZIP holds, scripts and launch actions in a PDF, and every link inside, judged without being
-   opened. A link shown there comes from the file: do not open or copy it.
+   files, what a ZIP holds, scripts and launch actions in a PDF, every link inside, judged without being
+   opened, and the **Antivirus** row: known viruses, worms and trojans (ClamAV; its signatures are updated four
+   times a day, and their date is shown under the table). A link shown there comes from the file: do not open
+   or copy it.
 
-Not checked here: known viruses, what a script would do, archives other than ZIP (RAR, 7-Zip, which are
-warned about) and files protected by a password. Ten files a minute; if others are being checked, wait a
+Not checked here: what a script would do, a virus too new to have a signature yet, files protected by a
+password, and in archives other than ZIP (RAR, 7-Zip, which are warned about) anything but known viruses. Ten files a minute; if others are being checked, wait a
 minute and try again. To check a sheet's **data** (problems by row, quality score), use *Check a sheet*.
 
 ## 6. Anomalies and site risk (RAN Engineers, Data Analysts and Auditors)
