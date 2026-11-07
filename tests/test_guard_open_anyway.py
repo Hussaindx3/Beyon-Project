@@ -75,7 +75,9 @@ def test_the_admin_sees_who_opened_a_blocked_file_anyway(client, db, people):
 def screen():
     """One hidden Tk for every window test: a second Tk in the same process can fail on Windows ("Can't find a
     usable init.tcl", seen 4 Nov), so each test opens its window as a Toplevel of this one, as the watcher does."""
-    tk = pytest.importorskip("tkinter")
+    # Skipped where Tk itself is missing: on Linux `import tkinter` can fail because the system's Tk library is not
+    # installed (an ImportError, which pytest 9 no longer skips by default). Windows' Python always has Tk.
+    tk = pytest.importorskip("tkinter", exc_type=ImportError)
     patch = pytest.MonkeyPatch()
     if os.name != "nt":
         if not os.environ.get("DISPLAY"):

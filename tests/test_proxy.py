@@ -136,20 +136,35 @@ def test_a_restarting_api_gets_a_short_json_answer_and_the_proxy_follows_a_rebui
 
 @pytest.mark.skipif(shutil.which("nginx") is None, reason="nginx is not installed on this machine")
 def test_nginx_accepts_the_configuration(tmp_path):
-    """Run the real `nginx -t` against the configuration (paths moved into a temporary folder)."""
+    """Run the real `nginx -t` against the configuration (paths moved into a temporary folder). `nginx -t` also
+    checks it could open the ports it listens on, and only root may open 80, 443 and 444, so they move to free
+    ports, as in RealNginx below (CI runs as a normal user; found on GitHub Actions, 7 Nov); the rules stay as written."""
     make_cert(["--folder", str(tmp_path / "tls")])
     (tmp_path / "snippets").mkdir()
     for name, text in SNIPPETS.items():
         (tmp_path / "snippets" / name).write_text(text)
+    lab, door, plain = _free_port(), _free_port(), _free_port()
     conf = (NGINX.replace("server api:8000;", "server 127.0.0.1:8000;")
             .replace("server dashboard:8501;", "server 127.0.0.1:8501;")
+            .replace("listen 443 ssl;", f"listen 127.0.0.1:{lab} ssl;")
+            .replace("listen 444 ssl;", f"listen 127.0.0.1:{door} ssl;").replace('"~^444', f'"~^{door}')
+            .replace("listen 80;", f"listen 127.0.0.1:{plain};")
             .replace("/run/secrets/", f"{tmp_path}/tls/").replace("/etc/nginx/snippets", f"{tmp_path}/snippets"))
     (tmp_path / "default.conf").write_text(conf)
-    (tmp_path / "nginx.conf").write_text(f"pid {tmp_path}/nginx.pid; error_log {tmp_path}/error.log;\n"
-                                         f"events {{}}\nhttp {{ access_log off; include {tmp_path}/default.conf; }}\n")
+    (tmp_path / "nginx.conf").write_text(main_conf(tmp_path))
     result = subprocess.run(["nginx", "-t", "-c", str(tmp_path / "nginx.conf"), "-p", str(tmp_path)],
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+def main_conf(tmp_path) -> str:
+    """Nginx's main file for a test: its process ID, log and temporary folders in the test's own folder, so it runs
+    as a normal user (CI) whatever folders the system's Nginx package expects (/var/lib/nginx is root's)."""
+    (tmp_path / "temp").mkdir(exist_ok=True)                  # Nginx makes the folders inside it
+    temp = "".join(f"{kind}_temp_path {tmp_path}/temp/{kind}; " for kind in
+                   ("client_body", "proxy", "fastcgi", "uwsgi", "scgi"))
+    return (f"pid {tmp_path}/nginx.pid; error_log {tmp_path}/error.log;\n"
+            f"events {{}}\nhttp {{ access_log off; {temp}include {tmp_path}/default.conf; }}\n")
 
 
 def _free_port() -> int:
@@ -192,8 +207,7 @@ class RealNginx:
                 .replace("listen 80;", f"listen 127.0.0.1:{plain};")
                 .replace("/run/secrets/", f"{tmp_path}/tls/").replace("/etc/nginx/snippets", f"{tmp_path}/snippets"))
         (tmp_path / "default.conf").write_text(conf)
-        (tmp_path / "nginx.conf").write_text(f"pid {tmp_path}/nginx.pid; error_log {tmp_path}/error.log;\n"
-                                             f"events {{}}\nhttp {{ access_log off; include {tmp_path}/default.conf; }}\n")
+        (tmp_path / "nginx.conf").write_text(main_conf(tmp_path))
         self.command = ["nginx", "-c", str(tmp_path / "nginx.conf"), "-p", str(tmp_path)]
         subprocess.run(self.command, check=True, capture_output=True)
         self.context = ssl.create_default_context()
