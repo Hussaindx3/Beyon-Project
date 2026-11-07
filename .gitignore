@@ -44,3 +44,9 @@ reports/
 
 # Heading font of the dashboard: FIFA's, all rights reserved, so it stays on the lab laptop only
 frontend/dashboard/static/*.ttf
+
+# Terraform (infra/oracle): Oracle Resource Manager keeps the state; nothing local is ever committed
+.terraform/
+*.tfstate
+*.tfstate.*
+ran-lab-stack.zip

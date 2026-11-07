@@ -125,6 +125,12 @@ stay on the VM and in the offline copy, never in GitHub; ClamAV kept; daily back
 switch: `systemctl stop cloudflared` on the VM or delete the tunnel; end of pilot 31 December 2026, when the VM,
 its backups, the tunnel and the deploy key are deleted.* Record the date, who approved and any conditions here.
 
+| Decision | |
+|---|---|
+| Approved | **Yes**, reported by the student on 7 November 2026 |
+| Region | **UAE East (Dubai)**, `me-dubai-1` |
+| Approved by, date of the written approval, conditions | *to be copied from the written approval (the approval itself is not kept in the repository)* |
+
 ## 6. Phase C: the Oracle account (you, about 20 minutes)
 
 0. **Only once the region is known** (from the approval): the home region is fixed at sign-up.
@@ -154,6 +160,10 @@ its backups, the tunnel and the deploy key are deleted.* Record the date, who ap
        IdentityFile ~/.ssh/id_ed25519
    ```
    `ubuntu` is Oracle's admin account (it has `sudo`); `ranlab` runs the lab (Docker, no `sudo`). Root cannot log in.
+**Steps 1 and 2 in one go (recommended):** the Resource Manager stack in `infra/oracle/` creates exactly the network
+and VM below, from your SSH public key only (`infra/oracle/README.md`, about 10 minutes; validated with Terraform
+against Oracle's provider on 7 Nov). The console steps stay as the way by hand:
+
 1. **Network:** *Networking > Virtual cloud networks > Create VCN* (not the wizard): one VCN, one **public**
    subnet, an **internet gateway**, a route to it, **no NAT gateway**. Security list ingress: **TCP 22 only**
    (from your home address if it is fixed, otherwise from anywhere: keys only). Remove anything else.
@@ -251,6 +261,13 @@ everything back as it was.
 
 ## 9. Phase F: production tests (record each as a TC-)
 
+* **On the VM, as `ranlab`:** `/opt/ran-lab/infra/cloud/verify_live.sh --restart` must end `Live check: PASS`:
+  services healthy, `/health` and `/health/db`, ClamAV's EICAR test, the database privileges, no public port but
+  SSH, Docker, cloudflared and the three timers starting by themselves, the running commit equal to `production`,
+  a backup from the last 26 hours, and the API and dashboard back after a restart with the data still there.
+  Run it again after `sudo reboot` (as `ubuntu`) and a few minutes' wait.
+* **From outside, laptop on another network or phone hotspot:** `curl -sI https://lab.ranguard.tech/dashboard/`
+  answers `302` to `….cloudflareaccess.com` (the gate is in front; HTTPS by Cloudflare's certificate).
 * **With the laptop switched off**: a phone on mobile data opens `https://lab.ranguard.tech/dashboard/`.
 * **Idle requirement:** no visit for 2 hours, then a visit: the dashboard answers at once (no wake-up). Again after 24 hours.
 * Sign-in and every role's pages; an upload and a validation run; *Check a file* with the EICAR test file →
@@ -304,7 +321,10 @@ Then revert the bad commit on GitHub with a pull request: CI promotes the revert
 |---|---|
 | 7 Nov 2026 | Plan chosen (Oracle Always Free); phase A done and merged (PR #97); Information Security request drafted (PR #98, merged; not sent yet) |
 | 7 Nov 2026 | CI (tests, Bandit, gitleaks, image builds) and the `production` branch; the server's self-healing watchdog |
-| — | **Next: send the request (phase B).** Then phases C to F |
+| 7 Nov 2026 | CI green on GitHub (runs #3, #4); `production` created by CI at `e95ce25`; Render fallback in PR #101 for review |
+| 7 Nov 2026 | Oracle stack (`infra/oracle/`, Terraform validated), live check (`verify_live.sh`), server settings template (`server.env.example`) |
+| 7 Nov 2026 | Approval reported (UAE East, Dubai). Oracle account `hussainalbehaei`, home region Dubai, Free Tier. Resource Manager stack created: VCN, internet gateway, SSH-only security list, route table and public subnet made; the VM failed twice (17:45 and 19:59 UTC) with "Out of host capacity" (no free Ampere A1 in Dubai at the time) |
+| — | **Next: apply the stack again until the VM is created** (Edit > Next > Next > *Run apply* > *Save changes*), then phases D (set-up) to F |
 
 ## Sources (Oracle's own documentation, read 7 November 2026)
 
