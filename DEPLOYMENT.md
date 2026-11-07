@@ -125,6 +125,12 @@ stay on the VM and in the offline copy, never in GitHub; ClamAV kept; daily back
 switch: `systemctl stop cloudflared` on the VM or delete the tunnel; end of pilot 31 December 2026, when the VM,
 its backups, the tunnel and the deploy key are deleted.* Record the date, who approved and any conditions here.
 
+| Decision | |
+|---|---|
+| Approved | **Yes**, reported by the student on 7 November 2026 |
+| Region | **UAE East (Dubai)**, `me-dubai-1` |
+| Approved by, date of the written approval, conditions | *to be copied from the written approval (the approval itself is not kept in the repository)* |
+
 ## 6. Phase C: the Oracle account (you, about 20 minutes)
 
 0. **Only once the region is known** (from the approval): the home region is fixed at sign-up.
@@ -317,7 +323,8 @@ Then revert the bad commit on GitHub with a pull request: CI promotes the revert
 | 7 Nov 2026 | CI (tests, Bandit, gitleaks, image builds) and the `production` branch; the server's self-healing watchdog |
 | 7 Nov 2026 | CI green on GitHub (runs #3, #4); `production` created by CI at `e95ce25`; Render fallback in PR #101 for review |
 | 7 Nov 2026 | Oracle stack (`infra/oracle/`, Terraform validated), live check (`verify_live.sh`), server settings template (`server.env.example`) |
-| — | **Next: send the request (phase B).** Then phases C to F |
+| 7 Nov 2026 | Approval reported (UAE East, Dubai). Oracle account `hussainalbehaei`, home region Dubai, Free Tier. Resource Manager stack created: VCN, internet gateway, SSH-only security list, route table and public subnet made; the VM failed twice (17:45 and 19:59 UTC) with "Out of host capacity" (no free Ampere A1 in Dubai at the time) |
+| — | **Next: apply the stack again until the VM is created** (Edit > Next > Next > *Run apply* > *Save changes*), then phases D (set-up) to F |
 
 ## Sources (Oracle's own documentation, read 7 November 2026)
 
