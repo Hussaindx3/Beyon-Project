@@ -1,7 +1,8 @@
-# RAN lab: deploy the newest commit of main (DEPLOYMENT.md, section 6). Started by ran-deploy.timer.
+# RAN lab: deploy the newest commit of "production" (DEPLOYMENT.md, section 11). Started by ran-deploy.timer.
+# "production" moves only when CI (.github/workflows/ci.yml) passed on main, so untested code never deploys.
 # Log:  journalctl -u ran-deploy --since today
 [Unit]
-Description=RAN lab: deploy the newest commit of main
+Description=RAN lab: deploy the newest tested commit (production)
 Requires=docker.service
 After=docker.service network-online.target
 Wants=network-online.target
@@ -11,6 +12,7 @@ Type=oneshot
 User=ranlab
 Group=ranlab
 Environment=HOME=/home/ranlab
+Environment=DEPLOY_BRANCH=production
 WorkingDirectory=/opt/ran-lab
 ExecStart=/opt/ran-lab/infra/cloud/deploy.sh
 TimeoutStartSec=45min

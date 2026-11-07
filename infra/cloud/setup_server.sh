@@ -187,13 +187,14 @@ EOF
 
     say "8. systemd units (installed, not enabled)"
     install -m 644 "$LAB_DIR"/infra/cloud/ran-deploy.service "$LAB_DIR"/infra/cloud/ran-deploy.timer \
-        "$LAB_DIR"/infra/cloud/ran-backup.service "$LAB_DIR"/infra/cloud/ran-backup.timer /etc/systemd/system/
+        "$LAB_DIR"/infra/cloud/ran-backup.service "$LAB_DIR"/infra/cloud/ran-backup.timer \
+        "$LAB_DIR"/infra/cloud/ran-watchdog.service "$LAB_DIR"/infra/cloud/ran-watchdog.timer /etc/systemd/system/
     systemctl daemon-reload
 
     say "Done"
     cat <<EOF
-Next (DEPLOYMENT.md, section 5): copy .env and the secrets folder from the laptop, restore the database,
-check it, then connect the tunnel. Only after that, as root: systemctl enable --now ran-deploy.timer ran-backup.timer
+Next (DEPLOYMENT.md, section 8): copy .env and the secrets folder from the laptop, restore the database,
+check it, then connect the tunnel. Only after that, as root: systemctl enable --now ran-deploy.timer ran-backup.timer ran-watchdog.timer
 EOF
 }
 
