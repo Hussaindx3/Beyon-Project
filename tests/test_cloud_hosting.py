@@ -8,15 +8,19 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 CLOUD = ROOT / "infra" / "cloud"
 DEPLOY = CLOUD / "deploy.sh"
 BACKUP = CLOUD / "backup.sh"
 SETUP = CLOUD / "setup_server.sh"
+WATCHDOG = CLOUD / "watchdog.sh"
+WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 
 
 def text(path: Path) -> str:
@@ -33,7 +37,7 @@ def test_files_use_unix_line_endings():
         assert b"\r\n" not in path.read_bytes(), f"{path.name} has Windows line endings: bash and systemd refuse them"
 
 
-@pytest.mark.parametrize("script", [DEPLOY, BACKUP, SETUP])
+@pytest.mark.parametrize("script", [DEPLOY, BACKUP, SETUP, WATCHDOG])
 def test_scripts_stop_on_errors_and_are_read_whole(script):
     body = text(script)
     assert "set -euo pipefail" in body
@@ -104,7 +108,7 @@ def test_github_host_key_is_checked_not_trusted_blindly():
 
 
 def test_lab_services_run_as_the_lab_account_not_root():
-    for name in ("ran-deploy.service", "ran-backup.service"):
+    for name in ("ran-deploy.service", "ran-backup.service", "ran-watchdog.service"):
         units = text(CLOUD / name)
         assert "User=ranlab" in units and "User=root" not in units
 
@@ -284,3 +288,122 @@ def test_elsewhere_ufw_allows_ssh_only(tmp_path):
     result, calls = run_firewall(tmp_path, "hetzner", "")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "ufw limit OpenSSH" in calls and "ufw --force enable" in calls and "ufw default deny incoming" in calls
+
+
+# --- CI and the production branch ------------------------------------------------------------------------------
+
+def test_the_server_deploys_only_what_ci_promoted():
+    unit = text(CLOUD / "ran-deploy.service")
+    assert "Environment=DEPLOY_BRANCH=production" in unit
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    promote = workflow["jobs"]["promote"]
+    assert set(promote["needs"]) == {"test", "images"}                      # only after every check passed
+    assert "refs/heads/main" in promote["if"] and "push" in promote["if"]   # never from a pull request
+    push = " ".join(step.get("run", "") for step in promote["steps"])
+    assert "refs/heads/production" in push and "--force" not in push and " -f " not in push
+
+
+def test_ci_runs_the_tests_and_the_security_scan_with_least_privilege():
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    assert workflow["permissions"] == {"contents": "read"}
+    runs = " ".join(step.get("run", "") for step in workflow["jobs"]["test"]["steps"])
+    assert "pytest" in runs and "tools.security_scan" in runs
+    writers = [name for name, job in workflow["jobs"].items() if job.get("permissions", {}).get("contents") == "write"]
+    assert writers == ["promote"]
+    assert "secrets." not in WORKFLOW.read_text(encoding="utf-8")         # no repository secret is used
+
+
+def test_every_unit_is_installed_by_the_setup():
+    body = commands(SETUP)
+    for unit in sorted(p.name for p in CLOUD.glob("ran-*.*")):
+        assert unit in body, f"{unit} is not installed by setup_server.sh"
+
+
+# --- watchdog.sh, run for real with stand-ins for docker and curl ----------------------------------------------
+
+WATCHDOG_DOCKER = """#!/bin/sh
+echo "$*" >> "$FAKE_LOG"
+case "$*" in
+  *"compose ps"*) printf '%s\n' "$FAKE_PS" ;;
+esac
+exit 0
+"""
+
+
+@pytest.fixture
+def watchdog(tmp_path):
+    lab, bin_dir, state = tmp_path / "lab", tmp_path / "bin", tmp_path / "state"
+    lab.mkdir()
+    (lab / ".env").write_text("POSTGRES_DB=test\n")
+    bin_dir.mkdir()
+    for name, body in {"docker": WATCHDOG_DOCKER, "curl": '#!/bin/sh\n[ -z "$FAKE_DOWN" ]\n'}.items():
+        (bin_dir / name).write_text(body)
+        (bin_dir / name).chmod(0o755)
+    log = tmp_path / "docker.log"
+
+    def run(ps="db healthy\napi \nproxy ", down=False):
+        log.write_text("")
+        env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "LAB_DIR": str(lab),
+               "WATCHDOG_STATE_DIR": str(state), "DEPLOY_STATE_DIR": str(tmp_path / "deploy"),
+               "FAKE_LOG": str(log), "FAKE_PS": ps, "FAKE_DOWN": "1" if down else ""}
+        result = subprocess.run(["bash", str(WATCHDOG)], env=env, capture_output=True, text=True)
+        restarts = [line for line in log.read_text().splitlines() if "restart" in line]
+        return result, restarts
+
+    return {"run": run, "lab": lab, "tmp": tmp_path}
+
+
+@needs_linux
+def test_a_healthy_lab_is_left_alone(watchdog):
+    result, restarts = watchdog["run"]()
+    assert result.returncode == 0, result.stderr
+    assert restarts == []
+
+
+@needs_linux
+def test_an_unhealthy_service_is_restarted(watchdog):
+    result, restarts = watchdog["run"](ps="db healthy\nantivirus unhealthy\napi ")
+    assert result.returncode == 0, result.stderr
+    assert restarts == ["compose restart antivirus"]
+    assert "restarting antivirus (Docker health check: unhealthy)" in result.stdout
+
+
+@needs_linux
+def test_the_api_is_restarted_after_three_failed_health_checks_in_a_row(watchdog):
+    for _ in range(2):
+        _, restarts = watchdog["run"](down=True)
+        assert restarts == []
+    result, restarts = watchdog["run"](down=True)
+    assert restarts == ["compose restart api", "compose restart proxy"]
+    _, restarts = watchdog["run"]()                                        # healthy again: the count starts over
+    assert restarts == []
+
+
+@needs_linux
+def test_a_service_that_keeps_failing_is_not_restarted_forever(watchdog):
+    for _ in range(3):
+        _, restarts = watchdog["run"](ps="dashboard unhealthy")
+        assert restarts == ["compose restart dashboard"]
+    result, restarts = watchdog["run"](ps="dashboard unhealthy")
+    assert restarts == [] and "WATCHDOG GIVES UP on dashboard" in result.stdout
+
+
+@needs_linux
+def test_nothing_is_restarted_while_a_deployment_runs(watchdog):
+    lock = watchdog["tmp"] / "deploy" / "lock"
+    lock.parent.mkdir()
+    lock.write_text("")
+    holder = subprocess.Popen(["flock", str(lock), "sleep", "5"])
+    try:
+        time.sleep(0.5)
+        result, restarts = watchdog["run"](ps="api unhealthy", down=True)
+    finally:
+        holder.kill()
+    assert restarts == [] and "a deployment is running" in result.stdout
+
+
+@needs_linux
+def test_before_the_lab_is_set_up_the_watchdog_does_nothing(watchdog):
+    (watchdog["lab"] / ".env").unlink()
+    result, restarts = watchdog["run"](ps="api unhealthy", down=True)
+    assert result.returncode == 0 and restarts == []

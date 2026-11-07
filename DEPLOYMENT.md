@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | **PLANNED, nothing done** (7 November 2026). No account, no server, no data moved, nothing committed. Record each step in `docs/worklog.md` only when it is run and seen. |
+| **Status** | **Phase A done; waiting for phase B (approval).** No Oracle account, no server, no data moved. Progress log: section 12. Record each step in `docs/worklog.md` only when it is run and seen. |
 | **Chosen because** | The only $0 option found that stays on 24/7 and runs the whole lab, ClamAV included (`HOSTING_OPTIONS.md`; the Render path there is the fallback). |
 | **Gates** | 1. Your approval of the code changes in phase A. 2. The written OK of Information Security naming Oracle and the region (phase B). No real data moves before both. |
 
@@ -117,6 +117,7 @@ its backups, the tunnel and the deploy key are deleted.* Record the date, who ap
 
 ## 6. Phase C: the Oracle account (you, about 20 minutes)
 
+0. **Only once the region is known** (from the approval): the home region is fixed at sign-up.
 1. Read Oracle's acceptable-use and Free Tier terms. If they forbid this use, stop.
 2. Sign up at oracle.com/cloud/free with your own e-mail; **home region** as approved (it cannot be changed).
    Phone number and card for identity ($1 authorised, then reversed).
@@ -127,6 +128,8 @@ its backups, the tunnel and the deploy key are deleted.* Record the date, who ap
 
 ## 7. Phase D: the VM (about 30 minutes)
 
+0. **SSH key on the laptop** (none yet on 7 Nov; once, Command Prompt), with a passphrase:
+   `ssh-keygen -t ed25519 -C "ran-lab admin"`. Only the `.pub` file is ever pasted anywhere.
 1. **Network:** *Networking > Virtual cloud networks > Create VCN* (not the wizard): one VCN, one **public**
    subnet, an **internet gateway**, a route to it, **no NAT gateway**. Security list ingress: **TCP 22 only**
    (from your home address if it is fixed, otherwise from anywhere: keys only). Remove anything else.
@@ -141,27 +144,84 @@ its backups, the tunnel and the deploy key are deleted.* Record the date, who ap
    The first run stops at the GitHub deploy key: add it (read-only) and run the second line again; it ends
    with `== Done`. It installs updates, a 2 GB swap file, SSH keys only, Docker, cloudflared, the `ranlab`
    account, the clone in `/opt/ran-lab` and the systemd units (not enabled).
+4. **Checks** (`ssh ranlab@VM`): `docker run --rm hello-world` (Docker works; containers reach the internet
+   through Oracle's firewall rules); `free -h` (6 GB, 2 GB swap); `sudo iptables -S INPUT` (SSH accepted, the
+   rest refused); in the console, the instance's *Metrics* show memory (the Oracle Cloud Agent's monitoring
+   plugin is on). Then build once, without any secret, to see the ARM build work:
+   `cd /opt/ran-lab && docker compose build` (about 10 to 20 minutes on 1 OCPU).
 
 ## 8. Phase E: move the lab (one evening; the laptop's lab is the way back)
 
-The same steps as tested in the earlier plan, in this order:
+Not run yet anywhere: the exact commands, in order. `VM` is the VM's public address. You type every command that
+touches the secrets, the dump or `.env`.
 
-1. **Laptop:** `main` holds everything and the laptop runs it; `.venv\Scripts\python -m tools.restore_drill` →
-   `Restore drill: PASS`; `sc stop cloudflared`; `docker compose stop dashboard api jobs`; copy the anchor file;
-   `pg_dump -Fc`; its SHA-256; `infra\cloud\row_counts.sql` → `row_counts_laptop.txt`.
-2. **Copy** with `scp`: `.env` (no passwords left in it), the **eight** secret files the lab uses (not
-   `cloudflare_access.txt`), the dump, the anchor file and the row counts.
-3. **VM** (as `ranlab`, in `/opt/ran-lab`): `ENABLE_DOCS=false`; secret files `644` in a `700` folder; SHA-256
-   equal; `docker compose build`; `up -d db migrate`; the anchor file into the `anchors` volume; `pg_restore
-   --clean --if-exists`; `docker compose up -d`.
-4. **Checks, all before the web address moves:** every service `healthy`; `/health/db`; the same row counts
-   (`diff`, no output); `app.restore_check` with the anchor file (chain, every seal, decryption); `app.db_checks`;
-   `app.antivirus` (`EICAR test file: threat`). **Any failure: stop**, the laptop's lab is restarted as it was.
+**1. Laptop** (Command Prompt, in `C:\Projects\Beyon-Project-`, on `main`):
+
+```
+git switch main
+git pull
+docker compose up --build -d
+.venv\Scripts\python -m tools.restore_drill
+sc stop cloudflared
+docker compose stop dashboard api jobs
+mkdir backups\move
+docker compose cp api:/anchors/chain_anchors.jsonl backups\move\chain_anchors.jsonl
+docker compose exec -T db sh -c "pg_dump -U $POSTGRES_USER -d $POSTGRES_DB -Fc" > backups\move\randb.dump
+certutil -hashfile backups\move\randb.dump SHA256
+docker compose exec -T db sh -c "psql -U $POSTGRES_USER -d $POSTGRES_DB -At -F ' '" < infra\cloud\row_counts.sql > backups\move\row_counts_laptop.txt
+```
+
+The drill must end with `Restore drill: PASS` before anything is stopped. From `sc stop` on, nothing writes to
+the laptop's database. Write down the SHA-256.
+
+**2. Copy** (`.env` must hold no password or key any more; if it does, first
+`.venv\Scripts\python -m app.make_secrets --remove-from-env`):
+
+```
+ssh ranlab@VM "mkdir -m 700 move"
+scp .env ranlab@VM:/opt/ran-lab/.env
+scp secrets\postgres_password secrets\app_db_password secrets\jwt_secret secrets\record_hmac_key secrets\audit_chain_key secrets\data_encryption_key secrets\tls_cert secrets\tls_key ranlab@VM:/opt/ran-lab/secrets/
+scp backups\move\* ranlab@VM:move/
+```
+
+**3. VM** (`ssh ranlab@VM`):
+
+```
+cd /opt/ran-lab
+sed -i 's/^ENABLE_DOCS=.*/ENABLE_DOCS=false/' .env
+chmod 600 .env && chmod 644 secrets/* && chmod 700 secrets
+sha256sum ~/move/randb.dump
+docker compose build
+docker compose up -d db migrate
+docker compose ps -a migrate
+docker compose run --rm --no-deps -T --entrypoint sh api -c 'cat > /anchors/chain_anchors.jsonl' < ~/move/chain_anchors.jsonl
+docker compose exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' < ~/move/randb.dump
+docker compose up -d
+```
+
+The SHA-256 must equal the laptop's; `migrate` must show `Exited (0)` before the restore (it creates the `ran_app`
+account the restored tables are granted to, as runbook section 7 restores). Secret files are `644` inside a `700`
+folder: the containers' own users must read the file they are given; nobody else on the VM can reach the folder.
+
+**4. Checks, all before the web address moves** (VM, in `/opt/ran-lab`):
+
+| Check | Command | Expected |
+|---|---|---|
+| Services | `docker compose ps` | all `Up`/`healthy`; `migrate` `Exited (0)`; antivirus healthy within 2 minutes |
+| API and database | `curl -sk https://127.0.0.1:8443/health/db` | `{"database":"ok"}` |
+| Same rows | `docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -F " "' < infra/cloud/row_counts.sql \| diff --strip-trailing-cr - ~/move/row_counts_laptop.txt` | no output |
+| Keys read the data | `docker compose exec -T api python -m app.restore_check < ~/move/chain_anchors.jsonl` | chain valid; every seal verified; nothing mismatched, unsealed, missing or with an unknown key |
+| Privileges | `docker compose exec api python -m app.db_checks` | every check passed |
+| Antivirus | `docker compose exec api python -m app.antivirus` | `EICAR test file: threat` |
+
+**Any failure: stop.** On the laptop, `docker compose start api dashboard jobs` and `sc start cloudflared` put
+everything back as it was.
 5. **Web address:** delete the route from the laptop's tunnel; create the tunnel `ran-lab-oracle`, install its
    connector on the VM (`sudo cloudflared service install <token>`, pasted in the SSH session only); route
    `lab.ranguard.tech` → `https://127.0.0.1:8444`, *No TLS Verify*; Cloudflare's *Tunnel Health Alert* by e-mail.
    On the laptop: `sc config cloudflared start= disabled`.
-6. **Automation:** `systemctl enable --now ran-deploy.timer ran-backup.timer`; a first backup by hand.
+6. **Automation:** `sudo systemctl enable --now ran-deploy.timer ran-backup.timer ran-watchdog.timer`; a first
+   backup by hand (`sudo -u ranlab /opt/ran-lab/infra/cloud/backup.sh first`).
 
 ## 9. Phase F: production tests (record each as a TC-)
 
@@ -187,7 +247,8 @@ The same steps as tested in the earlier plan, in this order:
 
 | When | What |
 |---|---|
-| Every change | Branch, test on the laptop, pull request, merge into `main`: the VM deploys it within 5 minutes (`journalctl -u ran-deploy`) |
+| Every change | Branch, pull request (CI runs the tests, Bandit, gitleaks and the image builds), merge into `main`; CI runs again and moves `production` to it; the VM deploys `production` within 5 minutes (`journalctl -u ran-deploy`) |
+| Every 2 minutes (automatic) | The watchdog restarts a service Docker reports unhealthy, and the API and Nginx after 3 failed `/health` checks; at most 3 restarts per service per hour, then "WATCHDOG GIVES UP" in `journalctl -u ran-watchdog` |
 | Every day (automatic) | Database backup on the VM, 14 days kept (`/var/backups/ran-lab`) |
 | Every week | Copy the latest backup to the laptop (`scp`), then the offline medium; look at the memory metric |
 | Every month | `sudo reboot` after updates; restore drill on the laptop with the VM's backup; boot volume backup |
@@ -196,6 +257,28 @@ The same steps as tested in the earlier plan, in this order:
 
 **Way back at any time:** the laptop's lab is never changed. Disabling the VM's tunnel and re-enabling the laptop's
 puts everything back. Rows written on the VM would then need copying back.
+
+**How the lab stays up, and what is not promised.** The application side recovers by itself: Docker restarts a
+container that stops and starts all of them after a reboot (`restart: unless-stopped`); Docker, cloudflared and
+the three timers start with the VM; the watchdog restarts what runs but no longer answers; logs are rotated
+(Docker 3 × 10 MB per container, journald). The infrastructure side is Oracle's and has no service level on the
+free tier: a host failure, maintenance or an idle reclaim takes the lab down until the VM is back or rebuilt from a
+backup. Cloudflare's *Tunnel Health Alert* e-mails you when the VM stops answering. HTTPS is Cloudflare's
+certificate for `lab.ranguard.tech`; the tunnel is a permanent, named connector run as a system service, not a
+temporary tunnel.
+
+**Rolling back a bad release** (`ssh ranlab@VM`, in `/opt/ran-lab`): find the last good commit with
+`git log --oneline -5 origin/production`, then `git checkout --detach <commit>` and `docker compose up -d --build`.
+If that release changed the database, restore the `pre-deploy` backup taken just before it (runbook section 7).
+Then revert the bad commit on GitHub with a pull request: CI promotes the revert and the timer deploys it.
+
+## 12. Progress log
+
+| Date | Done |
+|---|---|
+| 7 Nov 2026 | Plan chosen (Oracle Always Free); phase A done and merged (PR #97); Information Security request drafted (PR #98, merged; not sent yet) |
+| 7 Nov 2026 | CI (tests, Bandit, gitleaks, image builds) and the `production` branch; the server's self-healing watchdog |
+| — | **Next: send the request (phase B).** Then phases C to F |
 
 ## Sources (Oracle's own documentation, read 7 November 2026)
 
