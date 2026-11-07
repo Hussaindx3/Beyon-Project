@@ -1,0 +1,81 @@
+# CI and the road to the server (DEPLOYMENT.md, section 11).
+#
+#   pull request -> tests, security scan, image builds          (nothing reaches the server)
+#   merge to main -> the same, then main is copied to "production" (fast-forward only)
+#   the server    -> every 5 minutes deploys the newest "production" commit (infra/cloud/deploy.sh)
+#
+# So only a commit that passed every check here can ever run on the server, and a failed check simply leaves
+# "production" (and the server) where it was. No secret is used: the server pulls with its own read-only key.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Tests and security scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0                      # gitleaks reads the whole history
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements-dev.txt
+            backend/requirements.txt
+            frontend/dashboard/requirements.txt
+      - name: Nginx (the proxy tests run the lab's real configuration)
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends nginx
+      - name: Python packages
+        run: pip install -r requirements-dev.txt -r frontend/dashboard/requirements.txt
+      - name: Tests
+        run: python -m pytest -q
+      - name: Security scan (Bandit and gitleaks)
+        run: python -m tools.security_scan --skip packages containers hardening
+
+  images:
+    name: Images build
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: docker-compose.yml is valid (placeholder settings and empty secret files, made here only)
+        run: |
+          mkdir -p secrets data
+          for name in postgres_password app_db_password jwt_secret record_hmac_key audit_chain_key \
+                      data_encryption_key tls_cert tls_key; do : > "secrets/$name"; done
+          POSTGRES_DB=ci POSTGRES_USER=ci docker compose config --quiet
+      - name: API image
+        run: docker build --pull -t ran-api:ci backend
+      - name: Dashboard image
+        run: docker build --pull -t ran-dashboard:ci frontend/dashboard
+
+  promote:
+    name: Promote to production
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, images]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write                         # only this job may push, and only to "production"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fast-forward production to this commit
+        # No force: if production ever holds a commit that main does not, this fails and nothing changes
+        run: git push origin "${GITHUB_SHA}:refs/heads/production"

@@ -15,6 +15,9 @@ approval until **31 December 2026**, so that invited testers can use the dashboa
 
 **Please also choose the region**, because it is fixed when the account is created and cannot be changed:
 UAE East (Dubai), UAE Central (Abu Dhabi), Saudi Arabia West (Jeddah) or Saudi Arabia Central (Riyadh).
+**Recommended: UAE East (Dubai)**, then Saudi Arabia West (Jeddah): both are Gulf regions near Bahrain and among
+Oracle's longest-running in the Middle East. Whether free capacity is available there is only known when the
+VM is created; if it is not, I will ask before using another region.
 
 ## What changes, and what does not
 
@@ -51,6 +54,35 @@ UAE East (Dubai), UAE Central (Abu Dhabi), Saudi Arabia West (Jeddah) or Saudi A
 3. **SSH reachable from the internet** during setting up (keys only, no passwords), until it is replaced by Bastion.
 4. **A card is needed** to open the Oracle account (identity check, $1 authorised and reversed); it is not charged
    unless the account is upgraded, which it will not be.
+
+## What the approver receives with this request
+
+1. This page.
+2. `DEPLOYMENT.md` (the full plan, with every command) and `docs/threat_model.md` (the lab's threats and controls).
+3. The answers to decide: **yes or no**, **the region**, **any conditions** (for example: SSH closed after set-up,
+   the list of invited e-mails, the end date).
+
+## The e-mail (ready to paste)
+
+> **Subject:** Approval request: RAN lab on Oracle Cloud Always Free (synthetic data only, until 31 Dec 2026)
+>
+> Dear Information Security team,
+>
+> Further to my web-access request of 28 October for the RAN Data Security lab, I would like to ask for approval
+> to run the same lab on one Oracle Cloud "Always Free" virtual machine instead of my laptop, so that the invited
+> testers can use the dashboard when my laptop is off. The lab holds synthetic data only and keeps every control
+> it has today: Cloudflare Access with one-time PINs for invited e-mails, the lab's own sign-in, the database on
+> an internal network only, ClamAV, the tamper-evident audit log and encrypted serial numbers. It costs nothing,
+> and it ends on 31 December 2026 when the VM, its backups and the tunnel are deleted.
+>
+> The one-page request is attached, with the full plan. I would be grateful for your decision on: (1) approval,
+> (2) the region (I recommend UAE East, Dubai), and (3) any conditions you set.
+>
+> Kind regards,
+> Husain Abdulla (202204456), Bahrain Polytechnic CLP student, RAN back-office
+
+Send it to the Information Security contact who decided the Tailscale request (`remote_access.md`; the name is
+not kept in the repository), with a copy to the industry supervisor.
 
 ## End of the pilot (31 December 2026)
 

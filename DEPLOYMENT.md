@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | **PLANNED, nothing done** (7 November 2026). No account, no server, no data moved, nothing committed. Record each step in `docs/worklog.md` only when it is run and seen. |
+| **Status** | **Phase A done; waiting for phase B (approval).** No Oracle account, no server, no data moved. Progress log: section 12. Record each step in `docs/worklog.md` only when it is run and seen. |
 | **Chosen because** | The only $0 option found that stays on 24/7 and runs the whole lab, ClamAV included (`HOSTING_OPTIONS.md`; the Render path there is the fallback). |
 | **Gates** | 1. Your approval of the code changes in phase A. 2. The written OK of Information Security naming Oracle and the region (phase B). No real data moves before both. |
 
@@ -220,7 +220,8 @@ everything back as it was.
    connector on the VM (`sudo cloudflared service install <token>`, pasted in the SSH session only); route
    `lab.ranguard.tech` → `https://127.0.0.1:8444`, *No TLS Verify*; Cloudflare's *Tunnel Health Alert* by e-mail.
    On the laptop: `sc config cloudflared start= disabled`.
-6. **Automation:** `systemctl enable --now ran-deploy.timer ran-backup.timer`; a first backup by hand.
+6. **Automation:** `sudo systemctl enable --now ran-deploy.timer ran-backup.timer ran-watchdog.timer`; a first
+   backup by hand (`sudo -u ranlab /opt/ran-lab/infra/cloud/backup.sh first`).
 
 ## 9. Phase F: production tests (record each as a TC-)
 
@@ -246,7 +247,8 @@ everything back as it was.
 
 | When | What |
 |---|---|
-| Every change | Branch, test on the laptop, pull request, merge into `main`: the VM deploys it within 5 minutes (`journalctl -u ran-deploy`) |
+| Every change | Branch, pull request (CI runs the tests, Bandit, gitleaks and the image builds), merge into `main`; CI runs again and moves `production` to it; the VM deploys `production` within 5 minutes (`journalctl -u ran-deploy`) |
+| Every 2 minutes (automatic) | The watchdog restarts a service Docker reports unhealthy, and the API and Nginx after 3 failed `/health` checks; at most 3 restarts per service per hour, then "WATCHDOG GIVES UP" in `journalctl -u ran-watchdog` |
 | Every day (automatic) | Database backup on the VM, 14 days kept (`/var/backups/ran-lab`) |
 | Every week | Copy the latest backup to the laptop (`scp`), then the offline medium; look at the memory metric |
 | Every month | `sudo reboot` after updates; restore drill on the laptop with the VM's backup; boot volume backup |
@@ -255,6 +257,28 @@ everything back as it was.
 
 **Way back at any time:** the laptop's lab is never changed. Disabling the VM's tunnel and re-enabling the laptop's
 puts everything back. Rows written on the VM would then need copying back.
+
+**How the lab stays up, and what is not promised.** The application side recovers by itself: Docker restarts a
+container that stops and starts all of them after a reboot (`restart: unless-stopped`); Docker, cloudflared and
+the three timers start with the VM; the watchdog restarts what runs but no longer answers; logs are rotated
+(Docker 3 × 10 MB per container, journald). The infrastructure side is Oracle's and has no service level on the
+free tier: a host failure, maintenance or an idle reclaim takes the lab down until the VM is back or rebuilt from a
+backup. Cloudflare's *Tunnel Health Alert* e-mails you when the VM stops answering. HTTPS is Cloudflare's
+certificate for `lab.ranguard.tech`; the tunnel is a permanent, named connector run as a system service, not a
+temporary tunnel.
+
+**Rolling back a bad release** (`ssh ranlab@VM`, in `/opt/ran-lab`): find the last good commit with
+`git log --oneline -5 origin/production`, then `git checkout --detach <commit>` and `docker compose up -d --build`.
+If that release changed the database, restore the `pre-deploy` backup taken just before it (runbook section 7).
+Then revert the bad commit on GitHub with a pull request: CI promotes the revert and the timer deploys it.
+
+## 12. Progress log
+
+| Date | Done |
+|---|---|
+| 7 Nov 2026 | Plan chosen (Oracle Always Free); phase A done and merged (PR #97); Information Security request drafted (PR #98, merged; not sent yet) |
+| 7 Nov 2026 | CI (tests, Bandit, gitleaks, image builds) and the `production` branch; the server's self-healing watchdog |
+| — | **Next: send the request (phase B).** Then phases C to F |
 
 ## Sources (Oracle's own documentation, read 7 November 2026)
 
