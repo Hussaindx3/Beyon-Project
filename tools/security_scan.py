@@ -38,7 +38,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent.parent
-BANDIT_TARGETS = ["backend", "frontend", "tools"]
+BANDIT_TARGETS = ["backend", "frontend", "tools", "infra/render"]   # infra/render: the cloud host's process starter
 REQUIREMENT_FILES = ["backend/requirements.txt", "frontend/dashboard/requirements.txt", "requirements-dev.txt"]
 SERVICES = ["api", "dashboard"]                         # jobs and migrate run the api image
 GITLEAKS_IMAGE = "zricethezav/gitleaks:v8.18.4"

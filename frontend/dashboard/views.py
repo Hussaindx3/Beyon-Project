@@ -1293,8 +1293,9 @@ def sheet_page() -> None:
 
 
 def file_page() -> None:
+    scanner = "RAN Guard's checks and the ClamAV antivirus" if logic.ANTIVIRUS_HERE else "RAN Guard's checks"
     header("Check a file", "Any file, before you open it: an attachment, a download, a file from a USB stick. The "
-                           "API checks it with RAN Guard's checks and the ClamAV antivirus without opening it, then "
+                           f"API checks it with {scanner} without opening it, then "
                            "deletes it. Its name is never sent: only its type.")
     with st.container(border=True):
         upload = st.file_uploader("File to check", help="Any type, at most 20 MB. The dashboard sends the file as "
@@ -1340,9 +1341,10 @@ def file_result(result: dict) -> None:
 
 
 def what_is_checked() -> None:
-    with panel("What is checked", "The same checks as RAN Guard on a computer; the antivirus is ClamAV here, "
-                                  "Windows Defender there."):
-        st.markdown("\n".join(f"* **{name}** ({kinds}): {what}" for name, kinds, what in logic.FILE_CHECKS))   # our text
+    antivirus = ("the antivirus is ClamAV here, Windows Defender there." if logic.ANTIVIRUS_HERE
+                 else "no antivirus here (Windows Defender on the computer).")
+    with panel("What is checked", f"The same checks as RAN Guard on a computer; {antivirus}"):
+        st.markdown("\n".join(f"* **{name}** ({kinds}): {what}" for name, kinds, what in logic.file_checks()))  # our text
         st.caption(logic.NOT_CHECKED)
 
 

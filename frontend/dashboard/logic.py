@@ -5,6 +5,7 @@ only about not showing empty pages. The API itself refuses anything the role may
 not read, so hiding a page is never the protection.
 """
 import math
+import os
 import re
 from collections import Counter
 from datetime import datetime, timedelta, timezone
@@ -318,6 +319,20 @@ NOT_CHECKED = ("Not checked here: what a script would do, a virus too new to hav
                "by a password, and in archives other than ZIP (RAR, 7-Zip) anything but known viruses.")
 NO_ANTIVIRUS = ("The antivirus did not scan this file: known viruses are found by Windows Defender on your computer. "
                 "Check the file again in a minute.")
+# The free cloud host has no antivirus (ClamAV needs more memory than it gives, HOSTING_OPTIONS.md): there the page
+# says so plainly instead of promising a scan (DASHBOARD_ANTIVIRUS=off, set by infra/render/run.py)
+ANTIVIRUS_HERE = os.environ.get("DASHBOARD_ANTIVIRUS", "on") != "off"
+NO_ANTIVIRUS_HERE = ("This copy of the lab has no antivirus, so no file is scanned for known viruses here: Windows "
+                     "Defender on your computer still scans it.")
+
+
+def file_checks() -> list:
+    """The "What is checked" list, without the antivirus where there is none."""
+    return FILE_CHECKS if ANTIVIRUS_HERE else [row for row in FILE_CHECKS if row[0] != "Antivirus"]
+
+
+def no_antivirus() -> str:
+    return NO_ANTIVIRUS if ANTIVIRUS_HERE else NO_ANTIVIRUS_HERE
 
 
 def upload_name(name: str) -> str:
@@ -347,7 +362,7 @@ def file_view(result: dict) -> dict:
     order = {"Blocked": 0, "Warning": 1, "OK": 2}
     return {"verdict": result["verdict"], "meaning": meaning, "next_step": next_step,
             "antivirus": neutralise(result.get("antivirus_version") or "ClamAV") if scanned else "",
-            "not_checked": NOT_CHECKED if scanned else NO_ANTIVIRUS + " " + NOT_CHECKED,
+            "not_checked": NOT_CHECKED if scanned else no_antivirus() + " " + NOT_CHECKED,
             "checks": sorted(checks, key=lambda c: order.get(c["result"], 3)),       # the reasons first
             "found": sum(1 for c in checks if c["result"] != "OK"),
             "type": result["type_name"], "extension": result["extension"] or "none",
