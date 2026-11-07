@@ -1,0 +1,214 @@
+# Deployment: the lab on Oracle Cloud Always Free (24/7, $0)
+
+| | |
+|---|---|
+| **Status** | **PLANNED, nothing done** (7 November 2026). No account, no server, no data moved, nothing committed. Record each step in `docs/worklog.md` only when it is run and seen. |
+| **Chosen because** | The only $0 option found that stays on 24/7 and runs the whole lab, ClamAV included (`HOSTING_OPTIONS.md`; the Render path there is the fallback). |
+| **Gates** | 1. Your approval of the code changes in phase A. 2. The written OK of Information Security naming Oracle and the region (phase B). No real data moves before both. |
+
+## 1. Architecture
+
+```
+browser ──HTTPS──► Cloudflare Access (unchanged: invited e-mails, one-time PIN)
+                     ▼
+                   Cloudflare Tunnel "ran-lab-oracle" ◄── cloudflared on the VM (dials out, no inbound port)
+                     ▼
+ Oracle VM         Nginx on 127.0.0.1:8444 (the tunnel's door: dashboard and /guard/reports only)
+ A1 Flex (ARM)       ▼
+ 1 OCPU, 6 GB      dashboard · api · jobs · antivirus (ClamAV) · db (PostgreSQL 17) · anchors volume · secrets/
+ Ubuntu 24.04        (the same docker-compose.yml as the laptop: internal networks, read-only containers)
+                     ▲
+ GitHub main ────────┘ every 5 minutes the VM pulls main, builds, and only then replaces the containers
+```
+
+The same lab as on the laptop: the database stays on Docker's internal network and **never reaches the
+internet**; Nginx stays on `127.0.0.1` (SR-08); ClamAV stays. The VM accepts SSH only (keys only); the web goes
+through the tunnel.
+
+## 2. Cost and the rules that keep it at $0
+
+| Always Free allowance (home region only) | This plan uses |
+|---|---|
+| Ampere A1: 1,500 OCPU-hours and 9,000 GB-hours a month (2 OCPUs and 12 GB in all) | **1 OCPU, 6 GB**, all month (744 OCPU-hours, 4,464 GB-hours) |
+| 200 GB of boot and block volumes; 5 volume backups | 50 GB boot volume; up to 4 backups |
+| 10 TB outbound data a month | a few GB at most |
+| Monitoring and 1,000 e-mail notifications a month | a few alarms |
+| Bastion | free (optional, phase G) |
+
+**Rules:**
+1. A card is asked for at sign-up for identity: Oracle authorises **$1**, then reverses it, and says the card
+   "will not be charged unless you upgrade your account".
+2. **Never choose "Upgrade" / Pay As You Go**, even when the console suggests it (for example after an "out of host
+   capacity" error). Without an upgrade nothing can be charged.
+3. Create only Always Free resources: the A1 shape within the limits above, and **no NAT gateway** (not listed as
+   Always Free). The VCN wizard's "with Internet Connectivity" option adds one, so the VCN is made by hand (phase D).
+4. After the 30-day trial ends, anything that is not Always Free is removed by Oracle: nothing in this plan relies on it.
+5. The domain `ranguard.tech` stays a cost you already carry (Porkbun); check its expiry date.
+
+## 3. Risks and how each is handled
+
+| Risk | Handling |
+|---|---|
+| **Idle reclaim.** Oracle "may reclaim" an Always Free VM whose CPU (95th percentile), network **and** memory are all below 20% for 7 days. CPU and network will be low; memory decides | The VM is sized to the lab: **6 GB**. The lab uses about 1.3 GB today, plus the system, so about **28%** of memory. (On 12 GB it would be about 14%: idle.) Checked weekly in Monitoring, with an alarm below 22% (phase G). This is sizing, not artificial traffic |
+| What "reclaimed" means is not stated (stopped or deleted) | Backups leave the VM: a daily database backup on the VM, **a weekly copy on the laptop**, and boot volume backups |
+| "Out of host capacity" when creating the VM | Try the region's other options later; never upgrade to get round it |
+| No SLA; one home region, chosen at sign-up and permanent | Accepted for a pilot; choose the region with Information Security (phase B) |
+| Oracle runs the host: keys and data on its machine | As on the laptop, now at a provider; synthetic data only; in the approval request |
+| Oracle's acceptable-use terms could not be read here (the page refused automated access) | Read them in a browser before sign-up (phase C) |
+| UFW can stop an Oracle Ubuntu VM from booting | Not used: Oracle's own firewall rules (SSH only) and the security list stay (phase A2) |
+
+## 4. Phase A: on the laptop, no account (code changes wait for your approval)
+
+| # | Change | Why | Check |
+|---|---|---|---|
+| A1 | `docker-compose.yml`: `clamav/clamav:1.5.4` → `clamav/clamav:1.5.4-debian` | The current tag is x86 only; the Debian one is published for x86 **and ARM** (checked with `docker manifest inspect`) | On the laptop: antivirus `healthy`, `docker compose exec api python -m app.antivirus` says `EICAR test file: threat`; tmpfs folders and volume still right |
+| A2 | `infra/cloud/setup_server.sh`: accept ARM (`arm64`) as well as x86; Docker's package source for the machine's own architecture; **no UFW on Oracle** (keep Oracle's firewall); its tests in `tests/test_cloud_hosting.py` updated | Written for an x86 Hetzner server with UFW | `pytest` |
+| A3 | Build the lab's images for ARM on the laptop: `docker buildx build --platform linux/arm64` for `backend` and `frontend/dashboard` | Proves every Python package installs on ARM before any account exists | Both builds succeed |
+| A4 | The Render-path code (phase 1 of `HOSTING_OPTIONS.md`) is kept on a branch of its own as the fallback, not merged | Not needed on Oracle | — |
+
+Everything else in `infra/cloud/` is reused unchanged: `deploy.sh` (pull, build, back up, replace; a failed
+build changes nothing), `backup.sh` (anchors first, then `pg_dump`), the systemd units and `row_counts.sql`.
+They are tested (`tests/test_cloud_hosting.py`) and do not depend on the processor.
+
+**Check before phase B:** `pytest` and `tools.security_scan` PASS; A1 to A3 checks seen.
+
+### Phase A results (7 November 2026, on the laptop; not yet committed)
+
+| # | Done | Seen |
+|---|---|---|
+| A1 | `docker-compose.yml` now uses `clamav/clamav:1.5.4-debian`; the laptop's `antivirus` container was recreated with it (same `clamav_db` volume) | `healthy` within a minute; `app.antivirus`: `ClamAV 1.5.4, signatures 28175` and `EICAR test file: threat (Known malware: Eicar-Test-Signature)`; about 1.0 GB of memory; no error in its log |
+| A2 | `infra/cloud/setup_server.sh`: x86 or ARM; Docker's packages for the machine's own architecture; on Oracle (`cloud-id` = `oracle`, or the chassis tag `OracleCloud.com`) Oracle's firewall is **kept and checked** (SSH accepted, the rest refused) and UFW is never enabled; elsewhere UFW as before; the lab account gets only plain SSH keys (Oracle's root file holds a "login as ubuntu" line, left out); run with `sudo` from the `ubuntu` account | `tests/test_cloud_hosting.py`: 21 passed on Linux, including the firewall step run for real with stand-ins for an Oracle instance (rules present: kept; a rule missing: stops; elsewhere: UFW SSH only) |
+| A3 | Every Python package of the API and the dashboard looked up for **ARM (aarch64), Python 3.12** with `pip download --only-binary` | All found as ready-made ARM wheels (psycopg, cryptography, argon2, pydantic-core, yara-python, numpy, pandas, pyarrow, pillow and the rest); `oletools` and its helpers are pure Python. The base images and `clamav/clamav:1.5.4-debian` are published for ARM. **Not done:** a full ARM image build, which needs ARM emulation turned on in Docker Desktop (a privileged container); the first `docker compose build` on the VM (phase D) does it for real |
+| A4 | The Oracle changes were tested **without** the Render code, in a throw-away copy of the last commit | 758 passed, 17 skipped |
+
+Also: `pytest` 794 passed, 17 skipped (the Linux-only tests, run in a container); `tools.security_scan` PASS.
+
+**Committing (you).** `backend/app/file_scan.py`, already committed, imports `backend/app/antivirus.py`, which is
+not committed yet: commit it with its test first. Then the two groups go on two branches:
+
+```
+git add backend/app/antivirus.py tests/test_antivirus.py
+git commit -m "ClamAV client for Check a file (DC-53) and its tests"
+git switch -c cloud-oracle
+git add docker-compose.yml DEPLOYMENT.md HOSTING_OPTIONS.md infra/cloud tests/test_cloud_hosting.py
+git commit -m "Oracle Cloud Always Free plan; ClamAV image for x86 and ARM; server set-up for ARM and Oracle's firewall"
+git switch -c cloud-render-fallback
+git status
+git add -A
+git commit -m "Fallback: the lab on Render Free and Neon Free (on demand, no ClamAV)"
+git switch cloud-oracle
+```
+
+Before `git add -A`, `git status` must list only the Render files (`backend/app/access_gate.py`,
+`backend/app/anchor_store.py`, `infra/render/`, `render.yaml`, `tools/cloud_db.py`, `tools/cloud_fit_test.py`,
+`tests/test_cloud_free.py` and the changed `config.py`, `db.py`, `audit.py`, `main.py`, `permissions.py`,
+`logic.py`, `views.py`, `security_scan.py`). These branches start from `tab-sign-in`, so they also carry its
+commit "one sign-in per tab" until that is merged into `main`.
+
+## 5. Phase B: approval (Information Security and supervisor)
+
+A short addition to the web-access request of 28 October: *the lab moves from the laptop to an Oracle Cloud
+Always Free VM in `<region: UAE East (Dubai), UAE Central (Abu Dhabi), Saudi Arabia West (Jeddah) or Saudi
+Arabia Central (Riyadh)>`, so it is available without the laptop; synthetic data only; the same Cloudflare Access
+gate and the lab's own sign-in; the database never on the internet; no inbound port except SSH with keys; keys
+stay on the VM and in the offline copy, never in GitHub; ClamAV kept; daily backups, weekly copy off the VM; stop
+switch: `systemctl stop cloudflared` on the VM or delete the tunnel; end of pilot 31 December 2026, when the VM,
+its backups, the tunnel and the deploy key are deleted.* Record the date, who approved and any conditions here.
+
+## 6. Phase C: the Oracle account (you, about 20 minutes)
+
+1. Read Oracle's acceptable-use and Free Tier terms. If they forbid this use, stop.
+2. Sign up at oracle.com/cloud/free with your own e-mail; **home region** as approved (it cannot be changed).
+   Phone number and card for identity ($1 authorised, then reversed).
+3. Turn on multi-factor authentication for your user.
+4. *Billing & Cost Management*: the account shows the Free Tier. If a **budget** with an alert at $1 can be made,
+   make one (an alert by e-mail if anything ever costs money).
+5. Never press Upgrade.
+
+## 7. Phase D: the VM (about 30 minutes)
+
+1. **Network:** *Networking > Virtual cloud networks > Create VCN* (not the wizard): one VCN, one **public**
+   subnet, an **internet gateway**, a route to it, **no NAT gateway**. Security list ingress: **TCP 22 only**
+   (from your home address if it is fixed, otherwise from anywhere: keys only). Remove anything else.
+2. **Instance:** *Compute > Instances > Create*: image **Ubuntu 24.04** (not Minimal), shape
+   **VM.Standard.A1.Flex, 1 OCPU, 6 GB**, boot volume 50 GB, the public subnet, a public IPv4 address, your SSH
+   public key (`%USERPROFILE%\.ssh\id_ed25519.pub`). If "out of host capacity": try again later.
+3. **Set-up** (laptop, Command Prompt, in `C:\Projects\Beyon-Project-`; the login user on Oracle's Ubuntu is `ubuntu`):
+   ```
+   scp infra\cloud\setup_server.sh ubuntu@VM:/home/ubuntu/
+   ssh ubuntu@VM sudo bash /home/ubuntu/setup_server.sh
+   ```
+   The first run stops at the GitHub deploy key: add it (read-only) and run the second line again; it ends
+   with `== Done`. It installs updates, a 2 GB swap file, SSH keys only, Docker, cloudflared, the `ranlab`
+   account, the clone in `/opt/ran-lab` and the systemd units (not enabled).
+
+## 8. Phase E: move the lab (one evening; the laptop's lab is the way back)
+
+The same steps as tested in the earlier plan, in this order:
+
+1. **Laptop:** `main` holds everything and the laptop runs it; `.venv\Scripts\python -m tools.restore_drill` →
+   `Restore drill: PASS`; `sc stop cloudflared`; `docker compose stop dashboard api jobs`; copy the anchor file;
+   `pg_dump -Fc`; its SHA-256; `infra\cloud\row_counts.sql` → `row_counts_laptop.txt`.
+2. **Copy** with `scp`: `.env` (no passwords left in it), the **eight** secret files the lab uses (not
+   `cloudflare_access.txt`), the dump, the anchor file and the row counts.
+3. **VM** (as `ranlab`, in `/opt/ran-lab`): `ENABLE_DOCS=false`; secret files `644` in a `700` folder; SHA-256
+   equal; `docker compose build`; `up -d db migrate`; the anchor file into the `anchors` volume; `pg_restore
+   --clean --if-exists`; `docker compose up -d`.
+4. **Checks, all before the web address moves:** every service `healthy`; `/health/db`; the same row counts
+   (`diff`, no output); `app.restore_check` with the anchor file (chain, every seal, decryption); `app.db_checks`;
+   `app.antivirus` (`EICAR test file: threat`). **Any failure: stop**, the laptop's lab is restarted as it was.
+5. **Web address:** delete the route from the laptop's tunnel; create the tunnel `ran-lab-oracle`, install its
+   connector on the VM (`sudo cloudflared service install <token>`, pasted in the SSH session only); route
+   `lab.ranguard.tech` → `https://127.0.0.1:8444`, *No TLS Verify*; Cloudflare's *Tunnel Health Alert* by e-mail.
+   On the laptop: `sc config cloudflared start= disabled`.
+6. **Automation:** `systemctl enable --now ran-deploy.timer ran-backup.timer`; a first backup by hand.
+
+## 9. Phase F: production tests (record each as a TC-)
+
+* **With the laptop switched off**: a phone on mobile data opens `https://lab.ranguard.tech/dashboard/`.
+* **Idle requirement:** no visit for 2 hours, then a visit: the dashboard answers at once (no wake-up). Again after 24 hours.
+* Sign-in and every role's pages; an upload and a validation run; *Check a file* with the EICAR test file →
+  blocked by ClamAV; refresh and direct links.
+* `sudo reboot` the VM: everything returns by itself (`restart: unless-stopped`, cloudflared as a service).
+* A small commit merged into `main` is live within 5 minutes; a failed build leaves the site up.
+* A RAN Guard tester's report arrives.
+
+## 10. Phase G: after it works
+
+* **Close SSH to the internet:** remove the port 22 rule from the security list and use Oracle's **Bastion**
+  (free; needs the Oracle Cloud Agent's Bastion plugin) when the VM must be reached.
+* **Monitoring:** alarms by e-mail when memory use stays below 22% (idle-reclaim risk) and when the instance stops.
+* **Boot volume backup** once a month (at most 4 kept; the Always Free limit is 5).
+* **Documents:** a DC- entry; the threat model (the provider's access, the deploy path from `main`, idle reclaim,
+  SSH while open); `docs/handover/runbook.md` and `web_access.md` (the VM instead of the laptop); `README.md`;
+  `docs/worklog.md`.
+
+## 11. Running it
+
+| When | What |
+|---|---|
+| Every change | Branch, test on the laptop, pull request, merge into `main`: the VM deploys it within 5 minutes (`journalctl -u ran-deploy`) |
+| Every day (automatic) | Database backup on the VM, 14 days kept (`/var/backups/ran-lab`) |
+| Every week | Copy the latest backup to the laptop (`scp`), then the offline medium; look at the memory metric |
+| Every month | `sudo reboot` after updates; restore drill on the laptop with the VM's backup; boot volume backup |
+| Something looks wrong | `sudo systemctl stop cloudflared` on the VM ends all web access at once |
+| End of pilot (31 Dec 2026) | Delete the tunnel and route, the VM and its boot volume backups, the deploy key on GitHub; keep the last backup offline |
+
+**Way back at any time:** the laptop's lab is never changed. Disabling the VM's tunnel and re-enabling the laptop's
+puts everything back. Rows written on the VM would then need copying back.
+
+## Sources (Oracle's own documentation, read 7 November 2026)
+
+[Always Free resources](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) ·
+[Free Tier](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier.htm) ·
+[payment method and authorisations](https://docs.oracle.com/en-us/iaas/Content/Billing/Tasks/changingpaymentmethod.htm) ·
+[regions](https://docs.oracle.com/en-us/iaas/Content/General/Concepts/regions.htm) ·
+[compute shapes](https://docs.oracle.com/en-us/iaas/Content/Compute/References/computeshapes.htm) ·
+[platform images and firewall](https://docs.oracle.com/en-us/iaas/Content/Compute/References/images.htm) ·
+[known issues (UFW)](https://docs.oracle.com/en-us/iaas/Content/Compute/known-issues.htm) ·
+[security lists](https://docs.oracle.com/en-us/iaas/Content/Network/Concepts/securitylists.htm) ·
+[Bastion](https://docs.oracle.com/en-us/iaas/Content/Bastion/Concepts/bastionoverview.htm) ·
+[budgets](https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/budgetsoverview.htm) ·
+ClamAV memory: [ClamAV Docker docs](https://docs.clamav.net/manual/Installing/Docker.html) ·
+images for ARM: [clamav/clamav tags](https://hub.docker.com/r/clamav/clamav/tags), and `docker manifest inspect`
+on `postgres:17-alpine`, `nginx:1.27-alpine`, `python:3.12-slim`, `clamav/clamav:1.5.4-debian`.
