@@ -1,0 +1,10 @@
+# RAN lab: look for a new commit of main 3 minutes after start-up, then 5 minutes after each check ends
+[Unit]
+Description=RAN lab: check GitHub for a new commit every 5 minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=5min
+
+[Install]
+WantedBy=timers.target

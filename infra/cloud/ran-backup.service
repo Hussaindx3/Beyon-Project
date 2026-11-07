@@ -1,0 +1,15 @@
+# RAN lab: daily database backup (DEPLOYMENT.md, section 7). Started by ran-backup.timer.
+# Log:  journalctl -u ran-backup --since today
+[Unit]
+Description=RAN lab: daily database backup
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+User=ranlab
+Group=ranlab
+Environment=HOME=/home/ranlab
+WorkingDirectory=/opt/ran-lab
+ExecStart=/opt/ran-lab/infra/cloud/backup.sh daily
+TimeoutStartSec=30min

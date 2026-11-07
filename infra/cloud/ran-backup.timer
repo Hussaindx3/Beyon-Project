@@ -1,0 +1,10 @@
+# RAN lab: one backup a day at 23:00 UTC (02:00 in Bahrain); a backup missed while the server was off runs at start-up
+[Unit]
+Description=RAN lab: daily database backup at 23:00 UTC
+
+[Timer]
+OnCalendar=*-*-* 23:00:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

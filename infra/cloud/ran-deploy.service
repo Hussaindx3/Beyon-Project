@@ -1,0 +1,16 @@
+# RAN lab: deploy the newest commit of main (DEPLOYMENT.md, section 6). Started by ran-deploy.timer.
+# Log:  journalctl -u ran-deploy --since today
+[Unit]
+Description=RAN lab: deploy the newest commit of main
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ranlab
+Group=ranlab
+Environment=HOME=/home/ranlab
+WorkingDirectory=/opt/ran-lab
+ExecStart=/opt/ran-lab/infra/cloud/deploy.sh
+TimeoutStartSec=45min
