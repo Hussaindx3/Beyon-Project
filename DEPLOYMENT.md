@@ -323,7 +323,8 @@ Then revert the bad commit on GitHub with a pull request: CI promotes the revert
 | 7 Nov 2026 | CI (tests, Bandit, gitleaks, image builds) and the `production` branch; the server's self-healing watchdog |
 | 7 Nov 2026 | CI green on GitHub (runs #3, #4); `production` created by CI at `e95ce25`; Render fallback in PR #101 for review |
 | 7 Nov 2026 | Oracle stack (`infra/oracle/`, Terraform validated), live check (`verify_live.sh`), server settings template (`server.env.example`) |
-| — | **Next: send the request (phase B).** Then phases C to F |
+| 7 Nov 2026 | Approval reported (UAE East, Dubai). Oracle account `hussainalbehaei`, home region Dubai, Free Tier. Resource Manager stack created: VCN, internet gateway, SSH-only security list, route table and public subnet made; the VM failed twice (17:45 and 19:59 UTC) with "Out of host capacity" (no free Ampere A1 in Dubai at the time) |
+| — | **Next: apply the stack again until the VM is created** (Edit > Next > Next > *Run apply* > *Save changes*), then phases D (set-up) to F |
 
 ## Sources (Oracle's own documentation, read 7 November 2026)
 
