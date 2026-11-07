@@ -21,7 +21,10 @@ import os
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-SECRETS_DIR = "/run/secrets"
+# Docker secrets on the laptop; the free cloud host (HOSTING_OPTIONS.md) mounts its secret files at /etc/secrets
+SECRETS_DIR = os.environ.get("SECRETS_DIR", "/run/secrets")
+SSL_MODES = r"^(disable|allow|prefer|require|verify-ca|verify-full)$"
+HOST = r"^[A-Za-z0-9._-]{0,253}$"
 
 
 class Settings(BaseSettings):
@@ -31,6 +34,14 @@ class Settings(BaseSettings):
     postgres_db: str
     postgres_host: str = "db"
     postgres_port: int = 5432
+    # TLS to the database. The lab's database is on Docker's internal network (libpq's default, "prefer"); a cloud
+    # database is on the internet, so it is "verify-full" there: encrypted, and only to a server whose certificate
+    # is valid for postgres_host ("system" = the operating system's trusted authorities, libpq 16 and later).
+    postgres_sslmode: str = Field("prefer", pattern=SSL_MODES)
+    postgres_sslrootcert: str = Field("", pattern=r"^[A-Za-z0-9_./-]{0,200}$")
+    # Keep idle connections open (the lab) or close each one after use (a cloud database that stops when idle,
+    # Neon: an open connection would keep it running and use up its free compute hours)
+    db_pooling: bool = True
 
     # Administrator account: given ONLY to the migrate container (creating tables and roles)
     postgres_user: str | None = None
@@ -41,6 +52,12 @@ class Settings(BaseSettings):
     app_db_password: SecretStr
 
     enable_docs: bool = False  # interactive /docs page is off unless explicitly enabled
+
+    # Cloudflare Access, checked by the app itself on the free cloud host (app/access_gate.py): the team's domain
+    # (<team>.cloudflareaccess.com) and the "Application Audience (AUD) tag" of each Access application that may
+    # reach the lab, comma-separated. Empty: no check (the lab, where only cloudflared reaches the tunnel's door).
+    cf_access_team_domain: str = Field("", pattern=r"^([a-z0-9-]{1,63}\.cloudflareaccess\.com)?$")
+    cf_access_audiences: str = Field("", pattern=r"^([0-9a-f]{64}(,[0-9a-f]{64}){0,4})?$")
 
     # Login and tokens (only the API needs the signing key)
     jwt_secret: SecretStr | None = None  # signing key for access tokens (at least 32 characters)
@@ -72,6 +89,16 @@ class Settings(BaseSettings):
     audit_chain_key: SecretStr | None = None
     audit_chain_key_id: str = Field("a1", pattern=r"^[A-Za-z0-9_-]{1,20}$")
     audit_anchor_file: str = "/anchors/chain_anchors.jsonl"
+    # On the free cloud host there is no disk that survives a restart, so there the anchors go to a small second
+    # database at another provider instead of the file (app/anchor_store.py, HOSTING_OPTIONS.md). Empty host: the
+    # file above, as in the lab. The account may only add and read anchors.
+    anchor_db_host: str = Field("", pattern=HOST)
+    anchor_db_port: int = Field(5432, ge=1, le=65535)
+    anchor_db_name: str = Field("postgres", pattern=r"^[A-Za-z0-9_-]{1,63}$")
+    anchor_db_user: str = Field("ran_anchor", pattern=r"^[A-Za-z0-9_.-]{1,100}$")
+    anchor_db_password: SecretStr | None = None
+    anchor_db_sslmode: str = Field("verify-full", pattern=SSL_MODES)
+    anchor_db_sslrootcert: str = Field("system", pattern=r"^[A-Za-z0-9_./-]{0,200}$")
 
     # Encryption at rest of sensitive fields (serial numbers): AES-256-GCM in the API, so the
     # database only ever stores ciphertext (threat model T-20, SR-09). Never given to the database.

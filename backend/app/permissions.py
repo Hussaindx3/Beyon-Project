@@ -53,7 +53,9 @@ PERMISSIONS: dict[str, frozenset] = {
 # signed-in user, and (except the user's own session routes) a permission.
 # "/guard/reports" needs no signed-in user: RAN Guard computers send a device token instead, which
 # app/guard_reports.py checks (a token for its own audience that only allows reports).
-PUBLIC_ROUTES = frozenset({"/health", "/health/db", "/auth/login", "/guard/reports"})
+# "/internal/access-check" is Nginx's question on the cloud host: does this request carry a valid Cloudflare
+# Access token? It reveals nothing and changes nothing (app/access_gate.py).
+PUBLIC_ROUTES = frozenset({"/health", "/health/db", "/auth/login", "/guard/reports", "/internal/access-check"})
 SESSION_ROUTES = frozenset({"/auth/me", "/auth/logout", "/auth/change-password"})
 
 

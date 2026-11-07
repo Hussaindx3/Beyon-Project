@@ -1,0 +1,18 @@
+# What the cloud image's build may read (infra/render/Dockerfile, built from the repository's root).
+# Secrets, data, backups and local files never reach the build, even on the laptop.
+.env
+secrets/
+data/
+backups/
+reports/
+build/
+.git/
+.venv/
+venv/
+**/__pycache__/
+**/*.pyc
+docs/
+tests/
+extension/
+packaging/
+frontend/dashboard/static/*.ttf

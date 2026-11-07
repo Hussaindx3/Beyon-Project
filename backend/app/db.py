@@ -9,8 +9,17 @@ SQLAlchemy is used for every query, so values are always sent as parameters
 and never pasted into SQL text (this is what prevents SQL injection).
 """
 from sqlalchemy import URL, create_engine
+from sqlalchemy.pool import NullPool
 
 from app.config import settings
+
+
+def tls_query(sslmode: str, sslrootcert: str) -> dict:
+    """libpq's TLS options, in the URL so that every engine (the migrations' too) uses them."""
+    query = {"sslmode": sslmode}
+    if sslrootcert:
+        query["sslrootcert"] = sslrootcert
+    return query
 
 
 def make_url(user: str, password: str) -> URL:
@@ -21,7 +30,13 @@ def make_url(user: str, password: str) -> URL:
         host=settings.postgres_host,
         port=settings.postgres_port,
         database=settings.postgres_db,
+        query=tls_query(settings.postgres_sslmode, settings.postgres_sslrootcert),
     )
+
+
+def pool_options(**pooled) -> dict:
+    """The pool settings given, or none at all when connections must be closed after use (DB_POOLING=false)."""
+    return pooled if settings.db_pooling else {"poolclass": NullPool}
 
 
 app_url = make_url(settings.app_db_user, settings.app_db_password.get_secret_value())
@@ -38,6 +53,7 @@ def admin_url() -> URL:
 engine = create_engine(
     app_url,
     pool_pre_ping=True,
+    **pool_options(),
     connect_args={"connect_timeout": 5},
 )
 
@@ -49,9 +65,7 @@ engine = create_engine(
 audit_engine = create_engine(
     app_url,
     pool_pre_ping=True,
-    pool_size=2,
-    max_overflow=0,
-    pool_timeout=10,
+    **pool_options(pool_size=2, max_overflow=0, pool_timeout=10),
     connect_args={"connect_timeout": 5},
 )
 

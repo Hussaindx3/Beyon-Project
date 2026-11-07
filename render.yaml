@@ -1,0 +1,65 @@
+# Render Blueprint for the free cloud host (HOSTING_OPTIONS.md, section 4). PLANNED: not applied yet.
+# One free web service built from infra/render/Dockerfile; Render builds every commit pushed to main, and a
+# failed build leaves the running version live.
+#
+# Values marked "sync: false" are typed into Render's dashboard by hand, never written here. Passwords and keys go
+# into Render's *Secret Files* (Environment > Secret Files), one file per secret, named like the lab's Docker
+# secrets; Render mounts them at /etc/secrets (SECRETS_DIR):
+#   app_db_password  jwt_secret  record_hmac_key  audit_chain_key  data_encryption_key  anchor_db_password
+# The database administrator's password is NOT among them: migrations run from the laptop only (tools/cloud_db.py).
+services:
+  - type: web
+    name: ran-lab
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: main
+    autoDeploy: true
+    dockerfilePath: ./infra/render/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      # Main database (Neon): TLS with a verified certificate; connections closed when idle
+      - key: POSTGRES_HOST
+        sync: false
+      - key: POSTGRES_DB
+        sync: false
+      - key: APP_DB_USER
+        value: ran_app
+      - key: POSTGRES_SSLMODE
+        value: verify-full
+      - key: POSTGRES_SSLROOTCERT
+        value: system
+      - key: DB_POOLING
+        value: "false"
+      # Anchor store: a SECOND Neon project (its own database and account; Neon never pauses it for inactivity,
+      # unlike Supabase Free). Neon's certificates come from a public authority (Let's Encrypt): "system"
+      - key: ANCHOR_DB_HOST
+        sync: false
+      - key: ANCHOR_DB_PORT
+        value: "5432"
+      - key: ANCHOR_DB_NAME
+        sync: false
+      - key: ANCHOR_DB_USER
+        value: ran_anchor
+      - key: ANCHOR_DB_SSLMODE
+        value: verify-full
+      - key: ANCHOR_DB_SSLROOTCERT
+        value: system
+      # 512 MB of memory: uploads are checked in memory, so the largest upload is kept well below the lab's 100 MB
+      - key: UPLOAD_MAX_MB
+        value: "20"
+      # Cloudflare Access (team domain, and the AUD tag of each Access application, comma-separated)
+      - key: CF_ACCESS_TEAM_DOMAIN
+        sync: false
+      - key: CF_ACCESS_AUDIENCES
+        sync: false
+      # As in the lab
+      - key: RECORD_HMAC_KEY_ID
+        value: k1
+      - key: DATA_ENCRYPTION_KEY_ID
+        value: e1
+      - key: ENABLE_DOCS
+        value: "false"
+      - key: LOGIN_RATE_LIMIT
+        value: 10/minute

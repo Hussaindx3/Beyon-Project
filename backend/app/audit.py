@@ -39,6 +39,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, insert, select, text
 from sqlalchemy.engine import Connection, Engine
 
+from app import anchor_store
 from app.auth import AuthContext
 from app.authz import require
 from app.config import settings
@@ -157,7 +158,10 @@ def verify_chain(conn: Connection, file_anchors: list | None = None) -> dict:
 
 
 def read_anchor_file() -> list:
-    """The anchors in the file; a line that cannot be read is returned as {"damaged_line": its number}."""
+    """The anchors in the file (or, on the cloud host, in the anchor store: app/anchor_store.py); a line that
+    cannot be read is returned as {"damaged_line": its number}."""
+    if anchor_store.configured():
+        return parse_anchor_lines(anchor_store.read_lines())
     path = Path(settings.audit_anchor_file)
     if not path.exists():
         return []
@@ -177,10 +181,14 @@ def parse_anchor_lines(lines) -> list:
 
 
 def write_anchor_file(anchor: dict) -> None:
+    line = json.dumps(anchor, default=str, separators=(",", ":"))
+    if anchor_store.configured():                                   # the cloud host: no lasting disk there
+        anchor_store.write_line(line)
+        return
     path = Path(settings.audit_anchor_file)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as handle:                # append only
-        handle.write(json.dumps(anchor, default=str, separators=(",", ":")) + "\n")
+        handle.write(line + "\n")
         handle.flush()
         # On the disk before we go on. Without this the line waited in memory, and a power cut on
         # 5 October 2026 left it as 198 zero bytes; every later check failed on it (F-13).
