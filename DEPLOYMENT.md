@@ -18,7 +18,7 @@ browser ──HTTPS──► Cloudflare Access (unchanged: invited e-mails, one-
  1 OCPU, 6 GB      dashboard · api · jobs · antivirus (ClamAV) · db (PostgreSQL 17) · anchors volume · secrets/
  Ubuntu 24.04        (the same docker-compose.yml as the laptop: internal networks, read-only containers)
                      ▲
- GitHub main ────────┘ every 5 minutes the VM pulls main, builds, and only then replaces the containers
+ GitHub production ──┘ every 5 minutes the VM pulls "production" (main after CI passed), builds, then replaces
 ```
 
 The same lab as on the laptop: the database stays on Docker's internal network and **never reaches the
@@ -44,6 +44,16 @@ through the tunnel.
    Always Free). The VCN wizard's "with Internet Connectivity" option adds one, so the VCN is made by hand (phase D).
 4. After the 30-day trial ends, anything that is not Always Free is removed by Oracle: nothing in this plan relies on it.
 5. The domain `ranguard.tech` stays a cost you already carry (Porkbun); check its expiry date.
+
+**Recurring cost, everything included:**
+
+| Item | Plan | Monthly cost | Could it ever charge? |
+|---|---|---|---|
+| Oracle VM, disk, traffic, backups, Bastion, monitoring | Always Free (above) | **$0** | Only after an upgrade to Pay As You Go, which is never done |
+| Cloudflare: DNS, Access (one-time PIN), Tunnel, HTTPS certificate | Free plan, already in use | **$0** | Only if a paid plan is chosen |
+| GitHub: private repository, Actions CI | Free plan: 2,000 Actions minutes a month for private repositories | **$0** | A CI run takes about 10 minutes, so roughly 200 runs a month fit. Without a payment method, extra runs are refused, not billed |
+| Domain `ranguard.tech` | Porkbun, yearly | already paid; renewal as today | Yes, the yearly renewal you already carry |
+| **Total new recurring cost** | | **$0** | |
 
 ## 3. Risks and how each is handled
 
@@ -129,7 +139,21 @@ its backups, the tunnel and the deploy key are deleted.* Record the date, who ap
 ## 7. Phase D: the VM (about 30 minutes)
 
 0. **SSH key on the laptop** (none yet on 7 Nov; once, Command Prompt), with a passphrase:
-   `ssh-keygen -t ed25519 -C "ran-lab admin"`. Only the `.pub` file is ever pasted anywhere.
+   `ssh-keygen -t ed25519 -C "ran-lab admin"`. Only the `.pub` file is ever pasted anywhere; the private file
+   `%USERPROFILE%\.ssh\id_ed25519` never leaves the laptop. Once the VM exists (step 2), add these lines to
+   `%USERPROFILE%\.ssh\config` (`VM_ADDRESS`: its public IP), so that `ssh ran-admin` and `ssh ran-lab` replace the
+   long commands below:
+   ```
+   Host ran-admin
+       HostName VM_ADDRESS
+       User ubuntu
+       IdentityFile ~/.ssh/id_ed25519
+   Host ran-lab
+       HostName VM_ADDRESS
+       User ranlab
+       IdentityFile ~/.ssh/id_ed25519
+   ```
+   `ubuntu` is Oracle's admin account (it has `sudo`); `ranlab` runs the lab (Docker, no `sudo`). Root cannot log in.
 1. **Network:** *Networking > Virtual cloud networks > Create VCN* (not the wizard): one VCN, one **public**
    subnet, an **internet gateway**, a route to it, **no NAT gateway**. Security list ingress: **TCP 22 only**
    (from your home address if it is fixed, otherwise from anywhere: keys only). Remove anything else.
@@ -144,11 +168,13 @@ its backups, the tunnel and the deploy key are deleted.* Record the date, who ap
    The first run stops at the GitHub deploy key: add it (read-only) and run the second line again; it ends
    with `== Done`. It installs updates, a 2 GB swap file, SSH keys only, Docker, cloudflared, the `ranlab`
    account, the clone in `/opt/ran-lab` and the systemd units (not enabled).
-4. **Checks** (`ssh ranlab@VM`): `docker run --rm hello-world` (Docker works; containers reach the internet
-   through Oracle's firewall rules); `free -h` (6 GB, 2 GB swap); `sudo iptables -S INPUT` (SSH accepted, the
-   rest refused); in the console, the instance's *Metrics* show memory (the Oracle Cloud Agent's monitoring
-   plugin is on). Then build once, without any secret, to see the ARM build work:
-   `cd /opt/ran-lab && docker compose build` (about 10 to 20 minutes on 1 OCPU).
+4. **Checks.** As `ubuntu@VM`: `sudo iptables -S INPUT` (SSH accepted, the rest refused); `free -h` (6 GB and
+   2 GB of swap). As `ranlab@VM`: `docker run --rm alpine:3 wget -q --spider https://github.com && echo ok`
+   (containers reach the internet through Oracle's firewall rules: ClamAV's updates and the builds need it). In
+   the console, the instance's *Metrics* show memory (the Oracle Cloud Agent's monitoring plugin is on). Then
+   build once, without any secret, to see the ARM build work: `cd /opt/ran-lab && docker compose build` (about 10
+   to 20 minutes on 1 OCPU; warnings that `POSTGRES_DB` is not set are expected until `.env` arrives in phase E,
+   checked on 7 Nov). Nothing on the VM is ever edited by hand: code arrives only from GitHub.
 
 ## 8. Phase E: move the lab (one evening; the laptop's lab is the way back)
 
@@ -239,7 +265,7 @@ everything back as it was.
   (free; needs the Oracle Cloud Agent's Bastion plugin) when the VM must be reached.
 * **Monitoring:** alarms by e-mail when memory use stays below 22% (idle-reclaim risk) and when the instance stops.
 * **Boot volume backup** once a month (at most 4 kept; the Always Free limit is 5).
-* **Documents:** a DC- entry; the threat model (the provider's access, the deploy path from `main`, idle reclaim,
+* **Documents:** a DC- entry; the threat model (the provider's access, the deploy path from `main` through CI to `production`, idle reclaim,
   SSH while open); `docs/handover/runbook.md` and `web_access.md` (the VM instead of the laptop); `README.md`;
   `docs/worklog.md`.
 

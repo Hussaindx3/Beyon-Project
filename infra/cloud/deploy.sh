@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Continuous deployment on the cloud server (DEPLOYMENT.md, section 6). ran-deploy.timer runs it every
+# Continuous deployment on the cloud server (DEPLOYMENT.md, section 11). ran-deploy.timer runs it every
 # 5 minutes as "ranlab"; it can also be run by hand:  /opt/ran-lab/infra/cloud/deploy.sh
 #
-# When main on GitHub has a commit the server is not running yet:
+# When the deploy branch on GitHub ("production", set in ran-deploy.service: main after CI passed) has a
+# commit the server is not running yet:
 #   1. checks it out (the server never edits code: hand-made changes stop the deployment)
 #   2. pulls the newest fixed-tag images and builds the lab's own images
 #      -> if the build fails, the running lab is NOT touched, the code goes back to the running commit,
