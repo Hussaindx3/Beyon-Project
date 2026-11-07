@@ -407,3 +407,85 @@ def test_before_the_lab_is_set_up_the_watchdog_does_nothing(watchdog):
     (watchdog["lab"] / ".env").unlink()
     result, restarts = watchdog["run"](ps="api unhealthy", down=True)
     assert result.returncode == 0 and restarts == []
+
+
+# --- verify_live.sh, run for real with stand-ins for the server's commands --------------------------------------
+
+LIVE = CLOUD / "verify_live.sh"
+GOOD_PS = "db running healthy 0\napi running  0\njobs running healthy 0\ndashboard running healthy 0\n" \
+          "proxy running  0\nantivirus running healthy 0\nmigrate exited  0"
+GOOD_SS = "LISTEN 0 4096 0.0.0.0:22 0.0.0.0:*\nLISTEN 0 4096 [::]:22 [::]:*\n" \
+          "LISTEN 0 4096 127.0.0.1:8443 0.0.0.0:*\nLISTEN 0 4096 127.0.0.53%lo:53 0.0.0.0:*\n" \
+          "LISTEN 0 4096 127.0.0.1:20241 0.0.0.0:*"
+
+
+@pytest.fixture
+def live(tmp_path):
+    lab, bin_dir, backups, state = (tmp_path / n for n in ("lab", "bin", "backups", "state"))
+    for folder in (lab, bin_dir, backups, state):
+        folder.mkdir()
+    (state / "deployed").write_text("e95ce25aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n")
+    (backups / "randb_2026-11-08_230000_daily.dump").write_text("x")
+    stubs = {
+        "docker": '''case "$*" in
+  *"compose ps"*) printf '%s\n' "$FAKE_PS" ;;
+  *app.antivirus*) echo "EICAR test file: threat (Known malware: Eicar-Test-Signature (ClamAV))" ;;
+  *app.db_checks*) echo "47/47 checks passed" ;;
+esac''',
+        "curl": 'case "$*" in *health/db*) echo \'{"database":"ok"}\' ;; *) echo \'{"status":"ok"}\' ;; esac',
+        "ss": 'printf "%b\n" "$FAKE_SS"',
+        "systemctl": "exit 0",
+        "git": 'case "$*" in *rev-parse*) echo e95ce25 ;; esac',
+    }
+    for name, body in stubs.items():
+        (bin_dir / name).write_text(f"#!/bin/bash\n{body}\n")
+        (bin_dir / name).chmod(0o755)
+
+    def run(ps=GOOD_PS, ss=GOOD_SS):
+        env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "LAB_DIR": str(lab),
+               "BACKUP_DIR": str(backups), "DEPLOY_STATE_DIR": str(state), "FAKE_PS": ps, "FAKE_SS": ss}
+        return subprocess.run(["bash", str(LIVE)], env=env, capture_output=True, text=True)
+
+    return run
+
+
+@needs_linux
+def test_a_healthy_server_passes_every_live_check(live):
+    result = live()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.count("[PASS]") == 8 and "Live check: PASS" in result.stdout
+
+
+@needs_linux
+def test_a_public_port_other_than_ssh_fails_the_live_check(live):
+    result = live(ss=GOOD_SS + "\nLISTEN 0 4096 0.0.0.0:5432 0.0.0.0:*")
+    assert result.returncode == 1 and "[FAIL] ports" in result.stdout and "0.0.0.0:5432" in result.stdout
+
+
+@needs_linux
+def test_an_unhealthy_service_fails_the_live_check(live):
+    result = live(ps=GOOD_PS.replace("antivirus running healthy", "antivirus running unhealthy"))
+    assert result.returncode == 1 and "[FAIL] services" in result.stdout and "antivirus" in result.stdout
+
+
+def test_the_server_settings_template_holds_no_secret_and_every_setting_compose_needs():
+    template = text(CLOUD / "server.env.example")
+    names = {line.split("=", 1)[0] for line in template.splitlines() if re.match(r"^[A-Z_]+=", line)}
+    assert not {n for n in names if re.search(r"PASSWORD|SECRET|_KEY$", n)}       # secrets are files, never here
+    compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    needed = set(re.findall(r"\$\{([A-Z_]+)(?::-[^}]*)?\}", compose))
+    assert needed <= names, f"missing from server.env.example: {sorted(needed - names)}"
+    assert "ENABLE_DOCS=false" in template
+
+
+def test_the_oracle_stack_creates_only_always_free_resources():
+    stack = (ROOT / "infra" / "oracle" / "main.tf").read_text(encoding="utf-8")
+    resources = set(re.findall(r'^resource "([a-z_]+)"', stack, re.MULTILINE))
+    assert resources == {"oci_core_vcn", "oci_core_internet_gateway", "oci_core_route_table",
+                         "oci_core_security_list", "oci_core_subnet", "oci_core_instance"}   # no NAT gateway
+    assert 'shape               = "VM.Standard.A1.Flex"' in stack
+    ingress_tcp = re.findall(r"tcp_options \{\s*min = (\d+)\s*max = (\d+)", stack)
+    assert ingress_tcp == [("22", "22")]                                         # SSH is the only port in
+    variables = (ROOT / "infra" / "oracle" / "variables.tf").read_text(encoding="utf-8")
+    assert re.search(r'variable "ocpus" \{[^}]*default = 1', variables)
+    assert re.search(r'variable "memory_in_gbs" \{[^}]*default = 6', variables)
