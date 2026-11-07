@@ -125,6 +125,12 @@ stay on the VM and in the offline copy, never in GitHub; ClamAV kept; daily back
 switch: `systemctl stop cloudflared` on the VM or delete the tunnel; end of pilot 31 December 2026, when the VM,
 its backups, the tunnel and the deploy key are deleted.* Record the date, who approved and any conditions here.
 
+| Decision | |
+|---|---|
+| Approved | **Yes**, reported by the student on 7 November 2026 |
+| Region | **UAE East (Dubai)**, `me-dubai-1` |
+| Approved by, date of the written approval, conditions | *to be copied from the written approval (the approval itself is not kept in the repository)* |
+
 ## 6. Phase C: the Oracle account (you, about 20 minutes)
 
 0. **Only once the region is known** (from the approval): the home region is fixed at sign-up.
