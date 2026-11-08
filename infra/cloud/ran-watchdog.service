@@ -1,4 +1,4 @@
-# RAN lab: restart a service that runs but no longer works (DEPLOYMENT.md, section 11). Started by ran-watchdog.timer.
+# RAN lab: restart a service that runs but no longer works (DEPLOYMENT.md, section 9). Started by ran-watchdog.timer.
 # Log:  journalctl -u ran-watchdog --since today      ("WATCHDOG GIVES UP" means a person must look)
 [Unit]
 Description=RAN lab: self-healing check

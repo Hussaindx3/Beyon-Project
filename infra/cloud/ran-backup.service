@@ -1,4 +1,4 @@
-# RAN lab: daily database backup (DEPLOYMENT.md, section 7). Started by ran-backup.timer.
+# RAN lab: daily database backup (DEPLOYMENT.md, section 9). Started by ran-backup.timer.
 # Log:  journalctl -u ran-backup --since today
 [Unit]
 Description=RAN lab: daily database backup

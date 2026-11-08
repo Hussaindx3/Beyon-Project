@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Database backup on the cloud server (DEPLOYMENT.md, section 7), the same method as runbook section 7:
+# Database backup on the cloud server (DEPLOYMENT.md, section 9), the same method as runbook section 7:
 # the audit chain's anchor file is copied FIRST, so no anchor can point at an event the backup does not hold.
 #
 #   Daily by ran-backup.timer, before every deployment by deploy.sh, or by hand (as ranlab):

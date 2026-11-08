@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Self-healing on the server (DEPLOYMENT.md, section 11). ran-watchdog.timer runs it every 2 minutes as "ranlab".
+# Self-healing on the server (DEPLOYMENT.md, section 9). ran-watchdog.timer runs it every 2 minutes as "ranlab".
 #
 # Docker already restarts a container that STOPS (restart: unless-stopped) and starts everything after a reboot.
 # This restarts what still runs but no longer works:

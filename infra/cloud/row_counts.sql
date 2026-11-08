@@ -1,4 +1,4 @@
--- Rows in every table, to compare the laptop's database with the server's after the move (DEPLOYMENT.md, section 5).
+-- Rows in every table, to compare the laptop's database with the server's after the move (DEPLOYMENT.md, section 6).
 -- Counts only: no value of any row is shown. Run it on both, then compare the two outputs:
 --   laptop (Command Prompt):  docker compose exec -T db sh -c "psql -U $POSTGRES_USER -d $POSTGRES_DB -At -F ' '" < infra\cloud\row_counts.sql
 --   server (bash):            docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -F " "' < infra/cloud/row_counts.sql

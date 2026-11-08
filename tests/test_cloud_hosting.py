@@ -64,7 +64,8 @@ def test_server_opens_ssh_only_and_refuses_passwords():
     assert "ufw default deny incoming" in body
     assert "PasswordAuthentication no" in body
     assert "0.0.0.0" not in body
-    # automatic deployment starts only after the data was moved and checked (DEPLOYMENT.md section 5)
+    assert "iptables" not in body                                       # the firewall is UFW's alone
+    # automatic deployment starts only after the data was moved and checked (DEPLOYMENT.md section 6)
     assert not re.search(r"^\s*systemctl enable --now ran-", body, re.MULTILINE)
 
 
@@ -73,29 +74,19 @@ def function(body: str, name: str) -> str:
     return re.search(rf"^{name}\(\) \{{\n(.*?)^\}}", body, re.MULTILINE | re.DOTALL).group(1)
 
 
-def test_oracle_keeps_its_own_firewall_and_never_enables_ufw():
-    # Oracle: "Do not use Uncomplicated Firewall (UFW) ... might cause an instance not to boot" (DEPLOYMENT.md)
-    rules = function(commands(SETUP), "firewall")
-    oracle, elsewhere = rules.split("        return\n    fi\n", 1)
-    assert "on_oracle" in oracle and "ufw --force enable" not in oracle and "ufw default" not in oracle
-    assert "--dport 22" in oracle and "-j REJECT" in oracle            # Oracle's rules are checked, not changed
-    assert "iptables -A" not in rules and "iptables -I" not in rules and "rules.v4" not in commands(SETUP)
-    assert "ufw --force enable" in elsewhere
-
-
 def test_server_may_be_x86_or_arm_and_docker_matches_it():
     body = commands(SETUP)
     assert "amd64|arm64)" in body
     assert "deb [arch=$arch " in body and "arch=amd64" not in body
 
 
-ORACLE_ROOT_KEY = ('no-port-forwarding,no-agent-forwarding,no-X11-forwarding,command="echo \'Please login as the '
+LOGIN_AS_UBUNTU_ROOT_KEY = ('no-port-forwarding,no-agent-forwarding,no-X11-forwarding,command="echo \'Please login as the '
                    'user \\"ubuntu\\" rather than the user \\"root\\".\';echo;sleep 10;exit 142" ssh-rsa AAAAB3Nza root')
 
 
 def test_only_plain_admin_keys_are_given_to_the_lab_account():
     keys = re.search(r"grep -E '([^']+)'", function(commands(SETUP), "admin_keys")).group(1)
-    kept = [line for line in (ORACLE_ROOT_KEY, "ssh-ed25519 AAAAC3NzaC1 student@laptop",
+    kept = [line for line in (LOGIN_AS_UBUNTU_ROOT_KEY, "ssh-ed25519 AAAAC3NzaC1 student@laptop",
                               "ecdsa-sha2-nistp256 AAAAE2Vj student", "# a comment", "")
             if re.search(keys, line)]
     assert kept == ["ssh-ed25519 AAAAC3NzaC1 student@laptop", "ecdsa-sha2-nistp256 AAAAE2Vj student"]
@@ -237,25 +228,13 @@ def test_the_lab_is_not_started_before_its_secrets_are_there(server):
     assert calls == ""
 
 
-# --- setup_server.sh's firewall step, run for real with stand-ins for an Oracle instance ----------------------
+# --- setup_server.sh's firewall step, run for real with stand-in commands ---------------------------------------
 
-ORACLE_RULES = """-P INPUT ACCEPT
--A INPUT -m state --state RELATED,ESTABLISHED -j ACCEPT
--A INPUT -p icmp -j ACCEPT
--A INPUT -i lo -j ACCEPT
--A INPUT -p tcp -m state --state NEW -m tcp --dport 22 -j ACCEPT
--A INPUT -j REJECT --reject-with icmp-host-prohibited
-"""
-
-
-def run_firewall(tmp_path: Path, cloud: str, rules: str) -> tuple[subprocess.CompletedProcess, str]:
+def run_firewall(tmp_path: Path) -> tuple[subprocess.CompletedProcess, str]:
     """setup_server.sh's functions loaded without running main(), then firewall() with fake commands."""
     bin_dir, log = tmp_path / "bin", tmp_path / "calls.log"
     bin_dir.mkdir()
-    (tmp_path / "rules").write_text(rules)
-    stubs = {"cloud-id": f"echo {cloud}",
-             "iptables": f'echo "iptables $*" >> {log}; cat {tmp_path / "rules"}',
-             "ufw": f'echo "ufw $*" >> {log}; [ "$1" = status ] && echo "Status: inactive"; true',
+    stubs = {"ufw": f'echo "ufw $*" >> {log}; [ "$1" = status ] && echo "Status: inactive"; true',
              "apt-get": f'echo "apt-get $*" >> {log}'}
     for name, body in stubs.items():
         (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
@@ -268,24 +247,8 @@ def run_firewall(tmp_path: Path, cloud: str, rules: str) -> tuple[subprocess.Com
 
 
 @needs_linux
-def test_on_oracle_the_firewall_is_checked_and_ufw_never_enabled(tmp_path):
-    result, calls = run_firewall(tmp_path, "oracle", ORACLE_RULES)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "Oracle's own firewall kept" in result.stdout
-    assert "ufw --force enable" not in calls and "ufw default" not in calls and "apt-get" not in calls
-
-
-@needs_linux
-def test_on_oracle_missing_firewall_rules_stop_the_setup(tmp_path):
-    rules = ORACLE_RULES.replace("-A INPUT -j REJECT --reject-with icmp-host-prohibited\n", "")
-    result, calls = run_firewall(tmp_path, "oracle", rules)
-    assert result.returncode == 1 and "refuses the rest is missing" in result.stderr
-    assert "ufw --force enable" not in calls
-
-
-@needs_linux
-def test_elsewhere_ufw_allows_ssh_only(tmp_path):
-    result, calls = run_firewall(tmp_path, "hetzner", "")
+def test_ufw_allows_ssh_only(tmp_path):
+    result, calls = run_firewall(tmp_path)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "ufw limit OpenSSH" in calls and "ufw --force enable" in calls and "ufw default deny incoming" in calls
 
@@ -476,16 +439,3 @@ def test_the_server_settings_template_holds_no_secret_and_every_setting_compose_
     needed = set(re.findall(r"\$\{([A-Z_]+)(?::-[^}]*)?\}", compose))
     assert needed <= names, f"missing from server.env.example: {sorted(needed - names)}"
     assert "ENABLE_DOCS=false" in template
-
-
-def test_the_oracle_stack_creates_only_always_free_resources():
-    stack = (ROOT / "infra" / "oracle" / "main.tf").read_text(encoding="utf-8")
-    resources = set(re.findall(r'^resource "([a-z_]+)"', stack, re.MULTILINE))
-    assert resources == {"oci_core_vcn", "oci_core_internet_gateway", "oci_core_route_table",
-                         "oci_core_security_list", "oci_core_subnet", "oci_core_instance"}   # no NAT gateway
-    assert 'shape               = "VM.Standard.A1.Flex"' in stack
-    ingress_tcp = re.findall(r"tcp_options \{\s*min = (\d+)\s*max = (\d+)", stack)
-    assert ingress_tcp == [("22", "22")]                                         # SSH is the only port in
-    variables = (ROOT / "infra" / "oracle" / "variables.tf").read_text(encoding="utf-8")
-    assert re.search(r'variable "ocpus" \{[^}]*default = 1', variables)
-    assert re.search(r'variable "memory_in_gbs" \{[^}]*default = 6', variables)
