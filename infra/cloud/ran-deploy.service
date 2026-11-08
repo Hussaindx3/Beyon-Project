@@ -1,4 +1,4 @@
-# RAN lab: deploy the newest commit of "production" (DEPLOYMENT.md, section 11). Started by ran-deploy.timer.
+# RAN lab: deploy the newest commit of "production" (DEPLOYMENT.md, section 9). Started by ran-deploy.timer.
 # "production" moves only when CI (.github/workflows/ci.yml) passed on main, so untested code never deploys.
 # Log:  journalctl -u ran-deploy --since today
 [Unit]

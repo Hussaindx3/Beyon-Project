@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# One-time set-up of the cloud server that runs the lab 24/7 (DEPLOYMENT.md, section 4).
+# One-time set-up of the cloud server that runs the lab 24/7 (DEPLOYMENT.md, section 5).
 #
 #   Run as root, or with sudo from the server's admin account, on a NEW Ubuntu 24.04 LTS server, x86 or ARM,
-#   with at least 4 GB of memory (Oracle Cloud Always Free: VM.Standard.A1.Flex, 1 OCPU, 6 GB):
+#   with at least 4 GB of memory:
 #       sudo bash setup_server.sh
 #
 # It can be run again safely: every step checks what is already there. It installs and configures only;
@@ -11,10 +11,8 @@
 #   1. Security updates that install themselves, and a 2 GB swap file (ClamAV briefly needs about
 #      twice its memory while it loads new signatures)
 #   2. Firewall: everything coming in is refused except SSH. The lab itself needs no inbound port: Docker
-#      publishes Nginx on 127.0.0.1 only, and cloudflared dials out to Cloudflare. On Oracle Cloud the image's
-#      own firewall rules (SSH only) are KEPT and only checked: Oracle warns that UFW can stop the instance
-#      from booting. Elsewhere UFW is set up (SSH only, rate-limited).
-#   3. SSH: keys only, no passwords
+#      publishes Nginx on 127.0.0.1 only, and cloudflared dials out to Cloudflare. UFW is set up (SSH only,
+#      rate-limited).
 #   4. Docker Engine and Compose, from Docker's own package repository
 #   5. cloudflared, from Cloudflare's own package repository (the tunnel's token is added by hand later)
 #   6. The "ranlab" account that runs the lab, the lab and backup folders, and a read-only GitHub
@@ -35,15 +33,9 @@ GITHUB_ED25519_FINGERPRINT="SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU"
 say() { printf '\n== %s\n' "$*"; }
 die() { printf '\nSTOPPED: %s\n' "$*" >&2; exit 1; }
 
-# Oracle Cloud: cloud-init names the platform, and Oracle sets the machine's chassis asset tag
-on_oracle() {
-    [ "$(cloud-id 2>/dev/null || true)" = oracle ] \
-        || grep -qx OracleCloud.com /sys/class/dmi/id/chassis_asset_tag 2>/dev/null
-}
-
-# The admin's SSH keys, to copy to the lab's account: the account that ran sudo (Oracle: "ubuntu"), else root's.
-# Lines with options such as command="..." are left out: Oracle's root file holds only such a line, which turns
-# every login away ("Please login as the user ubuntu").
+# The admin's SSH keys, to copy to the lab's account: the account that ran sudo, else root's.
+# Lines with options such as command="..." are left out: some cloud images put only such a line in root's file,
+# which turns every login away ("Please login as the user ubuntu").
 admin_keys() {
     local home=/root
     if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
@@ -54,16 +46,6 @@ admin_keys() {
 }
 
 firewall() {
-    if on_oracle; then
-        # Keep Oracle's rules (/etc/iptables/rules.v4: SSH in, everything else refused); never enable UFW here
-        if ufw status 2>/dev/null | grep -q "Status: active"; then
-            die "UFW is active on this Oracle instance: Oracle warns it can stop the instance from booting. Disable it (ufw disable) and run again"
-        fi
-        iptables -S INPUT | grep -q -- "--dport 22 .*-j ACCEPT" || die "Oracle's firewall rule for SSH is missing"
-        iptables -S INPUT | grep -q -- "-j REJECT" || die "Oracle's firewall rule that refuses the rest is missing"
-        echo "Oracle's own firewall kept: SSH in, everything else refused (also close all but port 22 in the subnet's security list)"
-        return
-    fi
     apt-get -y -q install ufw
     ufw default deny incoming
     ufw default allow outgoing
@@ -106,7 +88,7 @@ EOF
     say "3. SSH: keys only"
     [ -n "$(admin_keys)" ] || die "no SSH key found for the admin account: add yours in the provider's console first, or you would be locked out"
     cat > /etc/ssh/sshd_config.d/60-ran-lab.conf <<'EOF'
-# RAN lab (DEPLOYMENT.md section 4): keys only
+# RAN lab (DEPLOYMENT.md section 5): keys only
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin prohibit-password
@@ -193,7 +175,7 @@ EOF
 
     say "Done"
     cat <<EOF
-Next (DEPLOYMENT.md, section 8): copy .env and the secrets folder from the laptop, restore the database,
+Next (DEPLOYMENT.md, section 6): copy .env and the secrets folder from the laptop, restore the database,
 check it, then connect the tunnel. Only after that, as root: systemctl enable --now ran-deploy.timer ran-backup.timer ran-watchdog.timer
 EOF
 }

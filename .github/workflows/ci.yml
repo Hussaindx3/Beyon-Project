@@ -1,4 +1,4 @@
-# CI and the road to the server (DEPLOYMENT.md, section 11).
+# CI and the road to the server (DEPLOYMENT.md, section 9).
 #
 #   pull request -> tests, security scan, image builds          (nothing reaches the server)
 #   merge to main -> the same, then main is copied to "production" (fast-forward only)

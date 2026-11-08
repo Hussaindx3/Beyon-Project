@@ -236,7 +236,7 @@ services:
   antivirus:
     <<: *hardened
     # The Debian variant of the same release: published for x86 AND ARM (the plain tag is x86 only), so the same file
-    # runs on the laptop and on the ARM cloud server (DEPLOYMENT.md, phase A1)
+    # runs on the laptop and on the ARM cloud server (DEPLOYMENT.md, section 3)
     image: clamav/clamav:1.5.4-debian
     # The image's start-up script runs as root, gives /var/lib/clamav to its "clamav" user, then starts freshclam
     # and clamd as that user

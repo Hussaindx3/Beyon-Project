@@ -4,7 +4,8 @@
 |---|---|
 | **Status** | Research, plan and phase 1 (code and a fit test on the laptop), 7 November 2026. **No account was created, nothing was deployed, no real data was moved, nothing was committed.** |
 | **Replaces** | The paid-server plan in `DEPLOYMENT.md` (about €7 a month), rejected on 7 November 2026: hosting must cost nothing. |
-| **Decision, 7 November 2026 (later)** | **Oracle Cloud Always Free is the chosen path** (24/7, ClamAV kept): see `DEPLOYMENT.md`. The Render path below is the fallback. |
+| **Decision, 7 November 2026 (later)** | Oracle Cloud Always Free was chosen (24/7, ClamAV kept), with the Render path below as the fallback. |
+| **Update, 8 November 2026** | **Oracle dropped**: the VM could not be created in UAE East (Dubai), six attempts, "Out of host capacity" (`DEPLOYMENT.md`, progress log). The provider-neutral server plan stays in `DEPLOYMENT.md`; **Azure is the next provider to assess**; the Render path below stays the on-demand fallback. |
 | **Before going further** | The written OK of Information Security and the supervisor, naming the providers below (section 11). |
 
 ## 1. Final recommendation, in short

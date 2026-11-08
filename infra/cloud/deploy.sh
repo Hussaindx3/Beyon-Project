@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Continuous deployment on the cloud server (DEPLOYMENT.md, section 11). ran-deploy.timer runs it every
+# Continuous deployment on the cloud server (DEPLOYMENT.md, section 9). ran-deploy.timer runs it every
 # 5 minutes as "ranlab"; it can also be run by hand:  /opt/ran-lab/infra/cloud/deploy.sh
 #
 # When the deploy branch on GitHub ("production", set in ran-deploy.service: main after CI passed) has a
@@ -29,8 +29,8 @@ main() {
     exec 9>"$state/lock"
     flock -n 9 || { log "another deployment is running"; return 0; }
 
-    [ -f .env ] || { log "no .env yet: finish DEPLOYMENT.md section 5 first"; return 1; }
-    [ -s secrets/jwt_secret ] || { log "no secrets yet: finish DEPLOYMENT.md section 5 first"; return 1; }
+    [ -f .env ] || { log "no .env yet: finish DEPLOYMENT.md section 6 first"; return 1; }
+    [ -s secrets/jwt_secret ] || { log "no secrets yet: finish DEPLOYMENT.md section 6 first"; return 1; }
 
     git fetch --quiet origin "$branch"
     local target current failed
