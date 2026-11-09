@@ -152,5 +152,7 @@ def test_the_api_reports_the_links_and_logs_only_their_counts(client, db, people
     assert (per_rule["SG-04"], per_rule["SG-05"]) == (4, 5)
     with db.connect() as conn:
         logged = [m for (m,) in conn.execute(select(audit_event.c.message)) if m.startswith("sheet_checked")]
-    assert logged == ["sheet_checked rows=10 issues=11 high=6 links_blocked=4 links_to_check=5 username=eng1"]
+    assert logged == ["sheet_checked rows=10 issues=11 high=6 links_blocked=4 links_to_check=5 department=none "
+                      "medium=5 low=0 review=0 score=68.5 grade=Poor completeness=100.0 validity=10.0 "
+                      "uniqueness=100.0 plausibility=100.0 username=eng1"]
     assert "fileserver" not in logged[0] and "javascript" not in logged[0]       # no link in the chain

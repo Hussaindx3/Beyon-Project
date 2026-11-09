@@ -221,6 +221,8 @@ class FakeApi:
             return {"total": 7, "items": []}
         if path in ("/validation/runs", "/publications") and self.can("validation:read"):
             return []
+        if path == "/sheets/checks" and self.can("validation:read"):
+            return getattr(self, "sheet_checks", [])
         raise NotAllowed(403, "Not allowed")
 
     def download(self, path: str, **params) -> bytes:
@@ -282,6 +284,65 @@ def test_an_engineer_prepares_an_export_from_the_api():
     assert "Prepare published sites" in labels and "Prepare equipment" in labels
     page.button(key="export-sites").click().run()
     assert not page.exception and fake.downloads == ["/exports/sites"]           # the file came from the API
+
+
+DEPARTMENT_CHECKS = [
+    {"event_id": 812, "checked_at": "2026-11-08T11:30:00Z", "checked_by": "eng4", "department": "OSS",
+     "rows": 1063, "issues": 5237, "high": 4432, "medium": 348, "low": 55, "review": 402, "score": 65.9,
+     "grade": "Poor", "parts": [{"name": "completeness", "weight": 0.35, "value": 78.6},
+                                {"name": "validity", "weight": 0.35, "value": 27.5},
+                                {"name": "uniqueness", "weight": 0.15, "value": 93.4},
+                                {"name": "plausibility", "weight": 0.15, "value": 98.1}]},
+    {"event_id": 790, "checked_at": "2026-11-07T08:05:00Z", "checked_by": "=cmd", "department": "RNP",
+     "rows": 993, "issues": 459, "high": 0, "medium": 0, "low": 0, "review": 459, "score": 98.8,
+     "grade": "Good", "parts": [{"name": "completeness", "weight": 0.35, "value": 96.8},
+                                {"name": "validity", "weight": 0.35, "value": 100.0},
+                                {"name": "uniqueness", "weight": 0.15, "value": 100.0},
+                                {"name": "plausibility", "weight": 0.15, "value": 100.0}]}]
+
+
+def test_each_department_file_shows_its_own_score_on_data_quality():
+    """DC-55, TC-63: not the monthly upload's 99.8 for everyone, but each department's file with its score."""
+    testing = pytest.importorskip("streamlit.testing.v1")
+    fake = FakeApi("Data Analyst")
+    fake.sheet_checks = DEPARTMENT_CHECKS
+    page = testing.AppTest.from_function(quality_page, default_timeout=30)
+    page.session_state["api"] = fake
+    page.run()
+    assert not page.exception and "Department files" in [h.value for h in page.subheader]
+    frame = page.dataframe[0].value
+    assert list(frame["department"]) == ["OSS", "RNP"] and list(frame["grade"]) == ["Poor", "Good"]
+    assert list(frame["checked_by"]) == ["eng4", "'=cmd"]                       # formula text neutralised
+    assert list(frame["checked_at"]) == ["2026-11-08 14:30", "2026-11-07 11:05"]   # Bahrain time
+    assert "OSS: 1,063 rows, 5,237 problems (4,432 High, 348 Medium, 55 Low, 402 Review)" in [t.value for t in page.text]
+    assert [bar.proto.text.split("  ")[0] for bar in page.get("progress")] == [
+        "Completeness: 78.6%", "Validity: 27.5%", "Uniqueness: 93.4%", "Plausibility: 98.1%"]   # its own parts
+    assert page.selectbox(key="files-check").value == 812                      # the newest file first
+    page.selectbox(key="files-department").set_value("RNP").run()
+    assert not page.exception and list(page.dataframe[0].value["department"]) == ["RNP"]
+    assert any(t.value.startswith("RNP: 993 rows") for t in page.text)
+    assert page.get("progress")[1].proto.text.startswith("Validity: 100.0%")
+
+
+def test_data_quality_says_how_to_add_a_department_file_when_there_is_none():
+    testing = pytest.importorskip("streamlit.testing.v1")
+    page = testing.AppTest.from_function(quality_page, default_timeout=30)
+    page.session_state["api"] = FakeApi("Auditor")
+    page.run()
+    assert not page.exception and "Department files" in [h.value for h in page.subheader]
+    assert any(i.value.startswith("No department sheet checked yet") for i in page.info)
+
+
+def test_a_sheet_and_its_department_go_to_the_api_and_come_back_on_data_quality(client, db, people, tmp_path):
+    from tests.test_check_site_sheet import clean_rows, save
+    data = save(tmp_path / "sheet.xlsx", clean_rows(12)).read_bytes()
+    engineer = signed_in(db, "eng1")
+    engineer.post_file("/sheets/check", "Voice core sites.xlsx", data, department="VOICE_CORE")
+    checks = logic.quality_overview(signed_in(db, "auditor1"))["sheet_checks"]
+    assert [(c["department"], c["checked_by"], c["rows"]) for c in checks] == [("Voice Core", "eng1", 12)]
+    with pytest.raises(ApiError) as refused:
+        engineer.post_file("/sheets/check", "sites.xlsx", data, department="Voice core sites")    # typed text
+    assert refused.value.status == 422
 
 
 SHEET_RESULT = {
@@ -437,3 +498,4 @@ def test_the_sheet_page_offers_an_upload_and_keeps_nothing_without_a_file():
     assert not page.exception and [t.value for t in page.title] == ["Check a sheet"]
     assert "sheet_check" not in page.session_state                           # no file chosen: no old result kept
     assert not page.metric and not page.button                                # nothing to check yet
+    assert page.selectbox[0].label == "Department the sheet comes from" and page.selectbox[0].value is None

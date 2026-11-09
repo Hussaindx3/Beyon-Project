@@ -243,8 +243,11 @@ The same check runs without the command line, for any `.xlsx` or `.csv` file wit
 * **Swagger:** `POST /sheets/check` in https://127.0.0.1:8443/docs → *Try it out* → choose the
   file → *Execute*. The answer gives the counts by severity, every rule with its count, the rules
   skipped because their columns are missing, and the first 1,000 problems with their Excel row.
-* **Dashboard:** page *Check a sheet* → choose the file → *Check the sheet*: the same answer as
-  metrics, a chart of problems per rule and tables with a severity filter.
+* **Dashboard:** page *Check a sheet* → choose the department → choose the file → *Check the sheet*:
+  the same answer as metrics, a chart of problems per rule and tables with a severity filter. The
+  department (one of Beyon's ten sections, `department=<code>` in Swagger) files the check's counts and
+  score under it: `GET /sheets/checks` and the *Department files* part of *Data quality* list each
+  department's sheet with its own score (DC-55). The file, its name and its values are never kept.
 
 Every check also analyses the sheet as it is (`backend/quality/analysis.py`), in the answer's
 `analysis` part and on the dashboard's tabs:
@@ -453,14 +456,14 @@ Desktop and wait about a minute.
 | Page | Roles | Shows |
 |---|---|---|
 | Home | All | The first page after sign-in: the state of the lab in figures (published sites; for Engineers, Analysts and Auditors the latest publication, the newest upload and its next step, the latest run's issues by severity and the latest anomaly run; for Admins and Auditors open security findings, the latest integrity check and RAN Guard files blocked today and in 7 days) and *Your tasks*, each a link to the page that does it (corrections waiting for your approval, never your own; an Analyst's own pending and rejected corrections; findings waiting for an Auditor's review, never about themselves) |
-| Data quality | All | Published sites by region and status; for Engineers, Analysts and Auditors also the latest publication (before/after cleaning), the quality of a check (a score out of 100 with its grade and one part per quality dimension, the score over time, issues by region, clean records by table) and validation runs |
+| Data quality | All | Published sites by region and status; for Engineers, Analysts and Auditors also the latest publication (before/after cleaning), the quality of a check (a score out of 100 with its grade and one part per quality dimension, the score over time, issues by region, clean records by table), validation runs, and *Department files*: each department's checked sheet with its own score (DC-55) |
 | Monthly data | Engineer, Analyst, Auditor (reads only) | The month's six steps for an upload (upload, check, anomalies, correct, check again, publish): its issues (select one to see it in full: its rule, the record as uploaded beside the trusted data, what else is wrong with it), corrections decided by another engineer, the publication; a *Quick check* (what publishing would hold back now, nothing stored) and a *Deep check* (every rule, anomalies and the score); *Add files* takes any file: six CSV files under any names are uploaded as the month (each table recognised by its columns), one Excel or CSV file is checked and kept nowhere, other kinds are refused |
 | Site profile | All | One published site: its record (masked for your role), sectors, cells, links and equipment with their seals, and its history (issues in every upload, corrections, anomaly findings) for Engineers, Analysts and Auditors |
 | Anomalies and site risk | Engineer, Analyst, Auditor | Findings of an anomaly run by detector, the sites with the highest risk, the findings table; Engineers can triage |
 | Security | Admin, Auditor | User risk, behaviour findings, integrity checks, recent warnings; only the Auditor can triage; chain verification; a *Live* switch that shows new warnings as they arrive (read again every 15 seconds) |
 | Audit log | Admin, Auditor | Every event of a period (24 hours to 90 days) filtered by severity, type, user and words; events per day and by type; the newest whole-chain check; one event's own seal and link to the one before (*Intact* or *Broken*); a *Live* switch that shows the newest events as they arrive |
 | Accounts and devices | Admin | Accounts by role and state (change a role, disable, enable, unlock; never one's own); RAN Guard computers from the audit chain (revoke a token). No password is ever made or shown here: `python -m app.users create --temporary` / `reset` on the laptop |
-| Check a sheet | Engineer, Analyst | Upload any .xlsx or .csv site sheet (20 MB): problems by severity and rule, with their Excel row, a quality score, every column profiled, distributions, repeats and far-out values; nothing is stored |
+| Check a sheet | Engineer, Analyst | Upload any .xlsx or .csv site sheet (20 MB): problems by severity and rule, with their Excel row, a quality score, every column profiled, distributions, repeats and far-out values; the file is not stored, only its counts and score under the department chosen first |
 | Check a file | All | Upload any file (20 MB) before opening it: RAN Guard's checks on the server and the ClamAV antivirus (DC-53) (real type, scripts and installers, macros, content rules, what a ZIP holds, scripts and launch actions in a PDF or RTF, every link), the verdict BLOCKED, WARNING or CLEAN with the reasons first; the file is sent as `upload` plus its extension, checked in a separate limited process and deleted; logged as `file_checked` (DC-51) |
 
 The dashboard is only a client of the API: it signs in through `POST /auth/login` and reads every

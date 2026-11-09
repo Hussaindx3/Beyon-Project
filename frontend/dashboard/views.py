@@ -326,6 +326,7 @@ def quality_page() -> None:
         publication_figures(publication)
     if data["runs"]:
         run_quality_section(data["runs"])
+    department_files_section(data.get("sheet_checks", []))
     st.subheader("Latest validation runs")
     table(data["runs"], ["run_id", "batch_id", "kind", "issue_count", "corrections_applied", "started_by", "as_of"],
           empty_text="No validation run yet. An engineer starts one after an upload.")
@@ -373,6 +374,42 @@ def run_quality_section(runs: list) -> None:
         table(quality["tables"], ["table", "records", "issues", "records_affected", "clean_pct"],
               column_config={"records_affected": "Records with an issue", "clean_pct": st.column_config.ProgressColumn(
                   "Clean", min_value=0, max_value=100, format="%.2f%%")})
+
+
+def department_files_section(checks: list) -> None:
+    """Each department's own sheet, as checked on Check a sheet (GET /sheets/checks, DC-55): its score, not the
+    monthly upload's. Numbers only: the file, its name and its values are never kept."""
+    st.subheader("Department files")
+    st.caption("Every sheet checked on Check a sheet, under the department it came from, with that file's own "
+               "score (not the monthly upload's above). Only its counts and score are kept, in the audit chain: "
+               "never the file, its name or a value from it.")
+    if not checks:
+        empty("No department sheet checked yet. On Check a sheet, choose the department, then check its sheet.")
+        return
+    departments = ["All", *dict.fromkeys(c["department"] for c in checks)]
+    chosen = st.selectbox("Department", departments, key="files-department",
+                          format_func=lambda d: "Every department" if d == "All" else logic.neutralise(d))
+    shown = [c for c in checks if chosen == "All" or c["department"] == chosen]
+    table(shown, ["department", "checked_at", "checked_by", "rows", "issues", "high", "score", "grade"],
+          column_config={"checked_at": "Checked", "issues": "Problems", "high": "High problems",
+                         "score": st.column_config.NumberColumn("Score", format="%.1f")})
+    labels = {c["event_id"]: logic.sheet_check_label(c) for c in shown}
+    event_id = st.selectbox("File", list(labels), format_func=labels.get, key="files-check",
+                            help="The newest is first. Its score and the parts it is made of are shown below.")
+    check = next(c for c in shown if c["event_id"] == event_id)
+    with st.container(border=True):
+        st.subheader("Quality score of this file")
+        ring, parts = st.columns([1, 2], vertical_alignment="center")
+        ring.altair_chart(score_chart(check["score"], check["grade"], decimals=1), width="content")
+        with parts:
+            st.text(f"{logic.neutralise(check['department'])}: {check['rows']:,} rows, {check['issues']:,} problems "
+                    f"({check['high']:,} High, {check['medium']:,} Medium, {check['low']:,} Low, "
+                    f"{check['review']:,} Review)")
+            for part in check["parts"]:
+                st.progress(min(1.0, part["value"] / 100),
+                            text=f"{part['name'].capitalize()}: {part['value']:.1f}%  ({logic.SCORE_PARTS[part['name']]})")
+            st.caption("Weights: " + ", ".join(f"{p['name']} {p['weight']:.0%}" for p in check["parts"])
+                       + ". Good is 90 or more, Fair 75 or more; never Good while a High problem is left.")
 
 
 def run_score_panel(quality: dict) -> None:
@@ -926,11 +963,13 @@ def upload_actions(files: list) -> None:
 
 
 def check_one_file(upload) -> None:
-    """One file chosen on its own: the API checks it as a sheet (POST /sheets/check); nothing is stored."""
-    if st.button("Check this file", type="primary", icon=":material/fact_check:"):
+    """One file chosen on its own: the API checks it as a sheet (POST /sheets/check); the file is not stored,
+    only its counts and score under the department chosen (DC-55)."""
+    department = department_choice("month-department")
+    if st.button("Check this file", type="primary", icon=":material/fact_check:", disabled=department is None):
         try:
             with st.spinner("Checking and analysing the file…"):
-                result = api().post_file("/sheets/check", upload.name, upload.getvalue())
+                result = api().post_file("/sheets/check", upload.name, upload.getvalue(), department=department)
         except ApiError as error:
             return handle(error)
         st.session_state[MONTH_CHECK] = (upload.file_id, "check", result)
@@ -1268,19 +1307,33 @@ def publish_tab(data: dict) -> None:
 
 # --------------------------------------------------------------------------- check a sheet
 
+DEPARTMENT_HELP = ("The section of Beyon the sheet comes from. Its score is listed under it on the Data quality page "
+                   "(Department files). Only the counts and the score are kept, never the file, its name or a value.")
+
+
+def department_choice(key: str) -> str | None:
+    """The department a sheet comes from, chosen from the fixed list (never typed); None until one is chosen."""
+    return st.selectbox("Department the sheet comes from", list(logic.DEPARTMENTS), index=None, key=key,
+                        format_func=logic.DEPARTMENTS.get, placeholder="Choose a department", help=DEPARTMENT_HELP)
+
+
 def sheet_page() -> None:
     header("Check a sheet", "Any site sheet, as it is. The file goes only to the API, which checks it against the "
-                            "sheet rules, analyses every column and keeps nothing: no copy, and no value from it in "
-                            "the log.")
+                            "sheet rules and analyses every column. No copy is kept and no value from it is logged: "
+                            "only its counts and score, under the department you choose, for the Data quality page.")
     with st.container(border=True):
+        department = department_choice("sheet-department")
         upload = st.file_uploader("Sheet to check", type=["xlsx", "csv"],
                                   help="One Excel (.xlsx) or CSV file, any name and layout, at most 20 MB. Macros, "
                                        "oversized files and other file types are refused: check any other file for "
                                        "safety on the Check a file page.")
-        if upload is not None and st.button("Check the sheet", type="primary", icon=":material/fact_check:"):
+        if upload is not None and department is None:
+            st.caption("Choose the department the sheet comes from, then check it.")
+        if upload is not None and st.button("Check the sheet", type="primary", icon=":material/fact_check:",
+                                            disabled=department is None):
             try:
                 with st.spinner("Checking and analysing the sheet…"):
-                    result = api().post_file("/sheets/check", upload.name, upload.getvalue())
+                    result = api().post_file("/sheets/check", upload.name, upload.getvalue(), department=department)
             except ApiError as error:
                 return handle(error)
             st.session_state["sheet_check"] = (upload.file_id, result)
