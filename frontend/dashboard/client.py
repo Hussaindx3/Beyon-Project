@@ -90,10 +90,12 @@ class Api:
         """A change to one record (an account's role, PATCH /admin/users/{id}/role)."""
         return self.request("PATCH", path, body=body)
 
-    def post_file(self, path: str, filename: str, data: bytes):
+    def post_file(self, path: str, filename: str, data: bytes, **params):
         """Send one file to the API exactly as the user chose it. The dashboard never opens or keeps it:
-        the API checks its type, size and content (POST /sheets/check)."""
-        return self.request("POST", path, files={"file": (filename, data, "application/octet-stream")},
+        the API checks its type, size and content (POST /sheets/check). Params go in the address
+        (for example the department a sheet comes from)."""
+        return self.request("POST", path, params={k: v for k, v in params.items() if v is not None} or None,
+                            files={"file": (filename, data, "application/octet-stream")},
                             timeout=UPLOAD_TIMEOUT_SECONDS)
 
     def post_files(self, path: str, files: list[tuple[str, bytes]]):

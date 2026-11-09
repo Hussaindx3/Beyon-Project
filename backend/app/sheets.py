@@ -15,23 +15,44 @@ Trust boundary TB-2: the file is untrusted.
   SG-05 check before opening), and the counts of both go into the audit chain;
 * never written to disk; the log records who checked a sheet and the counts, never a value from
   it, and never the file name (text the uploader chose).
+
+Department files (DC-55): the person names the department the sheet came from, chosen from a fixed list
+(never typed, so no file or person name can reach the log), and the audit chain keeps that check's
+summary: the department, the counts by severity and the quality score with its parts. GET /sheets/checks
+lists those summaries for the Data quality page, so each department's file is seen with its own score,
+not the monthly upload's. It reads only `sheet_checked` events and returns only their numbers.
 """
 import logging
+import re
+from datetime import datetime
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.engine import Connection
 
 from app.auth import AuthContext
 from app.authz import require
+from app.db import get_connection
 from app.responses import FORBIDDEN, INVALID, UNAUTHORIZED, ErrorMessage
-from quality.analysis import analyse
+from app.schema import audit_event
+from quality.analysis import SCORE_WEIGHTS, analyse
 from quality.sheets import MAX_BYTES, SEVERITIES, SheetError, check_rows, load_rules, read_bytes
 
 router = APIRouter(prefix="/sheets", tags=["Sheet check"], responses={**UNAUTHORIZED, **FORBIDDEN, **INVALID})
 security_log = logging.getLogger("ran_security")
 
 MAX_ISSUES = 1000                     # a page of problems; the counts always cover all of them
+# The sections of Beyon a sheet can come from (code in the log -> name on the page). A fixed list, so the log
+# never holds text a person typed. The dashboard keeps the same list (dashboard/logic.py; a test compares them).
+DEPARTMENTS = {"BSSCORE": "BSSCore", "RADIO_OM": "Radio O&M", "RNP": "RNP", "RAN_DEVELOPMENT": "RAN Development",
+               "TMC": "TMC", "MPLS": "MPLS", "MOBILE_DATA": "Mobile Data", "VOICE_CORE": "Voice Core", "OSS": "OSS",
+               "POWER_BUILDING": "Power and Building Services"}
+DEPARTMENT_CODE = f"^({'|'.join(DEPARTMENTS)})$"
+NO_DEPARTMENT = "none"                # a sheet checked without a department is logged, but not listed
+CHECKED = "sheet_checked"
+FIELD = re.compile(r"(?:^| )([a-z_]+)=([^ ]*)")
 REFUSED = {413: {"model": ErrorMessage, "description": "File larger than 20 MB, or a workbook that unpacks too large"},
            415: {"model": ErrorMessage, "description": "Not an Excel (.xlsx) or CSV file, or a workbook with macros"}}
 
@@ -164,10 +185,31 @@ class SheetCheckOut(BaseModel):
     analysis: SheetAnalysis           # quality/analysis.py: columns, spread, score, repeats, outliers
 
 
+class SheetCheckSummary(BaseModel):
+    """One department's sheet as it was checked: numbers only, never the file, its name or a value from it."""
+    event_id: int                     # the audit event that holds it
+    checked_at: datetime
+    checked_by: str
+    department: str                   # the section's name
+    rows: int
+    issues: int
+    high: int
+    medium: int
+    low: int
+    review: int
+    score: float                      # 0-100
+    grade: str                        # Good, Fair or Poor
+    parts: list[ScorePart]
+
+
 @router.post("/check", response_model=SheetCheckOut, responses=REFUSED)
 def check_sheet(file: UploadFile = File(description="One Excel (.xlsx) or CSV file, any name or layout, up to 20 MB"),
+                department: str | None = Query(None, pattern=DEPARTMENT_CODE,
+                                               description="The section the sheet comes from (one code of the list); "
+                                                           "its score is then listed by GET /sheets/checks"),
                 current: AuthContext = Depends(require("datasets:upload"))) -> SheetCheckOut:
-    """Check one sheet as it is with the sheet rules. The file is not stored."""
+    """Check one sheet as it is with the sheet rules. The file is not stored; with a department, the check's
+    counts and score are listed under it on the Data quality page."""
     data = file.file.read(MAX_BYTES + 1)                       # never more than the limit
     try:
         rules = load_rules()
@@ -181,9 +223,16 @@ def check_sheet(file: UploadFile = File(description="One Excel (.xlsx) or CSV fi
     per_rule = {}
     for issue in issues:
         per_rule[issue.rule_id] = per_rule.get(issue.rule_id, 0) + 1
-    security_log.info("sheet_checked rows=%s issues=%s high=%s links_blocked=%s links_to_check=%s username=%s",
+    analysis = analyse(result)
+    quality = analysis["quality"]
+    parts = {part["name"]: part["value"] for part in quality["parts"]}
+    security_log.info("sheet_checked rows=%s issues=%s high=%s links_blocked=%s links_to_check=%s department=%s "
+                      "medium=%s low=%s review=%s score=%.1f grade=%s completeness=%.1f validity=%.1f "
+                      "uniqueness=%.1f plausibility=%.1f username=%s",
                       result["rows"], len(issues), counts["High"], per_rule.get("SG-04", 0), per_rule.get("SG-05", 0),
-                      current.username)
+                      department or NO_DEPARTMENT, counts["Medium"], counts["Low"], counts["Review"], quality["score"],
+                      quality["grade"], parts["completeness"], parts["validity"], parts["uniqueness"],
+                      parts["plausibility"], current.username)
     return SheetCheckOut(
         rows=result["rows"], columns=result["columns"], recognised=result["matched"],
         rules_version=str(rules["version"]), rules_sha256=rules["sha256"], by_severity=counts,
@@ -195,4 +244,39 @@ def check_sheet(file: UploadFile = File(description="One Excel (.xlsx) or CSV fi
         issues=[Problem(row=i.row, site=i.site, rule_id=i.rule_id, severity=i.severity, column=i.column,
                         value=i.value, problem=i.message)
                 for i in sorted(issues, key=lambda x: (order[x.severity], x.rule_id, x.row))[:MAX_ISSUES]],
-        analysis=SheetAnalysis(**analyse(result)))
+        analysis=SheetAnalysis(**analysis))
+
+
+def summary_of(event_id: int, checked_at: datetime, username: str, message: str) -> SheetCheckSummary | None:
+    """A department check from its audit event, or None (checked without a department, or before DC-55)."""
+    fields = dict(FIELD.findall(message))
+    if fields.get("department") not in DEPARTMENTS:
+        return None
+    try:
+        return SheetCheckSummary(
+            event_id=event_id, checked_at=checked_at, checked_by=username,
+            department=DEPARTMENTS[fields["department"]], rows=int(fields["rows"]), issues=int(fields["issues"]),
+            high=int(fields["high"]), medium=int(fields["medium"]), low=int(fields["low"]),
+            review=int(fields["review"]), score=float(fields["score"]), grade=fields["grade"],
+            parts=[ScorePart(name=name, weight=weight, value=float(fields[name]))
+                   for name, weight in SCORE_WEIGHTS.items()])
+    except (KeyError, ValueError):
+        return None
+
+
+@router.get("/checks", response_model=list[SheetCheckSummary])
+def list_sheet_checks(department: str | None = Query(None, pattern=DEPARTMENT_CODE,
+                                                     description="Only this section's sheets (one code of the list)"),
+                      limit: int = Query(50, ge=1, le=200),
+                      current: AuthContext = Depends(require("validation:read")),
+                      conn: Connection = Depends(get_connection)) -> list[SheetCheckSummary]:
+    """Department sheets checked on Check a sheet, newest first: each with its own score (Engineers, Analysts and
+    Auditors, like validation results). Read from the audit chain's `sheet_checked` events; numbers only."""
+    query = (select(audit_event.c.event_id, audit_event.c.occurred_at, audit_event.c.username, audit_event.c.message)
+             .where(audit_event.c.event_type == CHECKED)
+             .where(audit_event.c.message.contains(f" department={department} " if department else " department=",
+                                                    autoescape=True))
+             .where(~audit_event.c.message.contains(f" department={NO_DEPARTMENT} ", autoescape=True))
+             .order_by(audit_event.c.event_id.desc()).limit(limit))
+    found = (summary_of(*row) for row in conn.execute(query))
+    return [summary for summary in found if summary is not None]

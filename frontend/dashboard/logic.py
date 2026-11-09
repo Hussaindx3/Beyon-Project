@@ -12,6 +12,11 @@ from pathlib import PurePosixPath
 
 REGIONS = ("Capital", "Muharraq", "Northern", "Southern")
 SITE_STATUSES = ("Active", "Planned", "Decommissioned")
+# The sections a checked sheet can come from (code sent to the API -> name shown); the same list as the API's
+# (app/sheets.py DEPARTMENTS, a test compares them). Chosen, never typed: no file or person name reaches the log.
+DEPARTMENTS = {"BSSCORE": "BSSCore", "RADIO_OM": "Radio O&M", "RNP": "RNP", "RAN_DEVELOPMENT": "RAN Development",
+               "TMC": "TMC", "MPLS": "MPLS", "MOBILE_DATA": "Mobile Data", "VOICE_CORE": "Voice Core", "OSS": "OSS",
+               "POWER_BUILDING": "Power and Building Services"}
 LEVELS = ("High", "Medium", "Low")
 FORMULA_START = ("=", "+", "-", "@", "\uff1d", "\uff0b", "\uff0d", "\uff20")   # also full-width
 CONTROL_START = ("\t", "\r", "\n")
@@ -100,7 +105,14 @@ def quality_overview(api) -> dict:
         data["runs"] = api.get("/validation/runs", limit=10)
         publications = api.get("/publications", limit=1)
         data["publication"] = publications[0] if publications else None
+        data["sheet_checks"] = api.get("/sheets/checks", limit=50)          # each department's own file (DC-55)
     return data
+
+
+def sheet_check_label(check: dict) -> str:
+    """One department file in a list: department, when (Bahrain time), who, and its score in words."""
+    return (f"{neutralise(check['department'])}, {local_time(check['checked_at'])}, by "
+            f"{neutralise(check['checked_by'])}: {check['score']:.1f} {check['grade']}")
 
 
 def history_rows(quality: dict) -> list:

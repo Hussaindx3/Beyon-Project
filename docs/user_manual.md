@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Husain Abdulla (202204456), Bahrain Polytechnic · CLP at Beyon (Batelco), RAN Radio Back-office |
-| **Version** | 1.7 draft, 5 November 2026 (each tab keeps its own sign-in: two accounts can be tested at once) · 1.6, 4 November 2026 (*Check a file*: every file is also scanned by the ClamAV antivirus) · 1.5, 3 November 2026 (RAN Guard: *Open anyway* for a file that could not be fully checked) · 1.4, 1 November 2026 (*Check a file* for every role, section 5a; RAN Guard 1.5.0) · 1.3, 31 October 2026 (RAN Guard 1.4.0 on a tester's own computer) · 1.2, 30 October 2026 (RAN Guard in Chrome and Edge, section 10) · 1.1, 25 October 2026 (screenshots; RAN Guard 1.3.1; the browser's *Not secure* in the lab) · 1.0, 25 October 2026 |
+| **Version** | 1.8 draft, 8 November 2026 (*Check a sheet* asks for the department; *Data quality* lists each department's file with its own score) · 1.7, 5 November 2026 (each tab keeps its own sign-in: two accounts can be tested at once) · 1.6, 4 November 2026 (*Check a file*: every file is also scanned by the ClamAV antivirus) · 1.5, 3 November 2026 (RAN Guard: *Open anyway* for a file that could not be fully checked) · 1.4, 1 November 2026 (*Check a file* for every role, section 5a; RAN Guard 1.5.0) · 1.3, 31 October 2026 (RAN Guard 1.4.0 on a tester's own computer) · 1.2, 30 October 2026 (RAN Guard in Chrome and Edge, section 10) · 1.1, 25 October 2026 (screenshots; RAN Guard 1.3.1; the browser's *Not secure* in the lab) · 1.0, 25 October 2026 |
 | **For** | Everyone who uses the system: RAN engineers, data analysts, auditors, administrators and interns, and every staff member with RAN Guard on their computer |
 | **Related** | `README.md` (every feature, for the people who run the lab), `docs/handover/runbook.md` (operations) |
 
@@ -107,6 +107,7 @@ may read:
   * **Issues by region:** each issue placed at its site (a cell, sector, piece of equipment or link through its
     site); hover for how many sites have an issue. *Other or missing* is a region written wrongly in the upload.
   * **Clean records by table:** records, issues and the share of clean records in each of the six tables.
+* **Department files** (not for interns or admins): every sheet checked on *Check a sheet*, under the department it came from, with **that file's own score**, not the monthly upload's. The table shows the department, when, who, rows, problems, High problems, score and grade; filter by department, then choose a file to see its score ring and its four parts. Only the counts and the score are kept, in the audit log: never the file, its name or a value from it.
 * **Latest validation runs:** each upload's run and how many issues it found (not for interns).
 * **Exports (CSV):** see section 8.
 
@@ -125,12 +126,14 @@ name to find it.
 
 ## 5. Check a sheet (RAN Engineers and Data Analysts)
 
-Check any site sheet as it is, in any layout, before it is shared or uploaded. **Nothing is stored**: the file
-goes to the system, is checked in memory and is forgotten.
+Check any site sheet as it is, in any layout, before it is shared or uploaded. **The file is not stored**: it
+goes to the system, is checked in memory and is forgotten. Only its counts and score are kept, under the
+department you choose, so that department's file is listed with its own score on *Data quality*.
 
 ![A checked sheet with link problems](img/manual/03-check-a-sheet.png)
 
-1. Open **Check a sheet** and choose one `.xlsx` or `.csv` file (at most 20 MB, no macros).
+1. Open **Check a sheet**, choose the **department** the sheet comes from (from the list; *Check the sheet*
+   waits for it), then choose one `.xlsx` or `.csv` file (at most 20 MB, no macros).
 2. Read the result: the **quality score**, the count of problems by severity, every rule with its count and
    what to do, and the list of problems with the **row number Excel shows**.
 3. Fix the problems in your own copy of the sheet, or send the list to the person who owns the data.
@@ -302,7 +305,7 @@ engineer or analyst can propose a correction.
 | You choose | What happens |
 |---|---|
 | The month's six RAN tables as CSV files, under any names | **Upload as the month's data**: the system recognises each table by its first row (its column names) and stores all six or none |
-| One Excel (.xlsx) or CSV file on its own, for example a department's site sheet | **Check this file**: its problems, quality score and columns are shown, as on *Check a sheet*; the file is not stored and goes no further |
+| One Excel (.xlsx) or CSV file on its own, for example a department's site sheet | Choose its **department**, then **Check this file**: its problems, quality score and columns are shown, as on *Check a sheet*, and its score is listed under that department on *Data quality*; the file is not stored and goes no further |
 | Any other file on its own: a PDF, a Word or PowerPoint file, a text file, a program | **Check this file for safety**: the same checks and verdict as *Check a file* (section 5a); only its type is sent, never its name, and it is not stored |
 | Other files together with CSV or Excel files | Listed with the reason; nothing is sent. Choose such a file on its own to check it for safety |
 

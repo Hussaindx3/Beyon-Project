@@ -220,8 +220,9 @@ class ChosenFile:
 
 
 class UploadApi(MonthApi):
-    def post_file(self, path: str, filename: str, data: bytes):
+    def post_file(self, path: str, filename: str, data: bytes, **params):
         self.posts.append((path, filename))
+        self.params = params
         from tests.test_dashboard import SHEET_RESULT
         from tests.test_dashboard_files import BLOCKED
         return BLOCKED if path == "/files/scan" else SHEET_RESULT
@@ -250,8 +251,12 @@ def chosen_page(role: str, names: list):
 def test_one_file_on_its_own_is_checked_by_the_api_and_kept_nowhere():
     page, fake = chosen_page("RAN Engineer", ["Bahrain_Site_Database.xlsx"])
     assert [b.label for b in page.button] == ["Check this file"] and not fake.posts     # nothing sent before a click
+    assert page.button[0].disabled                                                      # its department first (DC-55)
+    page.selectbox(key="month-department").set_value("RNP").run()
+    assert not page.button[0].disabled
     page.button[0].click().run()
     assert not page.exception and fake.posts == [("/sheets/check", "Bahrain_Site_Database.xlsx")]
+    assert fake.params == {"department": "RNP"}                                         # the code, never a name typed
     assert any(c.value.startswith("Checked only: this file was not stored") for c in page.caption)
     assert page.metric[0].label == "Problems" and page.metric[0].value == "1,003"        # the API's answer, shown
     page.session_state["chosen"] = []                                                   # the file is removed
