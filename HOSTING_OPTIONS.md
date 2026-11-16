@@ -6,6 +6,7 @@
 | **Replaces** | The paid-server plan in `DEPLOYMENT.md` (about €7 a month), rejected on 7 November 2026: hosting must cost nothing. |
 | **Decision, 7 November 2026 (later)** | Oracle Cloud Always Free was chosen (24/7, ClamAV kept), with the Render path below as the fallback. |
 | **Update, 8 November 2026** | **Oracle dropped**: the VM could not be created in UAE East (Dubai), six attempts, "Out of host capacity" (`DEPLOYMENT.md`, progress log). The provider-neutral server plan stays in `DEPLOYMENT.md`; **Azure is the next provider to assess**; the Render path below stays the on-demand fallback. |
+| **Update, 9 November 2026** | **Azure for Students, Central India: live.** One VM (B2als_v2, 4 GiB, ClamAV kept), paid from the student credit (about $49 to 10 January 2027, $90 budget alert); moved, tested and deploying from `production` the same day (`DEPLOYMENT.md`, DC-56). Information Security's written OK for Azure is pending. The Render path stays the fallback |
 | **Before going further** | The written OK of Information Security and the supervisor, naming the providers below (section 11). |
 
 ## 1. Final recommendation, in short

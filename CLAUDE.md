@@ -18,7 +18,9 @@ documents are in English; talk to the student in Gulf Arabic, simply, a few step
 * **Networks.** Defensive work on the lab only. Nothing is scanned, captured or tested on the company
   network without the written approval of Information Security. No attack tools; harmless samples only.
 * **Honesty in documents.** Write in `docs/` only what was run and seen on the laptop; mark the rest as
-  planned. The student writes the thesis and the reflections himself; you may review, never write them.
+  planned. The student writes the thesis himself; you may review, never write it. The bi-weekly reflections
+  you may draft, from what was run and seen only; the student reads, corrects and submits them (changed by
+  the student, 10 Nov 2026).
 * **The student does the practical work.** He runs the commands, tests and tries every change himself.
   Explain each step; mark commands as "type this" and expected output as "expected (do not type)".
 
