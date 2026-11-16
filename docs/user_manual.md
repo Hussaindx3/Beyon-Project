@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Author** | Husain Abdulla (202204456), Bahrain Polytechnic · CLP at Beyon (Batelco), RAN Radio Back-office |
-| **Version** | 1.8 draft, 8 November 2026 (*Check a sheet* asks for the department; *Data quality* lists each department's file with its own score) · 1.7, 5 November 2026 (each tab keeps its own sign-in: two accounts can be tested at once) · 1.6, 4 November 2026 (*Check a file*: every file is also scanned by the ClamAV antivirus) · 1.5, 3 November 2026 (RAN Guard: *Open anyway* for a file that could not be fully checked) · 1.4, 1 November 2026 (*Check a file* for every role, section 5a; RAN Guard 1.5.0) · 1.3, 31 October 2026 (RAN Guard 1.4.0 on a tester's own computer) · 1.2, 30 October 2026 (RAN Guard in Chrome and Edge, section 10) · 1.1, 25 October 2026 (screenshots; RAN Guard 1.3.1; the browser's *Not secure* in the lab) · 1.0, 25 October 2026 |
+| **Version** | 1.9 draft, 16 November 2026 (an empty sheet is refused; the *Blocks publication* column; findings to review chosen from a list) · 1.8, 8 November 2026 (*Check a sheet* asks for the department; *Data quality* lists each department's file with its own score) · 1.7, 5 November 2026 (each tab keeps its own sign-in: two accounts can be tested at once) · 1.6, 4 November 2026 (*Check a file*: every file is also scanned by the ClamAV antivirus) · 1.5, 3 November 2026 (RAN Guard: *Open anyway* for a file that could not be fully checked) · 1.4, 1 November 2026 (*Check a file* for every role, section 5a; RAN Guard 1.5.0) · 1.3, 31 October 2026 (RAN Guard 1.4.0 on a tester's own computer) · 1.2, 30 October 2026 (RAN Guard in Chrome and Edge, section 10) · 1.1, 25 October 2026 (screenshots; RAN Guard 1.3.1; the browser's *Not secure* in the lab) · 1.0, 25 October 2026 |
 | **For** | Everyone who uses the system: RAN engineers, data analysts, auditors, administrators and interns, and every staff member with RAN Guard on their computer |
 | **Related** | `README.md` (every feature, for the people who run the lab), `docs/handover/runbook.md` (operations) |
 
@@ -151,7 +151,8 @@ something, open a network share or is on the block list): remove it and tell IT 
 link to check before anyone opens it (not encrypted, an IP address, a look-alike name, a shortener, or a name
 hidden before `@`). Never click a link to "see if it is safe".
 
-The page refuses a file that is not really a sheet, holds macros, or is too large, and says which.
+The page refuses a file that is not really a sheet, holds macros, or is too large, and says which. A sheet with
+headings but no data rows (or only blank rows) is refused too: there is nothing to check, so no score is kept for it.
 
 ## 5a. Check a file (everyone)
 
@@ -185,10 +186,13 @@ After an upload, an engineer or analyst starts an **anomaly run**: it compares t
 and lists valid-looking but suspicious changes (a site that moved, equipment that changed with no reason).
 
 1. Choose a **run** (the newest is first).
-2. **Site risk:** sites ranked from 0 to 100 by their findings.
+2. **Site risk:** sites ranked from 0 to 100 by their findings. A run with no open or confirmed finding has no
+   site at risk, and the tab says so.
 3. **Findings:** each change, its detector, its score and the record.
-4. **Review an anomaly** (engineers and analysts): enter the finding's ID, choose *confirmed* or *false
-   positive*, and write what you checked. The note is required and recorded.
+4. **Review an anomaly** (engineers and analysts): choose the finding from the list (its number, detector, site
+   and status, as in the table), choose *confirmed*, *false positive* or *open* again, and write what you
+   checked. The note is required and recorded. A run with no finding has nothing to review, so the form is not
+   shown.
 
 A finding is a **lead to check, not proof** of a mistake or of misconduct.
 
@@ -208,8 +212,9 @@ sensor (SB-11, source *Network (Suricata)*):
 * **Analyse the audit log now:** looks for the patterns at once (the system also does it every hour).
 * **Verify the audit chain now:** recomputes every link of the chain. It must say *Chain intact*; anything else
   is an incident (runbook, section 11).
-* **Review a security finding** (Auditors only): *confirmed*, *false positive* or *open* again, with a note. You
-  can never review a finding about yourself.
+* **Review a security finding** (Auditors only): choose the finding from the list, then *confirmed*, *false
+  positive* or *open* again, with a note. You can never review a finding about yourself, so the list leaves those
+  out: another Auditor reviews them.
 
 ![The Blocked files page](img/manual/05-blocked-files.png)
 
@@ -290,6 +295,11 @@ upload is published, its workflow is over: a step that was not done before is sh
 
 The single steps (check, check again with the corrections, look for anomalies) are under *One step at a time*.
 Publishing still needs a corrected run that is up to date: a quick check is only an answer, never a run.
+
+**Severity and blocking are two different things.** Severity (High, Medium, Low) says how serious an issue is;
+its **rule** decides whether the record is held back at publication. The *Blocks publication* column of the issue
+list says which: every High rule blocks, and so do VR-03 (Medium) and VR-08 (Low); VR-05 and VR-09 to VR-14 do
+not. *Unknown* means the issue's rule is no longer in the catalogue.
 
 **One issue in full:** on the *Check* tab, select an issue in the table. You see its severity, its quality
 dimension, whether it **blocks publication** (the record, and every record that depends on it, is held back until

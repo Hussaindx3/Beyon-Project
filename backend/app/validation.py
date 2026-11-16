@@ -81,6 +81,24 @@ class IssueOut(BaseModel):
     action: str
     related_id: str
     status: str
+    blocks_publication: bool | None = None   # does its rule hold the record back at publication (catalogue in use
+                                             # now)? None if the rule is no longer in it. Severity does not say this.
+
+
+ISSUE_COLUMNS = [k for k in IssueOut.model_fields if k != "blocks_publication"]     # what the table holds
+
+
+def _rule_blocks(catalogue=None) -> dict:
+    """{rule ID: blocks publication} from the catalogue in use now; empty if it cannot be read."""
+    try:
+        catalogue = catalogue or load_catalogue()
+    except CatalogueError:
+        return {}
+    return {rule.id: rule.blocks_publication for rule in catalogue.rules}
+
+
+def _issue_out(row, blocks: dict) -> IssueOut:
+    return IssueOut(**{k: row[k] for k in ISSUE_COLUMNS}, blocks_publication=blocks.get(row["rule_id"]))
 
 
 class IssuePage(BaseModel):
@@ -311,7 +329,8 @@ def list_issues(run_id: int = Query(gt=0, le=MAX_ID),
                 limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=MAX_OFFSET),
                 current: AuthContext = Depends(require("validation:read")),
                 conn: Connection = Depends(get_connection)) -> IssuePage:
-    """Issues of one run, filtered and paged (at most 100 per page)."""
+    """Issues of one run, filtered and paged (at most 100 per page); each says whether its rule blocks
+    publication (DC-58), because severity alone does not: VR-08 (Low) blocks, VR-09 (Medium) does not."""
     _get_run(conn, run_id)
     query = select(validation_issue).where(validation_issue.c.run_id == run_id)
     if rule_id:
@@ -322,7 +341,8 @@ def list_issues(run_id: int = Query(gt=0, le=MAX_ID),
         query = query.where(validation_issue.c.table_name == table)
     total = conn.execute(select(func.count()).select_from(query.subquery())).scalar_one()
     rows = conn.execute(query.order_by(validation_issue.c.issue_id).limit(limit).offset(offset)).mappings().all()
-    items = [IssueOut(**{k: row[k] for k in IssueOut.model_fields}) for row in rows]
+    blocks = _rule_blocks()
+    items = [_issue_out(row, blocks) for row in rows]
     return IssuePage(run_id=run_id, total=total, limit=limit, offset=offset, items=items)
 
 
@@ -453,16 +473,16 @@ def issue_detail(issue_id: Id, request: Request, current: AuthContext = Depends(
     row = conn.execute(select(validation_issue).where(validation_issue.c.issue_id == issue_id)).mappings().first()
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Issue not found")
-    issue = IssueOut(**{k: row[k] for k in IssueOut.model_fields})
-    run = _get_run(conn, row["run_id"])
-    batch_id, table, record_id = run["batch_id"], issue.table_name, issue.record_id
-
     try:
         catalogue = load_catalogue()
-        rule = next((r for r in catalogue.rules if r.id == issue.rule_id), None)
+        rule = next((r for r in catalogue.rules if r.id == row["rule_id"]), None)
         version = catalogue.version
+        blocks = _rule_blocks(catalogue)
     except CatalogueError:
-        rule, version = None, None
+        rule, version, blocks = None, None, {}
+    issue = _issue_out(row, blocks)
+    run = _get_run(conn, row["run_id"])
+    batch_id, table, record_id = run["batch_id"], issue.table_name, issue.record_id
     rule_out = IssueRule(rule_id=issue.rule_id, name=issue.rule_name, dimension=issue.dimension,
                          severity=issue.severity, blocks_publication=rule.blocks_publication if rule else None,
                          action=issue.action, catalogue_version=version)
@@ -500,7 +520,7 @@ def issue_detail(issue_id: Id, request: Request, current: AuthContext = Depends(
     return IssueDetail(
         run_id=run["run_id"], batch_id=batch_id, run_kind=run["kind"], issue=issue, rule=rule_out,
         record=record, copies=copies, trusted=trusted, trusted_integrity=integrity,
-        same_record=[IssueOut(**{k: o[k] for k in IssueOut.model_fields}) for o in others],
+        same_record=[_issue_out(o, blocks) for o in others],
         corrections=[IssueCorrection(request_id=c["request_id"], status=c["status"], action=c["action"],
                                      field=c["field"] or "", proposed_by=c["proposed_by"],
                                      decided_by=c["decided_by"]) for c in corrections])

@@ -74,9 +74,10 @@ Then open:
 - https://127.0.0.1:8443/health/db  → `{"database":"ok"}`
 - https://127.0.0.1:8443/docs  → interactive API documentation
 - https://127.0.0.1:8443/dashboard/  → the dashboard (sign in with your lab account)
-- https://lab.ranguard.tech/dashboard/ → the same dashboard from the web, for invited e-mails only, while the
-  Cloudflare tunnel runs (docs/handover/web_access.md). Only the dashboard: the API and `/docs` answer there with
-  404 and stay on this laptop (DC-48)
+- https://lab.ranguard.tech/dashboard/ (or https://ranguard.tech/dashboard/) → the same dashboard from the web,
+  behind Cloudflare Access (docs/handover/web_access.md). Since 9 November 2026 it is served day and night by the
+  lab's Azure server, not by this laptop (DEPLOYMENT.md, DC-56). Only the dashboard: the API and `/docs` answer
+  there with 404 (DC-48)
 
 Stop with `Ctrl + C`, or `docker compose down` from another terminal.
 

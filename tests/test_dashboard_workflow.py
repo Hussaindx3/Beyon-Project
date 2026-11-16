@@ -6,7 +6,7 @@ from dashboard import logic
 from dashboard.client import NotAllowed
 from tests.test_auth import PASSWORD, client, db  # noqa: F401  (shared fixtures)
 from tests.test_corrections import NAMES, dataset  # noqa: F401
-from tests.test_dashboard import permissions_of, signed_in
+from tests.test_dashboard import ROOT, permissions_of, signed_in
 from tests.test_rbac import people  # noqa: F401
 from app.schema import RAN_COLUMNS
 from app.users import create_user
@@ -130,7 +130,7 @@ def test_a_month_goes_from_upload_to_publication_through_the_api_as_each_user(cl
 ISSUE = {"issue_id": 31, "rule_id": "VR-02", "rule_name": "Coordinates inside Bahrain", "severity": "High",
          "dimension": "Validity", "table_name": "sites", "record_id": "BH-CAP-0001", "field": "latitude",
          "message": "=latitude 62.1 is outside Bahrain", "action": "Correct the position.", "related_id": "",
-         "status": "Open"}
+         "status": "Open", "blocks_publication": True}
 
 
 class MonthApi:
@@ -178,6 +178,8 @@ def test_the_page_shows_the_steps_and_offers_only_what_the_role_may_do(role, act
     assert sorted(b.label for b in page.button) == sorted(actions)
     issues = page.dataframe[0].value
     assert issues["message"][0] == "'" + ISSUE["message"]                        # formula text shown, never run
+    assert issues["blocks_publication"][0] == "Yes"                              # DC-58: the rule says, not severity
+    assert logic.BLOCKING_NOTE in [c.value for c in page.caption]
 
 
 class PublishedMonthApi(MonthApi):
@@ -307,3 +309,16 @@ def test_starting_a_check_asks_the_api_and_says_what_it_found():
     assert not page.exception
     assert fake.posts == [("/validation/runs", {"batch_id": 7, "apply_corrections": False})]
     assert any("Run 10: 0 issues found." in s.value for s in page.success)
+
+
+def test_severity_help_no_longer_says_high_means_blocking_and_blocking_reads_as_text():
+    """DC-58: VR-08 (Low) blocks publication and VR-09 (Medium) does not, so severity help must not say "blocking"."""
+    import yaml
+    rules = yaml.safe_load((ROOT / "backend" / "quality" / "rule_catalogue.yaml").read_text())["rules"]
+    blocking_levels = {r["severity"] for r in rules if r["blocks_publication"]}
+    assert blocking_levels == {"High", "Medium", "Low"}                       # every severity has a blocking rule
+    assert set(logic.SEVERITY_HELP) == set(logic.LEVELS)
+    assert not any("block" in text.lower() for text in logic.SEVERITY_HELP.values())
+    shown = logic.with_blocking([{"blocks_publication": True}, {"blocks_publication": False},
+                                 {"blocks_publication": None}, {}])
+    assert [i["blocks_publication"] for i in shown] == ["Yes", "No", "Unknown", "Unknown"]

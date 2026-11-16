@@ -4,7 +4,7 @@
 |---|---|
 | **Project** | A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection |
 | **Part of** | D12 Handover package (`docs/handover/README.md`) |
-| **Version** | 1.7 draft, 1 November 2026 (*Check a file* on the dashboard, RAN Guard 1.5.0, sections 9 and 11) · 1.6, 31 October 2026 (RAN Guard 1.4.0 on testers' own computers through the web address, section 9) · 1.5, 30 October 2026 (RAN Guard for the browser, section 9; the block list rebuilt into it, section 10) · 1.4, 28 October 2026 (web access through Cloudflare for invited e-mails, section 13) · 1.3, 25 October 2026 (access for invited devices through the private tailnet, section 12) · 1.2, 25 October 2026 (the backup and restore drill, section 7; F-22 and F-23) · 1.1, 25 October 2026 (RAN Guard on the staff computers, the network checks, the link block list) · 1.0, 13 October 2026 |
+| **Version** | 1.8 draft, 9 November 2026 (the lab runs on the Azure server: section 14; section 13 updated) · 1.7, 1 November 2026 (*Check a file* on the dashboard, RAN Guard 1.5.0, sections 9 and 11) · 1.6, 31 October 2026 (RAN Guard 1.4.0 on testers' own computers through the web address, section 9) · 1.5, 30 October 2026 (RAN Guard for the browser, section 9; the block list rebuilt into it, section 10) · 1.4, 28 October 2026 (web access through Cloudflare for invited e-mails, section 13) · 1.3, 25 October 2026 (access for invited devices through the private tailnet, section 12) · 1.2, 25 October 2026 (the backup and restore drill, section 7; F-22 and F-23) · 1.1, 25 October 2026 (RAN Guard on the staff computers, the network checks, the link block list) · 1.0, 13 October 2026 |
 | **For** | Whoever runs the lab: start it, keep it healthy, back it up and react when a check fails |
 
 The README explains every feature step by step; this runbook is the short operational view. Commands
@@ -256,15 +256,40 @@ person, RAN Guard on their computer and ending access: `remote_access.md`. In sh
 
 ## 13. Web access through Cloudflare
 
-Invited e-mails reach the dashboard at `https://lab.ranguard.tech/dashboard/`: Cloudflare Access sends a code only
-to the e-mails on the policy *Invited only*, then the lab's own sign-in appears. `cloudflared` on the laptop dials
-out to Cloudflare, so no port is opened; Docker still publishes Nginx on `127.0.0.1` only. Set-up, inviting and
-removing a person, checks and ending access: `web_access.md`. In short (an administrator command prompt):
+Visitors reach the dashboard at `https://lab.ranguard.tech/dashboard/` (or `https://ranguard.tech/dashboard/`):
+Cloudflare Access sends a code to the e-mail typed (policy *Any e-mail (approved 29 Oct)*), then the lab's own
+sign-in appears. Since 9 November 2026 `cloudflared` runs on the Azure server (tunnel `ranguard-azure`) and dials
+out to Cloudflare, so no web port is opened; the laptop's tunnel is disabled. Set-up, inviting and removing a
+person, checks and ending access: `web_access.md`. In short (`ssh ran-admin`):
 
 | Task | Command |
 |---|---|
-| Turn on (home network only) | `sc start cloudflared` |
-| Is it on? | `sc query cloudflared`: `RUNNING` |
-| Turn off at once | `sc stop cloudflared` (visitors then get Cloudflare error 1033) |
-| Never | the tunnel on the company or Polytechnic network without written approval; another e-mail added before the approval |
+| Is it on? | `systemctl is-active cloudflared`: `active`; the tunnel *Healthy* in Cloudflare |
+| Turn off at once | `sudo systemctl stop cloudflared` (visitors then get Cloudflare error 1033); on again: `sudo systemctl start cloudflared` |
+| Never | `systemctl status cloudflared` on a screen you copy (it shows the tunnel's token, F-38); the laptop's tunnel and the server's running at once; the tunnel on the company or Polytechnic network without written approval |
 
+## 14. The lab on the Azure server (since 9 November 2026)
+
+The lab runs day and night on one Azure VM, `ranguard-vm` (Central India, Ubuntu 24.04), in `/opt/ran-lab`, with
+the same `docker-compose.yml` as on the laptop. The laptop's lab is stopped and is the way back. Set-up, the move,
+the tests and the way back: `DEPLOYMENT.md`.
+
+| Account (from the laptop) | For | Never |
+|---|---|---|
+| `ssh ran-lab` (`ranlab`) | `git`, `docker compose`, `infra/cloud/*.sh`, in `/opt/ran-lab` | `sudo` (it has none, on purpose) |
+| `ssh ran-admin` (`ranguard`, the admin) | Every `sudo` command: `systemctl`, `reboot`, `cloudflared` | Editing files in `/opt/ran-lab`: code comes only from GitHub |
+
+| When | What | Expected |
+|---|---|---|
+| By itself, every 5 minutes | `ran-deploy`: a new commit of `production` (main after CI passed) is built and deployed, after a `pre-deploy` backup | `journalctl -u ran-deploy --no-pager -n 5`: `deployed <commit>: healthy` |
+| By itself, every 2 minutes | `ran-watchdog` restarts what no longer answers | `journalctl -u ran-watchdog` has no `WATCHDOG GIVES UP` |
+| By itself, 02:00 Bahrain time | `ran-backup`: a database backup, 14 days kept in `/var/backups/ran-lab` | A new `randb_..._daily.dump` |
+| Any time | `cd /opt/ran-lab && infra/cloud/verify_live.sh` (`--restart` also restarts the API and dashboard) | `Live check: PASS` |
+| Every Sunday | On the laptop, in `C:\Projects\Beyon-Project-`: `scp "ran-lab:/var/backups/ran-lab/*_<YYYY-MM-DD>_*" backups\server\`, then `certutil -hashfile backups\server\<the .dump> SHA256` | The same number as in its `.sha256` file. The copy is confidential (password hashes, encrypted values): never on a drive, GitHub or a chat |
+| Every month | `ssh ran-admin`, `sudo reboot`, then `verify_live.sh` after 4 minutes; restore drill on the laptop with the server's backup | `Live check: PASS` (done 9 Nov) |
+| SSH refused | The phone hotspot's address changed (SSH is open to one address only): Azure portal > `ranguard-vm` > *Networking* > the SSH rule > *Source IP addresses*: the new address from `curl -4 ifconfig.me` | `ssh ran-lab` answers again |
+
+The login message offers a new Ubuntu release (`do-release-upgrade`): not during the project. Security updates
+install by themselves (`unattended-upgrades`). Budget: Azure *Cost Management* > *Budgets* > `budget-ranguard`
+($90, e-mail at 80% and 100%). If Cloudflare's health alert arrives: `ssh ran-lab`, `verify_live.sh`, then
+section 11.

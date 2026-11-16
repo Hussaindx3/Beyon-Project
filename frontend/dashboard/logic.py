@@ -18,6 +18,13 @@ DEPARTMENTS = {"BSSCORE": "BSSCore", "RADIO_OM": "Radio O&M", "RNP": "RNP", "RAN
                "TMC": "TMC", "MPLS": "MPLS", "MOBILE_DATA": "Mobile Data", "VOICE_CORE": "Voice Core", "OSS": "OSS",
                "POWER_BUILDING": "Power and Building Services"}
 LEVELS = ("High", "Medium", "Low")
+# What each severity means. Severity says how serious an issue is; whether it holds its record back at publication
+# is set per rule in the catalogue (VR-08, Low, blocks; VR-09, Medium, does not), so no severity says "blocking".
+SEVERITY_HELP = {"High": "The most serious problems, such as a missing mandatory value or a position outside Bahrain.",
+                 "Medium": "Problems to correct, such as a value outside the allowed list or missing landlord details.",
+                 "Low": "Minor problems, such as an identifier not written the agreed way or an old review date."}
+BLOCKING_NOTE = ("Severity says how serious an issue is; its rule decides whether the record is held back at "
+                 "publication until it is corrected. The Blocks publication column says which.")
 FORMULA_START = ("=", "+", "-", "@", "\uff1d", "\uff0b", "\uff0d", "\uff20")   # also full-width
 CONTROL_START = ("\t", "\r", "\n")
 TIME_COLUMNS = {"occurred_at", "checked_at", "started_at", "triaged_at", "found_at", "published_at", "detected_at",
@@ -80,6 +87,31 @@ def rows(items: list, columns: list) -> list:
         return local_time(value) if column in TIME_COLUMNS else neutralise(value)
 
     return [{column: cell(item, column) for column in columns} for item in items]
+
+
+def with_blocking(issues: list) -> list:
+    """Issues with "Blocks publication" written out (Yes, No, or Unknown when the rule is no longer in the
+    catalogue, or the API is older than DC-58), so it reads as text, not a tick box."""
+    words = {True: "Yes", False: "No"}
+    return [{**i, "blocks_publication": words.get(i.get("blocks_publication"), "Unknown")} for i in issues]
+
+
+def triage_choices(findings: list, id_key: str, where_key: str, me: str | None = None) -> dict:
+    """{ID: label} of the findings a reviewer may decide on, for the review form (DC-58): chosen from a list, not
+    typed. A finding about the reviewer is left out, as the API refuses it (SoD-6). The label is built from the
+    API's values, each neutralised, so it reads like the table: "7: SB-11 Network alert, system, open"."""
+    def label(f):
+        parts = (f[id_key], f["detector_id"], f["detector_name"], f.get(where_key) or "no site",
+                 f["status"].replace("_", " "))
+        number, detector, name, where, status = (neutralise(str(v)) for v in parts)
+        return f"{number}: {detector} {name}, {where}, {status}"
+    return {f[id_key]: label(f) for f in findings if not (me and f.get(where_key) == me)}
+
+
+def site_risk_empty_text(can_read_risk: bool) -> str:
+    """What the Site risk tab says when it has no row: a run with no open or confirmed finding, not a permission."""
+    return ("No site is at risk in this run: it has no open or confirmed finding." if can_read_risk
+            else "Site risk is shown to engineers, analysts and auditors.")
 
 
 def all_pages(api, path: str, limit: int = 100, maximum: int = 1000, **params) -> list:

@@ -151,6 +151,21 @@ def test_a_department_outside_the_list_is_refused_and_nothing_is_checked(client,
         assert not [m for (m,) in conn.execute(select(audit_event.c.message)) if m.startswith("sheet_checked")]
 
 
+def test_a_sheet_with_headings_and_no_data_is_refused_and_not_listed(client, db, people, tmp_path):
+    """DC-58: an empty sheet was scored 15 (Poor) and listed under its department; now it is refused."""
+    headings_only = clean_rows()[:2]                                          # the two heading rows of the layout
+    for name, data in (("RNP empty.xlsx", workbook(tmp_path, headings_only)),
+                       ("list.csv", b"Site name,Lat,Long\n"), ("blank rows.csv", b"Site name,Lat,Long\n,,\n,,\n")):
+        response = post_for(client, "eng1", name, data, "RNP")
+        assert response.status_code == 422, name
+        assert response.json()["detail"] == "The sheet has headings but no data rows: there is nothing to check"
+    assert listed(client, "eng1", department="RNP").json() == []              # no score for the department
+    with db.connect() as conn:
+        messages = [m for (m,) in conn.execute(select(audit_event.c.message))]
+    assert not [m for m in messages if m.startswith("sheet_checked")]
+    assert len([m for m in messages if m.startswith("sheet_rejected status=422")]) == 3   # who tried is still logged
+
+
 def test_engineers_analysts_and_auditors_read_department_files_and_no_one_else(client, people):
     for user, expected in (("eng1", 200), ("analyst1", 200), ("auditor1", 200), ("admin1", 403), ("intern1", 403)):
         assert listed(client, user).status_code == expected, user

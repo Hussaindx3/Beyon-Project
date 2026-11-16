@@ -156,3 +156,16 @@ def test_a_trusted_record_that_fails_its_seal_is_said_plainly_and_a_new_one_has_
     assert not page.error and not page.warning
     assert list(page.dataframe[0].value.columns) == ["field", "as_uploaded", "note"]
     assert any(c.value.startswith("Not in the trusted data yet") for c in page.caption)
+
+
+def test_each_issue_in_the_list_says_whether_its_rule_blocks_publication(client, lab):
+    """DC-58: severity does not say whether a record is held back; the rule does, and the list now shows it."""
+    from quality.engine import load_catalogue
+    rules = {r.id: r.blocks_publication for r in load_catalogue().rules}
+    url = f"/validation/issues?run_id={lab['run']['run_id']}&limit=100"
+    issues = client.get(url, headers=lab["tokens"]["auditor1"]).json()["items"]
+    assert issues and all(i["blocks_publication"] is rules[i["rule_id"]] for i in issues)
+    assert {i["blocks_publication"] for i in issues} == {True, False}        # the demo run has both kinds
+    first = issues[0]
+    body = detail(client, lab, "eng1", first["issue_id"]).json()
+    assert body["issue"]["blocks_publication"] is body["rule"]["blocks_publication"] is rules[first["rule_id"]]

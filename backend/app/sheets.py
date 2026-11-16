@@ -21,6 +21,9 @@ Department files (DC-55): the person names the department the sheet came from, c
 summary: the department, the counts by severity and the quality score with its parts. GET /sheets/checks
 lists those summaries for the Data quality page, so each department's file is seen with its own score,
 not the monthly upload's. It reads only `sheet_checked` events and returns only their numbers.
+
+A sheet with headings and no data rows is refused (422, DC-58): it has nothing to score, and listing it
+would give its department a "Poor" score for a file with no data.
 """
 import logging
 import re
@@ -51,6 +54,7 @@ DEPARTMENTS = {"BSSCORE": "BSSCore", "RADIO_OM": "Radio O&M", "RNP": "RNP", "RAN
                "POWER_BUILDING": "Power and Building Services"}
 DEPARTMENT_CODE = f"^({'|'.join(DEPARTMENTS)})$"
 NO_DEPARTMENT = "none"                # a sheet checked without a department is logged, but not listed
+NO_DATA_ROWS = "The sheet has headings but no data rows: there is nothing to check"
 CHECKED = "sheet_checked"
 FIELD = re.compile(r"(?:^| )([a-z_]+)=([^ ]*)")
 REFUSED = {413: {"model": ErrorMessage, "description": "File larger than 20 MB, or a workbook that unpacks too large"},
@@ -214,6 +218,8 @@ def check_sheet(file: UploadFile = File(description="One Excel (.xlsx) or CSV fi
     try:
         rules = load_rules()
         result = check_rows(read_bytes(data, Path(file.filename or "").suffix, keep_formulas=True), "", rules)
+        if not result["rows"]:                  # headings only: nothing to score, nothing to list under a department
+            raise SheetError(NO_DATA_ROWS)
     except SheetError as error:
         security_log.warning("sheet_rejected status=%s username=%s", error.status, current.username)
         raise HTTPException(error.status, str(error)) from None
