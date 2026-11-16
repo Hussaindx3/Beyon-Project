@@ -76,8 +76,10 @@ def link_summary(count: int, first: str) -> str:
     return f"{count} link{'s' if count > 1 else ''}. First: {first}"
 
 
-def plural(count: int, word: str) -> str:
-    return f"{count} {word}{'s' if count != 1 else ''}"
+def plural(count: int, word: str, many: str | None = None) -> str:
+    """'1 link', '2 links'; a phrase whose plural is not word + s gives it: plural(n, 'program or script',
+    'programs or scripts')."""
+    return f"{count} {word if count == 1 else many or word + 's'}"
 
 
 def link_checks(report: ScanReport, links: list[OfficeLink], shares_reported: bool = False) -> None:
@@ -103,7 +105,8 @@ def inside_checks(report: ScanReport, content) -> None:
     if content.programs:
         kinds = ", ".join(sorted(set(content.programs))[:5])
         report.checks.append(Check("Inside the package", "warn",
-                                   f"Holds {plural(len(content.programs), 'program or script')} ({kinds}): they run "
+                                   f"Holds {plural(len(content.programs), 'program or script', 'programs or scripts')} "
+                                   f"({kinds}): they run "
                                    "code when opened. Open them only if you expected them", "program_inside"))
     if content.archives:
         report.checks.append(Check("Inside the package", "warn",

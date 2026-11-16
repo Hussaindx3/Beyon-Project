@@ -154,9 +154,18 @@ def table(items: list, columns: list, empty_text: str = "Nothing to show.", **op
 
 # --------------------------------------------------------------------------- charts
 
-def _height(count: int, legend: bool = False) -> int:
-    """Room for every label plus the axis, and for a legend under the chart when there is one."""
-    return 34 * count + 40 + (60 if legend else 0)
+ROW = 34                  # height of one bar and its label
+AXIS_ROOM = 72            # the x axis, its labels and title, with Streamlit's paddings
+LEGEND_ROOM = 56          # a legend under the chart: its title and padding ...
+LEGEND_ROW = 17           # ... and each row of two entries
+
+
+def _height(count: int, legend_entries: int = 0) -> int:
+    """The chart's whole height. Streamlit fits the axis and the legend inside the height a chart asks for
+    (its theme's autosize "fit"), so they are added here: with 34 px for the axis and a legend, two users got
+    a plot 15 px high and their names were drawn on top of each other (DC-58)."""
+    rows = -(-legend_entries // 2)                       # the legends are two entries wide
+    return ROW * count + AXIS_ROOM + (LEGEND_ROOM + LEGEND_ROW * rows if legend_entries else 0)
 
 
 def _order(frame: pd.DataFrame, label: str, value: str) -> list:
@@ -184,7 +193,8 @@ def bar_chart(data: list, label: str, value: str, axis_title: str, tooltip: list
         bars = bars.encode(color=alt.Color(f"{colour_by}:N", title=colour_by.capitalize(), legend=alt.Legend(orient="bottom", columns=2),
                                            scale=alt.Scale(domain=present, range=[LEVEL_COLOURS[k] for k in present])))
     labels = base.mark_text(align="left", dx=4, color=INK_SECONDARY, font=FONT).encode(text=f"{value}:Q")
-    return _style((bars + labels).properties(height=_height(len(frame), legend=bool(colour_by))))
+    entries = len(set(frame[colour_by])) if colour_by else 0
+    return _style((bars + labels).properties(height=_height(len(frame), legend_entries=entries)))
 
 
 def risk_chart(data: list, label: str) -> alt.Chart:
@@ -199,7 +209,7 @@ def risk_chart(data: list, label: str) -> alt.Chart:
         color=alt.Color("level:N", title="Level", legend=alt.Legend(orient="bottom", columns=2), scale=alt.Scale(domain=["High", "Medium", "Low"],
                                                                     range=[LEVEL_COLOURS[k] for k in ("High", "Medium", "Low")])))
     labels = base.mark_text(align="left", dx=4, color=INK_SECONDARY, font=FONT).encode(text="text:N")
-    return _style((bars + labels).properties(height=_height(len(frame), legend=True)))
+    return _style((bars + labels).properties(height=_height(len(frame), legend_entries=3)))   # High, Medium, Low
 
 
 def score_chart(score: float, grade: str, decimals: int = 0) -> alt.Chart:
@@ -743,7 +753,7 @@ def anomalies_page() -> None:
     risk_tab, findings_tab = st.tabs([f"Site risk ({len(data['risks'])})", f"Findings ({len(data['findings'])})"])
     with risk_tab:
         table(data["risks"], ["site_id", "risk", "level", "findings", "detectors"],
-              empty_text="Site risk is shown to roles that may read it.")
+              empty_text=logic.site_risk_empty_text(api().can("risk:read")))
     with findings_tab:
         detectors = sorted({f["detector_id"] for f in data["findings"]})
         chosen = st.multiselect("Detectors", detectors, default=detectors)
@@ -754,7 +764,8 @@ def anomalies_page() -> None:
         with panel("Export (CSV)", EXPORT_NOTE):
             export_button(f"findings of run {run_id}", "/exports/anomalies", f"anomalies_run{run_id}", run_id=run_id)
     if api().can("anomalies:run"):
-        triage_form("an anomaly", "/anomalies/{}/triage")
+        triage_form("an anomaly", "/anomalies/{}/triage",
+                    logic.triage_choices(data["findings"], "anomaly_id", "site_id"))
 
 
 def security_page() -> None:
@@ -815,7 +826,9 @@ def security_page() -> None:
             table(data["checks"], ["check_id", "checked_at", "started_by", "records_checked", "verified", "mismatched",
                                    "unsealed", "missing", "clean"], empty_text="No integrity check has run yet.")
     if api().can("security_findings:triage"):
-        triage_form("a security finding", "/security/findings/{}/triage")
+        triage_form("a security finding", "/security/findings/{}/triage",
+                    logic.triage_choices(data["findings"], "finding_id", "subject", api().me.get("username")),
+                    "Findings about you are not listed: another Auditor reviews them.")
 
 
 def guard_page() -> None:
@@ -1118,7 +1131,8 @@ def check_tab(batch_id: int, data: dict) -> None:
         return handle(error)
     figures([("Issues", f"{run['issue_count']:,}")]
             + [(level, f"{run['by_severity'].get(level, 0):,}") for level in logic.LEVELS],
-            helps={"High": "A blocking problem: the record is held back at publication until it is corrected."})
+            helps=logic.SEVERITY_HELP)
+    st.caption(logic.BLOCKING_NOTE)
     left, right = st.columns(2)
     levels = [level for level in logic.LEVELS if run["by_severity"].get(level)]
     chosen = left.multiselect("Severity", levels, default=levels, key=f"levels-{run_id}")
@@ -1126,7 +1140,9 @@ def check_tab(batch_id: int, data: dict) -> None:
     where = right.selectbox("Table", ["all", *tables], key=f"table-{run_id}",
                             format_func=lambda t: "Every table" if t == "all" else t)
     shown = [i for i in issues if i["severity"] in chosen and where in ("all", i["table_name"])]
-    picked = table(shown, ["issue_id", "severity", "rule_id", "table_name", "record_id", "field", "message", "status"],
+    columns = ["issue_id", "severity", "blocks_publication", "rule_id", "table_name", "record_id", "field", "message",
+               "status"]
+    picked = table(logic.with_blocking(shown), columns,
                    empty_text="No issue with these filters.", key=f"issues-{run_id}", on_select="rerun",
                    selection_mode="single-row")
     if run["issue_count"] > len(issues):
@@ -1175,7 +1191,8 @@ def issue_detail(detail: dict) -> None:
         st.caption("Values are shown as your role may see them (sensitive fields masked by the API).")
     if detail["same_record"]:
         st.subheader("Other issues on this record")
-        table(detail["same_record"], ["issue_id", "severity", "rule_id", "field", "message", "status"])
+        table(logic.with_blocking(detail["same_record"]), ["issue_id", "severity", "blocks_publication", "rule_id",
+                                                           "field", "message", "status"])
     if detail["corrections"]:
         st.subheader("Corrections for this record")
         table(detail["corrections"], ["request_id", "status", "action", "field", "proposed_by", "decided_by"])
@@ -1548,15 +1565,25 @@ def export_button(label: str, path: str, name: str, **params) -> None:
                        icon=":material/download:")
 
 
-def triage_form(kind: str, path: str) -> None:
+def triage_form(kind: str, path: str, choices: dict, hint: str | None = None) -> None:
+    """Confirm, dismiss or reopen one finding, chosen from a list (DC-58: it was a typed ID, offered even when the
+    run had no finding). Nothing to review: no form."""
+    if not choices:
+        return
     with st.expander(f"Review {kind}", icon=":material/rate_review:"):
+        if hint:
+            st.caption(hint)
         with st.form(f"triage-{kind}", clear_on_submit=True, border=False):
-            item_id = st.number_input("ID", min_value=1, step=1, help="The ID from the first column of the table above.")
+            item_id = st.selectbox("Finding", list(choices), format_func=choices.get, index=None,
+                                   placeholder="Choose a finding", help="The same findings as the table above.")
             decision = st.selectbox("Decision", ["confirmed", "false_positive", "open"],
                                     format_func=lambda s: s.replace("_", " ").capitalize())
             note = st.text_area("Note (what you checked)", max_chars=1000,
                                 placeholder="What you compared, and with which source.")
             if st.form_submit_button("Save decision", type="primary", icon=":material/save:"):
+                if item_id is None:
+                    st.warning("Choose a finding first.", icon=":material/info:")
+                    return
                 try:
                     api().post(path.format(int(item_id)), {"status": decision, "note": note})
                     st.success("Decision saved and logged.", icon=":material/check_circle:")
