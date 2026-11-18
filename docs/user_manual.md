@@ -77,7 +77,12 @@ may read:
   held back, the newest upload and its next step, and the issues of the latest validation run by severity
   (Engineers, Analysts and Auditors); the latest anomaly run and its sites at high risk (the same roles); open
   security findings and the latest integrity check, clean or not (Auditors and Admins); files RAN Guard blocked
-  today and in the last 7 days (Auditors and Admins).
+  today and in the last 7 days (Auditors and Admins); the department sheets checked today and the latest one's score
+  (Engineers, Analysts and Auditors).
+* **What a figure means:** hover its **?**: what it counts and where the number comes from. The issues are those of
+  the newest upload's latest check; before its first check they read *Not checked yet*. An upload, a check or a
+  sheet changes the figures at once; the trusted data changes only when an upload is published. The line under the
+  title says when the figures were read; **Refresh** reads them again.
 * **Your tasks:** one sentence per thing that waits for you, each a link to the page that does it:
   * the next step of the newest upload, if your role does that step (Monthly data);
   * RAN Engineers: corrections proposed by someone else that wait for your approval; your own never appear

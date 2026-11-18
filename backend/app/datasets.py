@@ -9,6 +9,7 @@ upload cannot fill the server's memory or disk. Nothing is ever written to the
 file system.
 """
 import logging
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel
@@ -38,6 +39,7 @@ class BatchSummary(BaseModel):
     batch_id: int
     source: str
     loaded_by: str
+    loaded_at: datetime | None = None       # when it was uploaded (UTC); Home shows it in Bahrain time (DC-59)
     row_count: int
     rows: dict[str, int]
 
@@ -107,7 +109,7 @@ def list_datasets(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, g
     rows = conn.execute(select(load_batch).order_by(load_batch.c.batch_id.desc())
                         .limit(limit).offset(offset)).mappings().all()
     return [BatchSummary(batch_id=r["batch_id"], source=r["source"], loaded_by=r["loaded_by"],
-                         row_count=r["row_count"], rows={}) for r in rows]
+                         loaded_at=r["loaded_at"], row_count=r["row_count"], rows={}) for r in rows]
 
 
 @router.get("/{batch_id}", response_model=BatchSummary, responses=NOT_FOUND)
@@ -120,4 +122,4 @@ def get_dataset(batch_id: Id, current: AuthContext = Depends(require("validation
                                .where(staging_tables[name].c.batch_id == batch_id)).scalar_one()
             for name in RAN_COLUMNS}
     return BatchSummary(batch_id=batch_id, source=batch["source"], loaded_by=batch["loaded_by"],
-                        row_count=batch["row_count"], rows=rows)
+                        loaded_at=batch["loaded_at"], row_count=batch["row_count"], rows=rows)

@@ -7,6 +7,9 @@ Security behaviour:
   change only the decision columns;
 * object-level access (BOLA, API1:2023): a Data Analyst sees only the requests
   they created; any other ID answers 404, exactly like one that does not exist;
+  GET /corrections/counts gives every reader the same numbers by status for an
+  upload (no request, no field, no name), so each role sees the same workflow step
+  (DC-59); the Quick check already said how many approved corrections it applied;
 * sensitive fields (precise coordinates, serial numbers) can only be proposed by
   roles allowed to see them, and are masked for everyone else;
 * old and proposed serial numbers are stored encrypted, each bound to its request
@@ -19,7 +22,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import and_, insert, select, update
+from sqlalchemy import and_, func, insert, select, update
 from sqlalchemy.engine import Connection
 
 from app.auth import AuthContext
@@ -60,6 +63,13 @@ class Proposal(BaseModel):
 class Decision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     note: str = Field("", max_length=1000)
+
+
+class CorrectionCounts(BaseModel):
+    """How many correction requests an upload has, by status: numbers only, the same for every reader."""
+    pending: int
+    approved: int
+    rejected: int
 
 
 class CorrectionOut(BaseModel):
@@ -219,6 +229,19 @@ def list_corrections(status_filter: Literal["pending", "approved", "rejected"] |
         query = query.where(correction_request.c.batch_id == batch_id)
     rows = conn.execute(query.order_by(correction_request.c.request_id.desc()).limit(limit).offset(offset)).mappings()
     return [_out(row, current.role) for row in rows]
+
+
+@router.get("/counts", response_model=CorrectionCounts)
+def count_corrections(batch_id: int = Query(gt=0, le=MAX_ID),
+                      current: AuthContext = Depends(require("corrections:read")),
+                      conn: Connection = Depends(get_connection)) -> CorrectionCounts:
+    """How many correction requests one upload has, by status, whoever proposed them. Numbers only: a Data
+    Analyst still reads only their own requests, but the upload's workflow step is the same for every role."""
+    rows = conn.execute(select(correction_request.c.status, func.count())
+                        .where(correction_request.c.batch_id == batch_id)
+                        .group_by(correction_request.c.status)).all()
+    counts = {"pending": 0, "approved": 0, "rejected": 0} | {status_: n for status_, n in rows}
+    return CorrectionCounts(**counts)
 
 
 @router.get("/{request_id}", response_model=CorrectionOut, responses=NOT_FOUND)
