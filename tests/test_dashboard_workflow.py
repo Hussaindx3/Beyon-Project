@@ -147,6 +147,7 @@ class MonthApi:
         answers = {"/datasets": [{"batch_id": 7, "source": "api-upload", "loaded_by": "eng1", "row_count": 1200,
                                   "rows": {}}],
                    "/validation/runs": [run(9)], "/corrections": [], "/anomalies/runs": [], "/publications": [],
+                   "/corrections/counts": {"pending": 0, "approved": 0, "rejected": 0},
                    "/validation/runs/9": {**run(9), "issues": 1, "by_severity": {"High": 1}},
                    "/validation/issues": {"total": 1, "items": [ISSUE]}}
         return answers[path]

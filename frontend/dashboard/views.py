@@ -14,7 +14,7 @@ Shared components (one look everywhere): header() for every page title, figures(
 numbers, panel() for every chart, table() for every table, empty() for every "nothing yet" message.
 Buttons: one primary action per panel or form (type="primary"), the others secondary, Sign out tertiary.
 """
-from datetime import date
+from datetime import date, datetime, timezone
 
 import altair as alt
 import pandas as pd
@@ -263,42 +263,13 @@ def home_page() -> None:
             data = logic.home_view(api())
     except ApiError as error:
         return handle(error)
-    trusted, month, risk, helps = [("Published sites", f"{data['sites_total']:,}")], [], [], {}
-    publication = data.get("publication")
-    if publication:
-        trusted += [("Latest publication", f"#{publication['publication_id']}"),
-                    ("Completeness after cleaning", f"{publication['metrics']['completeness_after_pct']:.2f}%"),
-                    ("Records held back", f"{publication['records_held_back']:,}")]
-        helps["Latest publication"] = f"Published {logic.local_time(publication['published_at'])} (Bahrain time)."
-    if data.get("upload"):
-        upcoming = next((f"{n}. {s['step']}" for n, s in enumerate(data["steps"], start=1) if s["next"]), "Published")
-        month += [("Newest upload", f"#{data['upload']['batch_id']}"), ("Its next step", upcoming)]
-        skipped = [s["step"] for s in data["steps"] if s["skipped"]]
-        if skipped:
-            helps["Its next step"] = f"{logic.SKIPPED}: {', '.join(skipped)}."
-    run = data.get("latest_run")
-    if run:
-        month += [(f"{level} issues, run {run['run_id']}", f"{run['by_severity'].get(level, 0):,}")
-                  for level in logic.LEVELS]
-    anomaly_run = data.get("anomaly_run")
-    if anomaly_run:
-        risk.append((f"Anomaly findings, run {anomaly_run['run_id']}", f"{anomaly_run['anomaly_count']:,}"))
-        if api().can("risk:read"):
-            risk.append(("Sites at high risk", f"{anomaly_run['sites_high']:,}"))
-    if "security_open" in data:
-        risk.append(("Open security findings", f"{data['security_open']:,}"))
-    if "integrity" in data:
-        check = data["integrity"]
-        risk.append(("Latest integrity check", "None yet" if check is None else "Clean" if check["clean"]
-                     else "Not clean"))
-        if check:
-            helps["Latest integrity check"] = f"Checked {logic.local_time(check['checked_at'])} (Bahrain time)."
-    if "blocked_today" in data:
-        risk += [("Files blocked today", data["blocked_today"]), ("Files blocked in 7 days", data["blocked_week"])]
-    for caption, items in (("Trusted data", trusted), ("This month", month), ("Risk and security", risk)):
-        if items:                                    # only the rows the role can see
-            st.caption(caption)
-            figures(items, helps)
+    read = st.container(horizontal=True, vertical_alignment="center", gap="small")
+    read.caption(f"Read from the API at {logic.local_time(datetime.now(timezone.utc))[11:]} (Bahrain time). An "
+                 "upload, a check or a sheet changes these figures; only a publication changes the trusted data.")
+    read.button("Refresh", icon=":material/refresh:", key="home-refresh", help="Read every figure again.")
+    for caption, items, helps in logic.home_rows(data, api().can("risk:read")):
+        st.caption(caption)                          # only the rows the role can see
+        figures(items, helps)
     with panel("Your tasks"):
         if not data["tasks"]:
             st.text("Nothing waits for you.")
@@ -1082,6 +1053,7 @@ def quick_result(quick: dict) -> None:
         table(quick["tables"], ["table", "would_publish", "would_hold_back"])
         if quick["reasons"]:
             table(logic.hold_reasons(quick), ["reason", "records"])
+            st.caption(logic.REASONS_NOTE)
 
 
 def deep_result(deep: dict) -> None:

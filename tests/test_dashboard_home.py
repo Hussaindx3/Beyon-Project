@@ -8,9 +8,10 @@ from sqlalchemy import insert
 from app.schema import security_finding
 from dashboard import logic
 from tests.test_auth import client, db  # noqa: F401  (shared fixtures)
-from tests.test_corrections import dataset, decide, issues, lab, propose  # noqa: F401
+from tests.test_auth import bearer
+from tests.test_corrections import NAMES, dataset, decide, issues, lab, propose  # noqa: F401
 from tests.test_dashboard import DASHBOARD, permissions_of, signed_in
-from tests.test_rbac import people  # noqa: F401
+from tests.test_rbac import people, token_for  # noqa: F401
 
 
 class Counted:
@@ -102,7 +103,73 @@ def test_an_auditor_reviews_findings_but_never_one_about_themselves(client, db, 
     assert view["upload"]["batch_id"] == lab["batch_id"] and view["latest_run"] is not None
     assert "to_approve" not in view and "my_pending" not in view                # reads corrections, decides none
     assert not any(t["page"] == "workflow" for t in view["tasks"])              # an auditor does no workflow step
-    assert len(paths) <= 12
+    assert len(paths) <= 13                                       # one more since DC-59: the department sheets
+
+
+def test_every_role_sees_the_same_step_though_an_analyst_reads_only_their_own_corrections(client, db, lab):
+    """17 Nov (TC-45, TC-47): with eng3's correction approved, an Analyst's Home said "4. Correct" and an Auditor's
+    "5. Check again". The step is now counted from GET /corrections/counts, numbers only (DC-59)."""
+    site = issues(client, lab, "VR-10")[0]["record_id"]
+    request_id = propose(client, lab, "eng2", table="sites", record_id=site, action="update", field="status",
+                         proposed_value="Active").json()["request_id"]
+    assert decide(client, lab, "eng1", request_id).status_code == 200
+    assert client.post("/anomalies/runs", json={"batch_id": lab["batch_id"]},
+                       headers=lab["tokens"]["eng1"]).status_code == 201                # steps 1 to 3 done
+    steps = {}
+    for who in ("eng1", "eng2", "analyst1", "auditor1"):
+        view, _ = home_of(db, who)
+        steps[who] = next(n for n, s in enumerate(view["steps"], start=1) if s["next"])
+    assert steps == dict.fromkeys(steps, 5), steps                  # 5. Check again for every role, not 4 (Analyst)
+    analyst = lab["tokens"]["analyst1"]
+    assert client.get(f"/corrections?batch_id={lab['batch_id']}", headers=analyst).json() == []   # still own only
+    assert client.get(f"/corrections/counts?batch_id={lab['batch_id']}", headers=analyst).json() == {
+        "pending": 0, "approved": 1, "rejected": 0}                                   # numbers, no request
+    assert client.get("/corrections/counts", headers=analyst).status_code == 422          # an upload must be named
+    intern = bearer(token_for(client, "intern1"))
+    assert client.get(f"/corrections/counts?batch_id={lab['batch_id']}", headers=intern).status_code == 403
+
+
+def test_the_issues_shown_are_the_newest_uploads_never_an_older_ones(client, db, lab, dataset):
+    """A new upload not checked yet: Home said "High issues, run 43" of the previous upload (18 Nov, mentor)."""
+    files = [("files", (f"{n}.csv", (dataset / f"{n}.csv").read_bytes(), "text/csv")) for n in NAMES]
+    newer = client.post("/datasets/upload", files=files, headers=lab["tokens"]["eng1"]).json()["batch_id"]
+    view, _ = home_of(db, "eng1")
+    assert view["upload"]["batch_id"] == newer and view["upload"]["loaded_at"]
+    assert view["latest_run"] is None                                             # run 1 is of the older upload
+    month = dict(next(items for caption, items, _ in logic.home_rows(view, True) if caption == "This month"))
+    assert month["Newest upload"] == f"#{newer}" and month["Its next step"] == "2. Check"
+    assert month["Issues"] == "Not checked yet" and not any(label.startswith("High issues") for label in month)
+
+
+def test_every_figure_says_what_it_means_and_the_department_sheets_have_a_row():
+    now = datetime(2026, 11, 18, 11, 0, tzinfo=timezone.utc)                      # 14:00 in Bahrain
+    sheet = {"department": "BSSCore", "checked_by": "eng3", "rows": 993, "issues": 459, "score": 98.8,
+             "grade": "Good"}
+    data = {"sites_total": 1988, "tasks": [], "publication": PUBLICATION,
+            "upload": {"batch_id": 77, "loaded_by": "eng3", "loaded_at": "2026-11-11T08:00:00Z", "row_count": 1458},
+            "steps": [{"step": s, "next": s == "Publish", "skipped": False} for s in
+                      ("Upload", "Check", "Anomalies", "Correct", "Check again", "Publish")],
+            "latest_run": {"run_id": 43, "kind": "corrected", "by_severity": {"High": 3, "Medium": 8, "Low": 3}},
+            "sheet_checks": [{**sheet, "checked_at": "2026-11-18T10:30:00Z"},           # today, Bahrain time
+                             {**sheet, "checked_at": "2026-11-17T20:59:00Z"},           # 23:59 yesterday
+                             {**sheet, "checked_at": "2026-11-17T21:01:00Z"}],          # 00:01 today
+            "anomaly_run": {"run_id": 64, "batch_id": 77, "anomaly_count": 6, "sites_high": 3},
+            "security_open": 8, "integrity": None, "blocked_today": 0, "blocked_week": 2}
+    rows = logic.home_rows(data, True, now)
+    assert [caption for caption, _, _ in rows] == ["Trusted data", "This month", "Department sheets",
+                                                   "Risk and security"]
+    for caption, items, helps in rows:
+        assert set(helps) == {label for label, _ in items}, caption               # a "?" on every figure
+    shown = {label: value for _, items, _ in rows for label, value in items}
+    helps = {label: text for _, _, h in rows for label, text in h.items()}
+    assert shown["Its next step"] == "6. Publish" and shown["High issues, run 43"] == "3"
+    assert "run 43 (with corrections), the latest check of upload 77" in helps["High issues, run 43"]
+    assert helps["Newest upload"].startswith("The month's six files, uploaded 2026-11-11 11:00 (Bahrain time) by eng3")
+    assert shown["Department sheets today"] == "2" and shown["Latest department sheet"] == "98.8 (Good)"
+    assert helps["Latest department sheet"].startswith("BSSCore, checked 2026-11-18 13:30 (Bahrain time) by eng3")
+    assert "never change the trusted data" in helps["Department sheets today"]
+    assert shown["Files blocked in 7 days"] == "2" and "upload 77" in helps["Anomaly findings, run 64"]
+    assert [c for c, _, _ in logic.home_rows({"sites_total": 5, "tasks": []}, False)] == ["Trusted data"]
 
 
 # --------------------------------------------------------------------------- the page (Streamlit installed)
@@ -130,7 +197,8 @@ class HomeApi:
                    "/validation/runs": [{"run_id": 9, "batch_id": 7, "kind": "raw", "issue_count": 3,
                                          "corrections_applied": 0}],
                    "/validation/runs/9": {"run_id": 9, "by_severity": {"High": 1, "Low": 2}},
-                   "/corrections": corrections, "/anomalies/runs": [], "/anomalies": {"total": 0, "items": []}}
+                   "/corrections": corrections, "/anomalies/runs": [], "/anomalies": {"total": 0, "items": []},
+                   "/corrections/counts": {"pending": 2, "approved": 0, "rejected": 0}, "/sheets/checks": []}
         assert self.can("validation:read") or path == "/sites", f"{path} would be refused"
         return answers[path]
 
@@ -156,6 +224,10 @@ def test_an_engineers_home_shows_the_figures_and_links_each_task_to_its_page():
     assert ("1 correction waits for your approval.", "workflow") in links            # eng2's, not the user's own
     assert ("Upload 7 is at step 3, Anomalies: Compare the upload with the trusted data.", "workflow") in links
     assert not any("Nothing waits" in t.value for t in page.text)
+    assert all(m.help for m in page.metric)                                       # every figure has its "?"
+    assert "Refresh" in [b.label for b in page.button] and any(
+        c.value.startswith("Read from the API at ") for c in page.caption)
+    assert shown["Department sheets today"] == "0"                                # no sheet checked yet
     captions = [c.value for c in page.caption]
     assert [c for c in captions if c in ("Trusted data", "This month", "Risk and security")] == [
         "Trusted data", "This month"]                                          # no anomaly run yet: no risk row

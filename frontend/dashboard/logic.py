@@ -190,6 +190,10 @@ HOLD_REASONS = {"duplicate-id": "The same ID appears more than once in the uploa
                 "parent:sectors": "Its sector is held back or not in the trusted data"}
 
 
+REASONS_NOTE = ("A record may have more than one reason, so the reasons can add up to more than the records held "
+                "back.")                     # the reasons of 39 records added up to 43 on 17 Nov (TC-50, DC-59)
+
+
 def hold_reasons(quick: dict) -> list:
     """Why records would be held back, in words, most frequent first (a record may have several reasons)."""
     rows = [{"reason": HOLD_REASONS.get(k, f"Rule {k} (it blocks publication)"), "records": n}
@@ -610,7 +614,17 @@ def workflow_view(api, batch_id: int) -> dict:
     return {"runs": runs, "raw_runs": [r for r in runs if r["kind"] == "raw"],
             "corrected_runs": [r for r in runs if r["kind"] == "corrected"],
             "corrections": corrections, "anomaly_runs": anomaly_runs, "publications": publications,
-            "steps": workflow_steps(runs, corrections, anomaly_runs, publications)}
+            "steps": workflow_steps(runs, step_corrections(api, batch_id), anomaly_runs, publications)}
+
+
+def step_corrections(api, batch_id: int) -> list:
+    """The upload's corrections as the workflow steps need them: one status each, whoever proposed them. A Data
+    Analyst reads only their own requests, so the steps are counted from GET /corrections/counts (numbers only, the
+    same for every role): before DC-59 an Analyst saw "4. Correct" where an engineer saw "5. Check again"."""
+    if not api.can("corrections:read"):
+        return []
+    counts = api.get("/corrections/counts", batch_id=batch_id)
+    return [{"status": status} for status in ("pending", "approved", "rejected") for _ in range(counts[status])]
 
 
 def workflow_steps(runs: list, corrections: list, anomaly_runs: list, publications: list) -> list:
@@ -673,12 +687,15 @@ def home_view(api, now: datetime | None = None) -> dict:
         data["publication"] = publications[0] if publications else None
         batches = api.get("/datasets", limit=1)
         runs = api.get("/validation/runs", limit=100)
-        data["latest_run"] = api.get(f"/validation/runs/{runs[0]['run_id']}") if runs else None
         data["upload"] = batches[0] if batches else None
+        data["latest_run"] = None
+        data["sheet_checks"] = api.get("/sheets/checks", limit=50)            # department sheets (DC-55, DC-59)
         if batches:
             batch_id = batches[0]["batch_id"]
-            corrections = api.get("/corrections", batch_id=batch_id, limit=100) if api.can("corrections:read") else []
-            steps = workflow_steps([r for r in runs if r["batch_id"] == batch_id], corrections,
+            mine = [r for r in runs if r["batch_id"] == batch_id]               # the newest upload's own runs
+            # the issues shown are those of the newest upload's latest check, never of an older upload (DC-59)
+            data["latest_run"] = api.get(f"/validation/runs/{mine[0]['run_id']}") if mine else None
+            steps = workflow_steps(mine, step_corrections(api, batch_id),
                                    [r for r in anomaly_runs if r["batch_id"] == batch_id],
                                    [p for p in publications if p["batch_id"] == batch_id])
             data["steps"] = steps
@@ -737,6 +754,100 @@ def home_view(api, now: datetime | None = None) -> dict:
 
 def _count(n: int, one: str, many: str) -> str:
     return f"{n:,} {one if n == 1 else many}"
+
+
+# What each Home figure means and where its number comes from (DC-59: asked for by the mentor, 18 Nov)
+HOME_HELP = {
+    "Published sites": "Sites in the trusted data: checked, published and sealed. From the published sites (GET /sites).",
+    "Latest publication": "The newest publication into the trusted data. Only a publication changes the trusted "
+                          "data: an upload or a check alone never does.",
+    "Completeness after cleaning": "Share of the required fields filled in, in the records the latest publication "
+                                   "put into the trusted data.",
+    "Records held back": "Records the latest publication kept out of the trusted data: a blocking issue, or linked "
+                         "to a record that had one.",
+    "Its next step": "Where the newest upload stands in the six steps of Monthly data: upload, check, anomalies, "
+                     "correct, check again, publish.",
+    "Issues": "The newest upload has not been checked yet: run a Quick or Deep check on Monthly data.",
+    "Sites at high risk": "Sites whose risk score (its issues and anomaly findings together) is High, in the latest "
+                          "anomaly run.",
+    "Open security findings": "Unusual patterns in the audit log and network alerts that wait for an Auditor's "
+                              "review, on the Security page.",
+    "Latest integrity check": "Whether every trusted record still matches its seal at the latest check.",
+    "Files blocked today": "Files RAN Guard blocked today on the staff computers and in the browser.",
+    "Files blocked in 7 days": "Files RAN Guard blocked in the last seven days.",
+    "Department sheets today": "Department sheets checked on Check a sheet today (Bahrain time). They are scored "
+                               "and listed on Data quality; they are never stored and never change the trusted data.",
+}
+
+
+def home_rows(data: dict, can_read_risk: bool, now: datetime | None = None) -> list:
+    """The figures of Home, row by row: (caption, [(label, value)], {label: help}). Every figure says what it means
+    and where its number comes from (its "?"); a row the role cannot read is left out."""
+    helps, trusted, month, sheets, risk = dict(HOME_HELP), [("Published sites", f"{data['sites_total']:,}")], [], [], []
+    publication = data.get("publication")
+    if publication:
+        trusted += [("Latest publication", f"#{publication['publication_id']}"),
+                    ("Completeness after cleaning", f"{publication['metrics']['completeness_after_pct']:.2f}%"),
+                    ("Records held back", f"{publication['records_held_back']:,}")]
+        helps["Latest publication"] = (f"Published {local_time(publication['published_at'])} (Bahrain time): "
+                                       f"{publication['records_published']:,} records. " + HOME_HELP["Latest publication"])
+    upload = data.get("upload")
+    if upload:
+        upcoming = next((f"{n}. {s['step']}" for n, s in enumerate(data["steps"], start=1) if s["next"]), "Published")
+        month += [("Newest upload", f"#{upload['batch_id']}"), ("Its next step", upcoming)]
+        when = f" {local_time(upload['loaded_at'])} (Bahrain time)" if upload.get("loaded_at") else ""
+        helps["Newest upload"] = (f"The month's six files, uploaded{when} by {neutralise(upload['loaded_by'])}: "
+                                  f"{upload['row_count']:,} records, in staging until they are published.")
+        skipped = [s["step"] for s in data["steps"] if s["skipped"]]
+        if skipped:
+            helps["Its next step"] = f"{SKIPPED}: {', '.join(skipped)}."
+        run = data.get("latest_run")
+        if run:
+            kind = "with corrections" if run.get("kind") == "corrected" else "as uploaded"
+            for level in LEVELS:
+                label = f"{level} issues, run {run['run_id']}"
+                month.append((label, f"{run['by_severity'].get(level, 0):,}"))
+                helps[label] = (f"{level} issues in run {run['run_id']} ({kind}), the latest check of upload "
+                                f"{upload['batch_id']}. {SEVERITY_HELP[level]}")
+        else:
+            month.append(("Issues", "Not checked yet"))
+    if "sheet_checks" in data:
+        today = (now or datetime.now(timezone.utc)).astimezone(BAHRAIN).date()
+        checks = data["sheet_checks"]
+        sheets.append(("Department sheets today",
+                       f"{sum(1 for c in checks if local_time(c['checked_at'])[:10] == today.isoformat()):,}"))
+        if checks:
+            newest = checks[0]
+            sheets.append(("Latest department sheet", f"{newest['score']:.1f} ({newest['grade']})"))
+            helps["Latest department sheet"] = (
+                f"{neutralise(newest['department'])}, checked {local_time(newest['checked_at'])} (Bahrain time) by "
+                f"{neutralise(newest['checked_by'])}: {newest['rows']:,} rows, {newest['issues']:,} problems. Its own "
+                "score, not the monthly upload's; every department's sheets are on Data quality.")
+    anomaly_run = data.get("anomaly_run")
+    if anomaly_run:
+        label = f"Anomaly findings, run {anomaly_run['run_id']}"
+        risk.append((label, f"{anomaly_run['anomaly_count']:,}"))
+        helps[label] = (f"What looks unusual in upload {anomaly_run['batch_id']} compared with the trusted data (a "
+                        "site gone, a value that jumped), in the latest anomaly run; reviewed on Anomalies and site "
+                        "risk.")
+        if can_read_risk:
+            risk.append(("Sites at high risk", f"{anomaly_run['sites_high']:,}"))
+    if "security_open" in data:
+        risk.append(("Open security findings", f"{data['security_open']:,}"))
+    if "integrity" in data:
+        check = data["integrity"]
+        risk.append(("Latest integrity check", "None yet" if check is None else "Clean" if check["clean"]
+                     else "Not clean"))
+        if check:
+            helps["Latest integrity check"] = (f"Checked {local_time(check['checked_at'])} (Bahrain time). "
+                                               + HOME_HELP["Latest integrity check"])
+    if "blocked_today" in data:
+        risk += [("Files blocked today", f"{data['blocked_today']:,}"),
+                 ("Files blocked in 7 days", f"{data['blocked_week']:,}")]
+    rows = (("Trusted data", trusted), ("This month", month), ("Department sheets", sheets),
+            ("Risk and security", risk))
+    return [(caption, items, {label: helps[label] for label, _ in items if label in helps})
+            for caption, items in rows if items]
 
 
 def run_label(run: dict) -> str:

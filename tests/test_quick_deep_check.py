@@ -147,6 +147,7 @@ def test_the_quick_check_answer_is_shown_for_its_upload_only():
     assert (shown["Would be published"], shown["Would be held back"], shown["Blocking issues"]) == \
         ("1,190", "10", "5")
     assert any(c.value.startswith("Done in 1.4 s. Nothing was stored.") for c in page.caption)
+    assert logic.REASONS_NOTE in [c.value for c in page.caption]     # 10 records, reasons adding up to 10 (DC-59)
     page.session_state["quick-check"] = (8, QUICK)                          # an answer about another upload
     page.run()
     assert "Would be published" not in {m.label for m in page.metric}
