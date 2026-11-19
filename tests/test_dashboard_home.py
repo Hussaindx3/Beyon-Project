@@ -103,7 +103,7 @@ def test_an_auditor_reviews_findings_but_never_one_about_themselves(client, db, 
     assert view["upload"]["batch_id"] == lab["batch_id"] and view["latest_run"] is not None
     assert "to_approve" not in view and "my_pending" not in view                # reads corrections, decides none
     assert not any(t["page"] == "workflow" for t in view["tasks"])              # an auditor does no workflow step
-    assert len(paths) <= 13                                       # one more since DC-59: the department sheets
+    assert len(paths) <= 14                     # DC-59: the department sheets; DC-60: corrections for the activity
 
 
 def test_every_role_sees_the_same_step_though_an_analyst_reads_only_their_own_corrections(client, db, lab):
@@ -136,9 +136,11 @@ def test_the_issues_shown_are_the_newest_uploads_never_an_older_ones(client, db,
     view, _ = home_of(db, "eng1")
     assert view["upload"]["batch_id"] == newer and view["upload"]["loaded_at"]
     assert view["latest_run"] is None                                             # run 1 is of the older upload
-    month = dict(next(items for caption, items, _ in logic.home_rows(view, True) if caption == "This month"))
-    assert month["Newest upload"] == f"#{newer}" and month["Its next step"] == "2. Check"
-    assert month["Issues"] == "Not checked yet" and not any(label.startswith("High issues") for label in month)
+    month = next(g for g in logic.home_rows(view, True) if g["title"] == "This month's upload")
+    shown = {label: value for label, value, *_ in month["items"]}
+    assert shown["Upload"] == f"#{newer}" and shown["Next step"] == "Check" and month["notes"]["Next step"] == (
+        "Step 2 of 6.")
+    assert shown["Problems found"] == "Not checked yet" and "Serious problems" not in shown
 
 
 def test_every_figure_says_what_it_means_and_the_department_sheets_have_a_row():
@@ -156,26 +158,98 @@ def test_every_figure_says_what_it_means_and_the_department_sheets_have_a_row():
             "anomaly_run": {"run_id": 64, "batch_id": 77, "anomaly_count": 6, "sites_high": 3},
             "security_open": 8, "integrity": None, "blocked_today": 0, "blocked_week": 2}
     rows = logic.home_rows(data, True, now)
-    assert [caption for caption, _, _ in rows] == ["Trusted data", "This month", "Department sheets",
-                                                   "Risk and security"]
-    for caption, items, helps in rows:
-        assert set(helps) == {label for label, _ in items}, caption               # a "?" on every figure
-    shown = {label: value for _, items, _ in rows for label, value in items}
-    helps = {label: text for _, _, h in rows for label, text in h.items()}
-    assert shown["Its next step"] == "6. Publish" and shown["High issues, run 43"] == "3"
-    assert "run 43 (with corrections), the latest check of upload 77" in helps["High issues, run 43"]
-    assert helps["Newest upload"].startswith("The month's six files, uploaded 2026-11-11 11:00 (Bahrain time) by eng3")
-    assert shown["Department sheets today"] == "2" and shown["Latest department sheet"] == "98.8 (Good)"
-    assert helps["Latest department sheet"].startswith("BSSCore, checked 2026-11-18 13:30 (Bahrain time) by eng3")
-    assert "never change the trusted data" in helps["Department sheets today"]
-    assert shown["Files blocked in 7 days"] == "2" and "upload 77" in helps["Anomaly findings, run 64"]
-    assert [c for c, _, _ in logic.home_rows({"sites_total": 5, "tasks": []}, False)] == ["Trusted data"]
+    assert [g["title"] for g in rows] == ["Official site data", "This month's upload", "Department sheets",
+                                          "Risk and security"]
+    for group in rows:                     # a plain sentence under every number, and a "?" with its source
+        labels = {label for label, *_ in group["items"]}
+        assert set(group["notes"]) == labels and set(group["helps"]) == labels, group["title"]
+        assert group["note"] == logic.HOME_GROUPS[next(k for k, v in logic.HOME_GROUPS.items()
+                                                       if v[0] == group["title"])][1]
+    shown = {label: value for g in rows for label, value, *_ in g["items"]}
+    notes = {label: text for g in rows for label, text in g["notes"].items()}
+    assert shown["Next step"] == "Publish" and notes["Next step"] == "Step 6 of 6."
+    assert shown["Serious problems"] == "3" and notes["Serious problems"] == "Severity High, in check 43 (with corrections)."
+    assert notes["Upload"] == "Uploaded 11 Nov 2026 by eng3: 1,458 records."
+    assert shown["Last updated"] == "25 Oct 2026" and notes["Last updated"].startswith("Publication 4 at 09:00: 17,312")
+    assert shown["Sheets checked today"] == "2" and shown["Latest sheet's score"] == "98.8 · Good"
+    assert notes["Latest sheet's score"] == "BSSCore, 2026-11-18 13:30, by eng3."
+    assert shown["Files blocked this week"] == "2" and notes["Unusual changes"].startswith("In upload 77 ")
+    assert shown["Official data intact"] == "Not checked yet"
+    assert [g["title"] for g in logic.home_rows({"sites_total": 5, "tasks": []}, False)] == ["Official site data"]
+
+
+def test_latest_activity_says_who_did_what_newest_first_and_neutralises_names():
+    batches = [{"batch_id": 78, "loaded_by": "nader", "loaded_at": "2026-11-18T11:12:00Z", "row_count": 1461}]
+    sheets = [{"department": "RAN Development", "checked_by": "=cmd", "checked_at": "2026-11-18T12:40:00Z",
+               "score": 65.94, "grade": "Poor", "rows": 993, "issues": 5237}]
+    publications = [{**PUBLICATION, "publication_id": 6, "batch_id": 78, "published_at": "2026-11-18T17:03:00Z",
+                     "published_by": "eng3", "records_published": 1422,
+                     "metrics": {**PUBLICATION["metrics"], "sites_added": 3, "sites_updated": 74}}]
+    corrections = [{"request_id": 33, "status": "approved", "table_name": "cells", "record_id": "BH-NOR-7025-S1",
+                    "field": "controller_id", "proposed_by": "eng3", "proposed_at": "2026-11-17T10:51:00Z",
+                    "decided_by": "eng2", "decided_at": "2026-11-17T10:57:00Z"}]
+    events = logic.activity(batches, sheets, publications, corrections)
+    assert [e["when"] for e in events] == ["2026-11-18 20:03", "2026-11-18 15:40", "2026-11-18 14:12",
+                                           "2026-11-17 13:57", "2026-11-17 13:51"]      # Bahrain time, newest first
+    assert events[0]["what"] == "Published upload 78 into the official data: 1,422 records, 3 new sites, 34 kept out"
+    assert events[1]["who"] == "'=cmd" and "RAN Development sheet: 65.9 (Poor)" in events[1]["what"]
+    assert events[2] == {"when": "2026-11-18 14:12", "who": "nader",
+                         "what": "Uploaded this month's files (upload 78): 1,461 records"}
+    assert events[3]["what"] == "Approved correction 33 of eng3" and events[3]["who"] == "eng2"
+    assert len(logic.activity(batches * 20, [], [], [])) == logic.ACTIVITY_SIZE
+
+
+def test_home_says_in_plain_words_how_things_stand_and_how_far_the_upload_is():
+    steps = [{"step": s, "done": s != "Publish", "skipped": False, "next": s == "Publish"} for s in
+             ("Upload", "Check", "Anomalies", "Correct", "Check again", "Publish")]
+    data = {"sites_total": 1988, "tasks": [{"text": "x", "page": "workflow"}],
+            "publication": {**PUBLICATION, "publication_id": 5, "published_at": "2026-11-18T17:03:00Z"},
+            "upload": {"batch_id": 77}, "steps": steps}
+    assert logic.home_summary(data) == ("info", "The official data holds 1,988 sites, last updated 18 Nov 2026 at 20:03. "
+                                                "This month's upload (77) is at the step Publish. 1 thing waits for "
+                                                "you below.")
+    assert logic.step_progress(steps) == (5 / 6, "5 of 6 steps done; next, step 6: Publish")
+    done = [{**s, "done": True, "next": False} for s in steps]
+    assert logic.step_progress(done) == (1.0, "6 of 6 steps done: published")
+    kind, text = logic.home_summary({**data, "tasks": [], "steps": done})
+    assert kind == "success" and text.endswith("This month's upload (77) is published. Nothing waits for you.")
+
+
+def test_published_sites_shows_the_new_sites_of_the_latest_publication():
+    later = {**PUBLICATION, "publication_id": 6, "metrics": {**PUBLICATION["metrics"], "sites_added": 3,
+                                                             "sites_updated": 74}}
+    rows = logic.home_rows({"sites_total": 1991, "tasks": [], "publication": later}, False)
+    assert rows[0]["items"][0] == ("Sites", "1,991", "+3 new")
+    assert rows[0]["notes"]["Sites"].endswith("The last update added 3 new sites and updated 74 already there.")
+    nothing_new = logic.home_rows({"sites_total": 1988, "tasks": [], "publication": {**later, "metrics": {
+        **later["metrics"], "sites_added": 0, "sites_updated": 77}}}, False)[0]["notes"]["Sites"]
+    assert nothing_new.endswith("added no new site and updated 77 already there.")
+    none_new = {**later, "metrics": {**later["metrics"], "sites_added": 0}}
+    assert logic.home_rows({"sites_total": 1991, "tasks": [], "publication": none_new}, False)[0]["items"][0] == (
+        "Sites", "1,991")                                                  # no arrow for nothing new
+    before = logic.home_rows({"sites_total": 1988, "tasks": [], "publication": PUBLICATION}, False)[0]
+    assert before["items"][0] == ("Sites", "1,988") and before["notes"]["Sites"] == (
+        "Network sites checked, approved and sealed.")                    # a publication before DC-60
+
+
+def test_a_publication_counts_the_sites_it_added_and_those_it_updated(client, lab, dataset):
+    """Before DC-60 Home could not say whether a publication added sites: 1,988 stayed 1,988 after upload 77."""
+    eng1, eng2 = lab["tokens"]["eng1"], lab["tokens"]["eng2"]
+    run = client.post("/validation/runs", json={"batch_id": lab["batch_id"], "apply_corrections": True},
+                      headers=eng1).json()
+    first = client.post("/publications", json={"run_id": run["run_id"]}, headers=eng2).json()["metrics"]
+    assert first["sites_added"] > 0 and first["sites_updated"] == 0               # an empty trusted data
+    files = [("files", (f"{n}.csv", (dataset / f"{n}.csv").read_bytes(), "text/csv")) for n in NAMES]
+    again = client.post("/datasets/upload", files=files, headers=eng1).json()["batch_id"]
+    run = client.post("/validation/runs", json={"batch_id": again, "apply_corrections": True}, headers=eng1).json()
+    second = client.post("/publications", json={"run_id": run["run_id"]}, headers=eng2).json()["metrics"]
+    assert second["sites_added"] == 0 and second["sites_updated"] == first["sites_added"]   # the same sites again
 
 
 # --------------------------------------------------------------------------- the page (Streamlit installed)
 
 PUBLICATION = {"publication_id": 4, "batch_id": 6, "records_published": 17312, "records_held_back": 34,
-               "published_at": "2026-10-25T06:00:00Z",
+               "published_at": "2026-10-25T06:00:00Z", "published_by": "eng1",
                "metrics": {"completeness_before_pct": 99.92, "completeness_after_pct": 100.0}}
 
 
@@ -190,8 +264,12 @@ class HomeApi:
         return permission in self.me["permissions"]
 
     def get(self, path: str, **params):
-        corrections = [{"request_id": 2, "batch_id": 7, "status": "pending", "proposed_by": "eng2"},
-                       {"request_id": 1, "batch_id": 7, "status": "pending", "proposed_by": "eng1"}]
+        corrections = [{"request_id": 2, "batch_id": 7, "status": "pending", "proposed_by": "eng2",
+                        "table_name": "sites", "record_id": "BH-CAP-0001", "field": "status",
+                        "proposed_at": "2026-10-25T07:00:00Z", "decided_at": None, "decided_by": None},
+                       {"request_id": 1, "batch_id": 7, "status": "pending", "proposed_by": "eng1",
+                        "table_name": "sites", "record_id": "BH-CAP-0002", "field": "status",
+                        "proposed_at": "2026-10-25T06:30:00Z", "decided_at": None, "decided_by": None}]
         answers = {"/sites": {"total": 28, "items": []}, "/publications": self.publications,
                    "/datasets": [{"batch_id": 7, "source": "api-upload", "loaded_by": "eng1", "row_count": 1200}],
                    "/validation/runs": [{"run_id": 9, "batch_id": 7, "kind": "raw", "issue_count": 3,
@@ -215,22 +293,25 @@ def open_home(role: str, api=None):
 def test_an_engineers_home_shows_the_figures_and_links_each_task_to_its_page():
     page = open_home("RAN Engineer")
     shown = {m.label: m.value for m in page.metric}
-    assert shown["Published sites"] == "28" and shown["Latest publication"] == "#4"
-    assert shown["Completeness after cleaning"] == "100.00%" and shown["Records held back"] == "34"
-    assert shown["Newest upload"] == "#7" and shown["Its next step"] == "3. Anomalies"
-    assert (shown["High issues, run 9"], shown["Medium issues, run 9"], shown["Low issues, run 9"]) == ("1", "0", "2")
-    assert [s.value for s in page.subheader] == ["Your tasks"]
+    assert shown["Sites"] == "28" and shown["Last updated"] == "25 Oct 2026"
+    assert shown["Required fields filled"] == "100.00%" and shown["Records kept out"] == "34"
+    assert shown["Upload"] == "#7" and shown["Next step"] == "Anomalies"
+    assert (shown["Serious problems"], shown["Moderate problems"], shown["Minor problems"]) == ("1", "0", "2")
+    assert [s.value for s in page.subheader] == ["Official site data", "This month's upload", "Department sheets",
+                                                 "Your tasks", "Latest activity"]   # DC-60: a panel for each group
+    assert page.caption[0].value.startswith("Good ")                          # the greeting, not the two lines
+    assert "Network sites checked, approved and sealed." in [c.value for c in page.caption]   # a note per figure
+    assert page.success or page.info                                          # the plain summary on top
+    assert page.get("progress")                                               # the upload's six steps
     links = [(e.proto.label, e.proto.page) for e in page.get("page_link")]
     assert ("1 correction waits for your approval.", "workflow") in links            # eng2's, not the user's own
     assert ("Upload 7 is at step 3, Anomalies: Compare the upload with the trusted data.", "workflow") in links
     assert not any("Nothing waits" in t.value for t in page.text)
     assert all(m.help for m in page.metric)                                       # every figure has its "?"
-    assert "Refresh" in [b.label for b in page.button] and any(
-        c.value.startswith("Read from the API at ") for c in page.caption)
-    assert shown["Department sheets today"] == "0"                                # no sheet checked yet
-    captions = [c.value for c in page.caption]
-    assert [c for c in captions if c in ("Trusted data", "This month", "Risk and security")] == [
-        "Trusted data", "This month"]                                          # no anomaly run yet: no risk row
+    assert "Refresh" in [b.label for b in page.button]
+    assert not any(c.value.startswith("Read from the API at ") for c in page.caption)   # 19 Nov: not wanted
+    assert shown["Sheets checked today"] == "0"                                   # no sheet checked yet
+    assert "Risk and security" not in [c.value for c in page.subheader]          # no anomaly run yet: no risk row
 
 
 def test_a_published_upload_has_no_next_step_and_no_step_task():
@@ -238,8 +319,8 @@ def test_a_published_upload_has_no_next_step_and_no_step_task():
     published = {**PUBLICATION, "batch_id": 7}
     page = open_home("RAN Engineer", HomeApi("RAN Engineer", [published]))
     shown = {m.label: m.value for m in page.metric}
-    assert shown["Its next step"] == "Published"
-    assert next(m for m in page.metric if m.label == "Its next step").help ==         "Skipped: not done before publication: Anomalies, Correct, Check again."   # its corrections still wait
+    assert shown["Next step"] == "Done"
+    assert next(m for m in page.metric if m.label == "Next step").help ==         "Skipped: not done before publication: Anomalies, Correct, Check again."   # its corrections still wait
     links = [e.proto.label for e in page.get("page_link")]
     assert links == ["1 correction waits for your approval."]                    # no step task
 
@@ -253,16 +334,15 @@ def test_an_auditors_home_has_the_three_rows():
             return answers[path] if path in answers else super().get(path, **params)
 
     page = open_home("Auditor", AuditorApi("Auditor"))
-    assert [c.value for c in page.caption if c.value in ("Trusted data", "This month", "Risk and security")] == [
-        "Trusted data", "This month", "Risk and security"]
+    assert [c.value for c in page.subheader][:4] == ["Official site data", "This month's upload", "Department sheets",
+                                                     "Risk and security"]
     shown = {m.label: m.value for m in page.metric}
-    assert shown["Sites at high risk"] == "2" and shown["Latest integrity check"] == "None yet"
+    assert shown["Sites at high risk"] == "2" and shown["Official data intact"] == "Not checked yet"
     assert shown["Files blocked today"] == "0"
 
 
 def test_an_interns_home_says_nothing_waits():
     page = open_home("Intern")
-    assert [(m.label, m.value) for m in page.metric] == [("Published sites", "28")]
-    assert [c.value for c in page.caption if c.value in ("Trusted data", "This month", "Risk and security")] == [
-        "Trusted data"]                                                        # only the rows the role can see
+    assert [(m.label, m.value) for m in page.metric] == [("Sites", "28")]
+    assert [c.value for c in page.subheader] == ["Official site data", "Your tasks"]   # only what the role may read
     assert not page.get("page_link") and any(t.value == "Nothing waits for you." for t in page.text)

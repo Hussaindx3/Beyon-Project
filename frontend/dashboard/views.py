@@ -61,16 +61,21 @@ def header(title: str, about: str) -> None:
     st.caption(about)
 
 
-def figures(items: list, helps: dict | None = None) -> None:
+def figures(items: list, helps: dict | None = None, notes: dict | None = None) -> None:
     """A row of figures in bordered tiles that wraps on narrow screens.
-    Each item is (label, value) or (label, value, delta) or (label, value, delta, delta colour)."""
+    Each item is (label, value) or (label, value, delta) or (label, value, delta, delta colour). A note is one plain
+    sentence shown under the figure's number, in the same tile (Home, DC-60)."""
     row = st.container(horizontal=True, wrap=True, gap="small")
     for item in items:
         label, value, *rest = item
         delta = rest[0] if rest else None
         colour = rest[1] if len(rest) > 1 else "normal"     # a 3-item tile once got None here (21 Oct)
-        row.metric(label, value, delta, delta_color=colour, border=True, help=(helps or {}).get(label),
-                   width="stretch")
+        note = (notes or {}).get(label)
+        tile = row.container(border=True, width="stretch") if note else row
+        tile.metric(label, value, delta, delta_color=colour, border=not note, help=(helps or {}).get(label),
+                    width="stretch")
+        if note:
+            tile.caption(note)
 
 
 metrics = figures                                                    # the earlier name, kept for callers
@@ -256,21 +261,32 @@ MENU = "menu"                    # this session's menu pages (set by app.py), so
 
 
 def home_page() -> None:
-    header("Home", "The state of the lab at a glance, and what waits for you. Every number comes from the API, "
-                   "as you: each role sees only what it may read.")
+    title, refresh = st.columns([5, 1], vertical_alignment="bottom")
+    title.title("Home")
+    title.caption(logic.greeting(api().me.get("username", "")))
+    refresh.button("Refresh", icon=":material/refresh:", key="home-refresh", width="stretch",
+                   help=f"Read every figure again (read at {logic.local_time(datetime.now(timezone.utc))[11:]}, "
+                        "Bahrain time). Each figure comes from the API, as you: each role sees only what it may "
+                        "read.")
     try:
         with st.spinner("Loading the state of the lab…"):
             data = logic.home_view(api())
     except ApiError as error:
         return handle(error)
-    read = st.container(horizontal=True, vertical_alignment="center", gap="small")
-    read.caption(f"Read from the API at {logic.local_time(datetime.now(timezone.utc))[11:]} (Bahrain time). An "
-                 "upload, a check or a sheet changes these figures; only a publication changes the trusted data.")
-    read.button("Refresh", icon=":material/refresh:", key="home-refresh", help="Read every figure again.")
-    for caption, items, helps in logic.home_rows(data, api().can("risk:read")):
-        st.caption(caption)                          # only the rows the role can see
-        figures(items, helps)
-    with panel("Your tasks"):
+    kind, summary = logic.home_summary(data)
+    (st.success if kind == "success" else st.info)(summary, icon=":material/check_circle:" if kind == "success"
+                                                   else ":material/info:")
+    for group in logic.home_rows(data, api().can("risk:read")):
+        with panel(group["title"], group["note"]):            # only the groups the role can see
+            figures(group["items"], group["helps"], group["notes"])
+            if group["title"] == logic.HOME_GROUPS["month"][0] and data.get("steps"):
+                share, words = logic.step_progress(data["steps"])
+                st.progress(share, text=words)
+    if "activity" in data:
+        tasks, latest = st.columns([1, 2], gap="medium")
+    else:
+        tasks, latest = st.container(), None
+    with tasks, panel("Your tasks", "What waits for you, each a link to the page that does it."):
         if not data["tasks"]:
             st.text("Nothing waits for you.")
         menu = st.session_state.get(MENU, {})
@@ -280,6 +296,10 @@ def home_page() -> None:
                 st.page_link(menu[task["page"]], label=text, help=f"Open {logic.PAGES[task['page']][0]}")
             else:
                 st.text(text)
+    if latest is not None:
+        with latest, panel("Latest activity", "Who did what, newest first: uploads, department sheets, corrections "
+                                              "and publications, as far as your role may read them."):
+            table(data["activity"], ["when", "who", "what"], empty_text="No activity yet.")
 
 
 def quality_page() -> None:

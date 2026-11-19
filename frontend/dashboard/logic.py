@@ -685,7 +685,7 @@ def home_view(api, now: datetime | None = None) -> dict:
     if api.can("validation:read"):
         publications = api.get("/publications", limit=100)
         data["publication"] = publications[0] if publications else None
-        batches = api.get("/datasets", limit=1)
+        batches = api.get("/datasets", limit=10)                                # the newest first; ten for activity
         runs = api.get("/validation/runs", limit=100)
         data["upload"] = batches[0] if batches else None
         data["latest_run"] = None
@@ -749,105 +749,223 @@ def home_view(api, now: datetime | None = None) -> dict:
         if guard["blocked_today"]:
             tasks.append({"text": f"RAN Guard blocked {_count(guard['blocked_today'], 'file', 'files')} today.",
                           "page": "guard"})
+    corrections = api.get("/corrections", limit=30) if api.can("corrections:read") else []
+    if api.can("validation:read"):                          # an Admin and an Intern read none of these sources
+        data["activity"] = activity(batches, data.get("sheet_checks", []), publications, corrections)
     return data
+
+
+ACTIVITY_SIZE = 10
+
+
+def activity(batches: list, sheet_checks: list, publications: list, corrections: list) -> list:
+    """Latest activity on Home (DC-60): who did what and when, newest first, from what the role may read. Uploads of
+    the month's files, department sheets checked, publications, and corrections proposed and decided (an Analyst's
+    own only, as the API gives them). Nothing here is a data value: numbers, IDs, departments and usernames."""
+    events = []
+    for b in batches:
+        if b.get("loaded_at"):
+            events.append((b["loaded_at"], b["loaded_by"], f"Uploaded this month's files (upload {b['batch_id']}): "
+                                                           f"{b['row_count']:,} records"))
+    for c in sheet_checks:
+        events.append((c["checked_at"], c["checked_by"], f"Checked a {c['department']} sheet: {c['score']:.1f} "
+                                                         f"({c['grade']}), {c['rows']:,} rows"))
+    for p in publications:
+        added = p["metrics"].get("sites_added")
+        new = f", {_count(added, 'new site', 'new sites')}" if added else ""
+        events.append((p["published_at"], p["published_by"],
+                       f"Published upload {p['batch_id']} into the official data: {p['records_published']:,} "
+                       f"records{new}, {p['records_held_back']:,} kept out"))
+    for c in corrections:
+        record = f"{c['table_name']} {c['record_id']}" + (f", {c['field']}" if c.get("field") else "")
+        events.append((c["proposed_at"], c["proposed_by"], f"Proposed correction {c['request_id']} ({record})"))
+        if c.get("decided_at") and c["status"] in ("approved", "rejected"):
+            events.append((c["decided_at"], c["decided_by"],
+                           f"{c['status'].capitalize()} correction {c['request_id']} of {c['proposed_by']}"))
+    events.sort(key=lambda e: str(e[0]), reverse=True)
+    return [{"when": local_time(when), "who": neutralise(who), "what": neutralise(what)}
+            for when, who, what in events[:ACTIVITY_SIZE]]
+
+
+def home_summary(data: dict) -> tuple:
+    """Home in one or two plain sentences, for anyone (DC-60): (kind, text). The kind picks the box's colour and
+    icon; the words say the same, so colour is never alone."""
+    parts = [f"The official data holds {_count(data['sites_total'], 'site', 'sites')}"]
+    publication = data.get("publication")
+    if publication:
+        parts[0] += (f", last updated {day(publication['published_at'])} at "
+                     f"{local_time(publication['published_at'])[11:]}")
+    upload, steps = data.get("upload"), data.get("steps") or []
+    upcoming = next((s["step"] for s in steps if s["next"]), None)
+    if upload:
+        parts.append(f"This month's upload ({upload['batch_id']}) is published" if not upcoming else
+                     f"This month's upload ({upload['batch_id']}) is at the step {upcoming}")
+    waiting = len(data["tasks"])
+    parts.append("Nothing waits for you" if not waiting else f"{_count(waiting, 'thing waits', 'things wait')} for you "
+                                                             "below")
+    return ("success" if not waiting else "info"), ". ".join(parts) + "."
 
 
 def _count(n: int, one: str, many: str) -> str:
     return f"{n:,} {one if n == 1 else many}"
 
 
-# What each Home figure means and where its number comes from (DC-59: asked for by the mentor, 18 Nov)
-HOME_HELP = {
-    "Published sites": "Sites in the trusted data: checked, published and sealed. From the published sites (GET /sites).",
-    "Latest publication": "The newest publication into the trusted data. Only a publication changes the trusted "
-                          "data: an upload or a check alone never does.",
-    "Completeness after cleaning": "Share of the required fields filled in, in the records the latest publication "
-                                   "put into the trusted data.",
-    "Records held back": "Records the latest publication kept out of the trusted data: a blocking issue, or linked "
-                         "to a record that had one.",
-    "Its next step": "Where the newest upload stands in the six steps of Monthly data: upload, check, anomalies, "
-                     "correct, check again, publish.",
-    "Issues": "The newest upload has not been checked yet: run a Quick or Deep check on Monthly data.",
-    "Sites at high risk": "Sites whose risk score (its issues and anomaly findings together) is High, in the latest "
-                          "anomaly run.",
-    "Open security findings": "Unusual patterns in the audit log and network alerts that wait for an Auditor's "
-                              "review, on the Security page.",
-    "Latest integrity check": "Whether every trusted record still matches its seal at the latest check.",
-    "Files blocked today": "Files RAN Guard blocked today on the staff computers and in the browser.",
-    "Files blocked in 7 days": "Files RAN Guard blocked in the last seven days.",
-    "Department sheets today": "Department sheets checked on Check a sheet today (Bahrain time). They are scored "
-                               "and listed on Data quality; they are never stored and never change the trusted data.",
+# Home in plain words (DC-60, 19 Nov: "an employee must understand what he sees", the industry mentor). Every figure
+# has a short plain label, one visible sentence under its number (its note), and its "?" with where the number comes
+# from, for the expert (DC-59).
+HOME_GROUPS = {
+    "official": ("Official site data", "Network data that has been checked, approved and sealed: what every team can "
+                                       "rely on. It changes only when an upload is published."),
+    "month": ("This month's upload", "The month's six files from the network teams, on their way to the official "
+                                     "data in six steps."),
+    "sheets": ("Department sheets", "Sheets that departments checked against their own rules. Each gets a score; "
+                                    "the sheet itself is never stored."),
+    "risk": ("Risk and security", "Unusual changes in the data, sites at risk, and the safety of the lab itself."),
 }
+HOME_HELP = {
+    "Sites": "From the official data (GET /sites): every site published and sealed so far.",
+    "Last updated": "Only a publication changes the official data: an upload or a check alone never does "
+                    "(GET /publications).",
+    "Required fields filled": "Share of the required fields filled in, in the records the latest publication put "
+                              "into the official data.",
+    "Records kept out": "Records the latest publication kept out of the official data: a blocking problem, or linked "
+                        "to a record that had one. They wait for a correction.",
+    "Upload": "The newest upload of the month's six files (GET /datasets). Its records stay in staging, apart from "
+              "the official data, until it is published.",
+    "Next step": "Where the newest upload stands in the six steps of Monthly data: upload, check, unusual changes, "
+                 "correct, check again, publish.",
+    "Problems found": "The newest upload has not been checked yet: run a Quick or Deep check on Monthly data.",
+    "Sites at high risk": "Sites whose risk score (their problems and unusual changes together) is High, in the "
+                          "latest anomaly run.",
+    "Security alerts to review": "Unusual patterns in the tamper-evident audit log and alerts of the network sensor "
+                                 "(Suricata), waiting for an Auditor on the Security page.",
+    "Official data intact": "Whether every official record still matches its seal (hash chain) at the latest "
+                            "integrity check.",
+    "Files blocked today": "Files RAN Guard blocked today on the staff computers and in the browser (audit log).",
+    "Files blocked this week": "Files RAN Guard blocked in the last seven days.",
+    "Sheets checked today": "Department sheets checked on Check a sheet today (Bahrain time); listed with their "
+                            "scores on Data quality (GET /sheets/checks).",
+}
+LEVEL_WORDS = {"High": "Serious problems", "Medium": "Moderate problems", "Low": "Minor problems"}
 
 
 def home_rows(data: dict, can_read_risk: bool, now: datetime | None = None) -> list:
-    """The figures of Home, row by row: (caption, [(label, value)], {label: help}). Every figure says what it means
-    and where its number comes from (its "?"); a row the role cannot read is left out."""
-    helps, trusted, month, sheets, risk = dict(HOME_HELP), [("Published sites", f"{data['sites_total']:,}")], [], [], []
+    """The figures of Home, group by group: {"title", "note", "items": [(label, value[, delta])], "helps", "notes"}.
+    Every figure has a plain note under its number and a "?" with its source; a group the role cannot read is left
+    out."""
+    helps, notes = dict(HOME_HELP), {}
+    groups = {key: [] for key in HOME_GROUPS}
     publication = data.get("publication")
+    added = (publication or {}).get("metrics", {}).get("sites_added")
+    groups["official"].append(("Sites", f"{data['sites_total']:,}", f"+{added:,} new") if added else
+                              ("Sites", f"{data['sites_total']:,}"))
+    notes["Sites"] = "Network sites checked, approved and sealed."
+    if added is not None:                         # counted since DC-60; earlier publications say nothing here
+        notes["Sites"] += (f" The last update added {_count(added, 'new site', 'new sites') if added else 'no new site'}"
+                           f" and updated {publication['metrics'].get('sites_updated') or 0:,} already there.")
     if publication:
-        trusted += [("Latest publication", f"#{publication['publication_id']}"),
-                    ("Completeness after cleaning", f"{publication['metrics']['completeness_after_pct']:.2f}%"),
-                    ("Records held back", f"{publication['records_held_back']:,}")]
-        helps["Latest publication"] = (f"Published {local_time(publication['published_at'])} (Bahrain time): "
-                                       f"{publication['records_published']:,} records. " + HOME_HELP["Latest publication"])
+        groups["official"] += [("Last updated", day(publication["published_at"])),
+                               ("Required fields filled", f"{publication['metrics']['completeness_after_pct']:.2f}%"),
+                               ("Records kept out", f"{publication['records_held_back']:,}")]
+        notes["Last updated"] = (f"Publication {publication['publication_id']} at "
+                                 f"{local_time(publication['published_at'])[11:]}: "
+                                 f"{publication['records_published']:,} records added or updated.")
+        notes["Required fields filled"] = "In the official data, after the checks and corrections."
+        notes["Records kept out"] = "Not added at the last update: each has a problem to fix first."
     upload = data.get("upload")
     if upload:
-        upcoming = next((f"{n}. {s['step']}" for n, s in enumerate(data["steps"], start=1) if s["next"]), "Published")
-        month += [("Newest upload", f"#{upload['batch_id']}"), ("Its next step", upcoming)]
-        when = f" {local_time(upload['loaded_at'])} (Bahrain time)" if upload.get("loaded_at") else ""
-        helps["Newest upload"] = (f"The month's six files, uploaded{when} by {neutralise(upload['loaded_by'])}: "
-                                  f"{upload['row_count']:,} records, in staging until they are published.")
-        skipped = [s["step"] for s in data["steps"] if s["skipped"]]
+        steps = data["steps"]
+        upcoming = next(((n, s["step"]) for n, s in enumerate(steps, start=1) if s["next"]), None)
+        groups["month"] += [("Upload", f"#{upload['batch_id']}"),
+                            ("Next step", upcoming[1] if upcoming else "Done")]
+        when = f" {day(upload['loaded_at'])}" if upload.get("loaded_at") else ""
+        notes["Upload"] = f"Uploaded{when} by {neutralise(upload['loaded_by'])}: {upload['row_count']:,} records."
+        notes["Next step"] = (f"Step {upcoming[0]} of {len(steps)}." if upcoming else
+                              "Published into the official data.")
+        skipped = [s["step"] for s in steps if s["skipped"]]
         if skipped:
-            helps["Its next step"] = f"{SKIPPED}: {', '.join(skipped)}."
+            helps["Next step"] = f"{SKIPPED}: {', '.join(skipped)}."
         run = data.get("latest_run")
         if run:
             kind = "with corrections" if run.get("kind") == "corrected" else "as uploaded"
             for level in LEVELS:
-                label = f"{level} issues, run {run['run_id']}"
-                month.append((label, f"{run['by_severity'].get(level, 0):,}"))
-                helps[label] = (f"{level} issues in run {run['run_id']} ({kind}), the latest check of upload "
-                                f"{upload['batch_id']}. {SEVERITY_HELP[level]}")
+                label = LEVEL_WORDS[level]
+                groups["month"].append((label, f"{run['by_severity'].get(level, 0):,}"))
+                notes[label] = f"Severity {level}, in check {run['run_id']} ({kind})."
+                helps[label] = f"{SEVERITY_HELP[level]} From run {run['run_id']} of upload {upload['batch_id']}."
         else:
-            month.append(("Issues", "Not checked yet"))
+            groups["month"].append(("Problems found", "Not checked yet"))
+            notes["Problems found"] = "Run a check on Monthly data."
     if "sheet_checks" in data:
-        today = (now or datetime.now(timezone.utc)).astimezone(BAHRAIN).date()
+        today = (now or datetime.now(timezone.utc)).astimezone(BAHRAIN).date().isoformat()
         checks = data["sheet_checks"]
-        sheets.append(("Department sheets today",
-                       f"{sum(1 for c in checks if local_time(c['checked_at'])[:10] == today.isoformat()):,}"))
+        groups["sheets"].append(("Sheets checked today",
+                                 f"{sum(1 for c in checks if local_time(c['checked_at'])[:10] == today):,}"))
+        notes["Sheets checked today"] = "From every department, on Check a sheet."
         if checks:
             newest = checks[0]
-            sheets.append(("Latest department sheet", f"{newest['score']:.1f} ({newest['grade']})"))
-            helps["Latest department sheet"] = (
-                f"{neutralise(newest['department'])}, checked {local_time(newest['checked_at'])} (Bahrain time) by "
-                f"{neutralise(newest['checked_by'])}: {newest['rows']:,} rows, {newest['issues']:,} problems. Its own "
-                "score, not the monthly upload's; every department's sheets are on Data quality.")
+            groups["sheets"].append(("Latest sheet's score", f"{newest['score']:.1f} · {newest['grade']}"))
+            notes["Latest sheet's score"] = (f"{neutralise(newest['department'])}, "
+                                             f"{local_time(newest['checked_at'])}, by {neutralise(newest['checked_by'])}.")
+            helps["Latest sheet's score"] = (f"{newest['rows']:,} rows, {newest['issues']:,} problems. The sheet's own "
+                                             "score out of 100 (Good 90 or more, Fair 75 or more), not the monthly "
+                                             "upload's; every department's sheets are on Data quality.")
     anomaly_run = data.get("anomaly_run")
     if anomaly_run:
-        label = f"Anomaly findings, run {anomaly_run['run_id']}"
-        risk.append((label, f"{anomaly_run['anomaly_count']:,}"))
-        helps[label] = (f"What looks unusual in upload {anomaly_run['batch_id']} compared with the trusted data (a "
-                        "site gone, a value that jumped), in the latest anomaly run; reviewed on Anomalies and site "
-                        "risk.")
+        groups["risk"].append(("Unusual changes", f"{anomaly_run['anomaly_count']:,}"))
+        notes["Unusual changes"] = (f"In upload {anomaly_run['batch_id']} compared with the official data; to "
+                                    "review.")
+        helps["Unusual changes"] = (f"Anomaly run {anomaly_run['run_id']}: a site gone, a value that jumped, and "
+                                    "the like; reviewed on Anomalies and site risk.")
         if can_read_risk:
-            risk.append(("Sites at high risk", f"{anomaly_run['sites_high']:,}"))
+            groups["risk"].append(("Sites at high risk", f"{anomaly_run['sites_high']:,}"))
+            notes["Sites at high risk"] = "Several problems or unusual changes at once."
     if "security_open" in data:
-        risk.append(("Open security findings", f"{data['security_open']:,}"))
+        groups["risk"].append(("Security alerts to review", f"{data['security_open']:,}"))
+        notes["Security alerts to review"] = "Suspicious activity in the lab's log or network."
     if "integrity" in data:
         check = data["integrity"]
-        risk.append(("Latest integrity check", "None yet" if check is None else "Clean" if check["clean"]
-                     else "Not clean"))
-        if check:
-            helps["Latest integrity check"] = (f"Checked {local_time(check['checked_at'])} (Bahrain time). "
-                                               + HOME_HELP["Latest integrity check"])
+        groups["risk"].append(("Official data intact", "Not checked yet" if check is None else
+                               "Yes" if check["clean"] else "No"))
+        notes["Official data intact"] = ("No integrity check has run yet." if check is None else
+                                         f"Every record matches its seal (checked {local_time(check['checked_at'])})."
+                                         if check["clean"] else
+                                         f"A record no longer matches its seal (checked "
+                                         f"{local_time(check['checked_at'])}): see Security.")
     if "blocked_today" in data:
-        risk += [("Files blocked today", f"{data['blocked_today']:,}"),
-                 ("Files blocked in 7 days", f"{data['blocked_week']:,}")]
-    rows = (("Trusted data", trusted), ("This month", month), ("Department sheets", sheets),
-            ("Risk and security", risk))
-    return [(caption, items, {label: helps[label] for label, _ in items if label in helps})
-            for caption, items in rows if items]
+        groups["risk"] += [("Files blocked today", f"{data['blocked_today']:,}"),
+                           ("Files blocked this week", f"{data['blocked_week']:,}")]
+        notes["Files blocked today"] = "Unsafe files RAN Guard stopped on staff computers."
+        notes["Files blocked this week"] = "In the last seven days."
+    rows = []
+    for key, items in groups.items():
+        if items:
+            labels = [label for label, *_ in items]
+            rows.append({"title": HOME_GROUPS[key][0], "note": HOME_GROUPS[key][1], "items": items,
+                         "helps": {label: helps[label] for label in labels if label in helps},
+                         "notes": {label: notes[label] for label in labels if label in notes}})
+    return rows
+
+
+def day(value) -> str:
+    """A date as people say it, in Bahrain time: "18 Nov 2026" (Home, DC-60)."""
+    return datetime.strptime(local_time(value)[:10], "%Y-%m-%d").strftime("%d %b %Y").lstrip("0")
+
+
+def greeting(username: str, now: datetime | None = None) -> str:
+    """One short line under Home's title: the time of day in Bahrain, the person and the date."""
+    local = (now or datetime.now(timezone.utc)).astimezone(BAHRAIN)
+    part = "morning" if local.hour < 12 else "afternoon" if local.hour < 18 else "evening"
+    return f"Good {part}, {neutralise(username)}. {local.strftime('%A %d %B %Y').replace(' 0', ' ')}."
+
+
+def step_progress(steps: list) -> tuple:
+    """How far the newest upload is, for a progress bar: (share done, words). The words say it, not the bar alone."""
+    done = sum(1 for s in steps if s["done"] or s["skipped"])
+    upcoming = next(((n, s["step"]) for n, s in enumerate(steps, start=1) if s["next"]), None)
+    text = (f"{done} of {len(steps)} steps done: published" if not upcoming else
+            f"{done} of {len(steps)} steps done; next, step {upcoming[0]}: {upcoming[1]}")
+    return (done / len(steps) if steps else 0.0), text
 
 
 def run_label(run: dict) -> str:

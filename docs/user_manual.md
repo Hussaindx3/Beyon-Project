@@ -73,16 +73,22 @@ role on every request. An Admin manages accounts and does not work on the data (
 **Home** is the first page after you sign in. It shows the state of the lab at a glance, and only what your role
 may read:
 
-* **Figures:** published sites (everyone); the latest publication, its completeness after cleaning and the records
-  held back, the newest upload and its next step, and the issues of the latest validation run by severity
-  (Engineers, Analysts and Auditors); the latest anomaly run and its sites at high risk (the same roles); open
-  security findings and the latest integrity check, clean or not (Auditors and Admins); files RAN Guard blocked
-  today and in the last 7 days (Auditors and Admins); the department sheets checked today and the latest one's score
-  (Engineers, Analysts and Auditors).
-* **What a figure means:** hover its **?**: what it counts and where the number comes from. The issues are those of
-  the newest upload's latest check; before its first check they read *Not checked yet*. An upload, a check or a
-  sheet changes the figures at once; the trusted data changes only when an upload is published. The line under the
-  title says when the figures were read; **Refresh** reads them again.
+* **Groups:** *Official site data* (everyone): the sites in the official data, when it was last updated, the
+  required fields filled and the records kept out at the last update; *This month's upload* (Engineers, Analysts
+  and Auditors): the newest upload, its next step, a bar of the six steps, and the serious, moderate and minor
+  problems of its latest check; *Department sheets* (the same roles): the sheets checked today and the latest one's
+  score; *Risk and security*: unusual changes and sites at high risk (the same roles), security alerts to review,
+  whether the official data is intact, and the files RAN Guard blocked today and this week (Auditors and Admins).
+* **Every number says what it is:** a sentence under it in plain words, and its **?** says where it comes from.
+  Before the newest upload's first check, its problems read *Not checked yet*. *Sites* shows how many new sites the
+  last update added (*+3 new*); a site already in the official data is updated and not counted again.
+* **In short:** the sentence on top says how many sites the official data holds, when it was last updated, where
+  this month's upload stands and how many things wait for you. An upload, a check or a sheet changes the figures at
+  once; the official data changes only when an upload is published. **Refresh**, on the right of the title, reads
+  every figure again.
+* **Latest activity** (Engineers, Analysts and Auditors): the ten newest things done in the lab that your role may
+  read: who uploaded the month's files, checked a department sheet, published, or proposed, approved or rejected a
+  correction, and when.
 * **Your tasks:** one sentence per thing that waits for you, each a link to the page that does it:
   * the next step of the newest upload, if your role does that step (Monthly data);
   * RAN Engineers: corrections proposed by someone else that wait for your approval; your own never appear
