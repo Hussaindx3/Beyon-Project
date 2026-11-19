@@ -32,7 +32,7 @@ def test_three_new_sites_are_added_to_a_copy_and_the_month_is_untouched(tmp_path
         assert all(row[f] for f in ("site_name", "region", "latitude", "longitude", "site_type", "status",
                                     "num_sectors", "last_updated"))
         assert 25.5 < float(row["latitude"]) < 26.4 and 50.3 < float(row["longitude"]) < 50.9
-        assert row["num_sectors"] == "0" and row["status"] == "Planned"
+        assert row["num_sectors"] == "1" and row["status"] == "Planned"          # the official data takes 1 to 4
     assert sorted(p.name for p in (tmp_path / "copy").iterdir()) == sorted(f"{t}.csv" for t in TABLES)
 
 

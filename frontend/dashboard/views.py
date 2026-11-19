@@ -897,7 +897,7 @@ def workflow_page() -> None:
     if api().can("datasets:upload"):
         upload_panel()
     try:
-        batches = api().get("/datasets", limit=50)
+        batches = logic.monthly(api().get("/datasets", limit=50))     # sheets of new sites are on Add sites
     except ApiError as error:
         return handle(error)
     if not batches:
@@ -1352,6 +1352,74 @@ def sheet_page() -> None:
     saved = st.session_state.get("sheet_check")
     if saved and saved[0] == upload.file_id:                # never the result of another file
         sheet_result(saved[1])
+
+
+def site_sheet_page() -> None:
+    header("Add sites", "New sites from one sheet. Its sites are checked at once against the rules; another "
+                        "engineer then approves, and only the new, correct sites join the official data. Every row "
+                        "that is kept out says why.")
+    me, can_upload, can_decide = (api().me.get("username", ""), api().can("datasets:upload"),
+                                  api().can("site_sheets:decide"))
+    if can_upload:
+        with panel("Upload a sheet of new sites", "One Excel (.xlsx) or CSV file, at most 20 MB. Its first row must "
+                                                  "be the site columns, in this order: "
+                                                  f"{', '.join(logic.SITE_COLUMNS)}."):
+            upload = st.file_uploader("Sheet of new sites", type=["xlsx", "csv"], key="site-sheet-file",
+                                      help="Only its type is sent with it, never its name. A site already in the "
+                                           "official data is not changed here: changes come with the monthly "
+                                           "upload.")
+            st.download_button("Empty sheet with the columns", ",".join(logic.SITE_COLUMNS) + "\r\n",
+                               file_name="new_sites.csv", mime="text/csv", icon=":material/download:",
+                               help="A CSV file with the site columns only: fill one row per new site.")
+            if upload is not None and st.button("Check and upload", type="primary", icon=":material/upload_file:"):
+                try:
+                    with st.spinner("Checking the sites…"):
+                        sheet = api().post_file("/site-sheets", logic.upload_name(upload.name), upload.getvalue())
+                except ApiError as error:
+                    return handle(error)
+                st.session_state["site-sheet"] = sheet["sheet_id"]
+    try:
+        with st.spinner("Loading the sheets…"):
+            data = logic.site_sheets_view(api(), st.session_state.get("site-sheet"))
+    except ApiError as error:
+        return handle(error)
+    if not data["sheets"]:
+        empty("No sheet of new sites yet." + (" Upload one above." if can_upload else ""))
+        return
+    labels = {s["sheet_id"]: logic.sheet_label(s) for s in data["sheets"]}
+    chosen = st.selectbox("Sheet", list(labels), format_func=labels.get, key="site-sheet-choice",
+                          index=list(labels).index(data["sheet"]["sheet_id"]), help="The newest sheet is first.")
+    sheet = data["sheet"] if chosen == data["sheet"]["sheet_id"] else api().get(f"/site-sheets/{chosen}")
+    kind, text = logic.sheet_state(sheet, me, can_decide)
+    {"success": st.success, "error": st.error, "warning": st.warning}.get(kind, st.info)(
+        text, icon={"success": ":material/check_circle:", "error": ":material/block:",
+                    "warning": ":material/warning:"}.get(kind, ":material/info:"))
+    figures([("Sites in the sheet", f"{sheet['rows']:,}"),
+             ("Added" if sheet["status"] == "Added" else "To add", f"{sheet['to_add']:,}"),
+             ("Kept out", f"{sheet['kept_out']:,}")],
+            notes={"Sites in the sheet": f"Uploaded by {logic.neutralise(sheet['uploaded_by'])}.",
+                   "To add": "New and correct: they join the official data when approved.",
+                   "Added": "They are in the official data now, sealed.",
+                   "Kept out": "Already official, a probable duplicate, or a problem to fix: see each row."})
+    if sheet["status"] == "Waits for approval" and can_decide and sheet["uploaded_by"] != me:
+        with st.container(horizontal=True, gap="small"):
+            if st.button("Approve and add the new sites", type="primary", icon=":material/done_all:"):
+                return decide_sheet(sheet["sheet_id"], "approve", {})
+            note = st.text_input("Why it is refused (optional)", max_chars=500, key="site-sheet-note")
+            if st.button("Refuse", icon=":material/block:"):
+                return decide_sheet(sheet["sheet_id"], "reject", {"note": note or None})
+    with panel("Row by row", "Each site of the sheet: to add (or added), or kept out and why."):
+        table(sheet["items"], logic.SHEET_COLUMNS, empty_text="No site in this sheet.")
+
+
+def decide_sheet(sheet_id: int, action: str, body: dict) -> None:
+    try:
+        with st.spinner("Adding the sites…" if action == "approve" else "Refusing the sheet…"):
+            api().post(f"/site-sheets/{sheet_id}/{action}", body)
+    except ApiError as error:
+        return handle(error)
+    st.session_state["site-sheet"] = sheet_id
+    st.rerun()
 
 
 def file_page() -> None:

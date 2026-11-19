@@ -37,7 +37,7 @@ from app.field_crypto import encrypt_row
 from app.integrity import seal_publication
 from app.params import Id, MAX_ID, MAX_OFFSET
 from app.responses import FORBIDDEN, INVALID, NOT_FOUND, UNAUTHORIZED, UNAVAILABLE, ErrorMessage
-from app.schema import RAN_COLUMNS, core_tables, publication, publication_holdback, validation_run
+from app.schema import RAN_COLUMNS, core_tables, load_batch, publication, publication_holdback, validation_run
 from app.validation import approved_corrections, read_batch
 from quality.corrections import apply_corrections
 from quality.engine import PRIMARY_KEY, CatalogueError, load_catalogue, validate
@@ -143,6 +143,21 @@ def publish(body: PublishRequest, current: AuthContext = Depends(require("core:p
             conn: Connection = Depends(get_connection)) -> PublicationOut:
     """Publish a reviewed corrected run into core. Blocked records are held back and listed."""
     run = conn.execute(select(validation_run).where(validation_run.c.run_id == body.run_id)).mappings().first()
+    if run is not None and conn.execute(select(load_batch.c.source).where(
+            load_batch.c.batch_id == run["batch_id"])).scalar_one_or_none() == SITE_SHEET:
+        raise _refuse("site_sheet", "A site sheet is added through its approval by another engineer "
+                                    "(POST /site-sheets/{id}/approve)", body.run_id, current)
+    return _out(_get(conn, publish_run(conn, body.run_id, current)))
+
+
+SITE_SHEET = "site-sheet"                    # load_batch.source of a site sheet (app/site_sheets.py, DC-61)
+
+
+def publish_run(conn: Connection, run_id: int, current: AuthContext, extra: dict | None = None) -> int:
+    """Publish one corrected run into core and return the publication's ID; `extra` holds more reasons to hold
+    records back (a site sheet adds new sites only)."""
+    body = PublishRequest(run_id=run_id)
+    run = conn.execute(select(validation_run).where(validation_run.c.run_id == body.run_id)).mappings().first()
     if run is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Validation run not found")
     if run["kind"] != "corrected":
@@ -173,7 +188,7 @@ def publish(body: PublishRequest, current: AuthContext = Depends(require("core:p
     blocking = {rule.id for rule in catalogue.rules if rule.enabled and rule.blocks_publication}
     existing = {name: set(conn.execute(select(core_tables[name].c[PRIMARY_KEY[name]])).scalars())
                 for name in ("controllers", "sites", "sectors")}
-    plan = plan_publication(corrected, issues, blocking, existing)
+    plan = plan_publication(corrected, issues, blocking, existing, extra)
 
     raw_issues = validate(raw, catalogue, run["as_of"])
     remaining = validate(published_tables(plan), catalogue, run["as_of"])
@@ -216,7 +231,7 @@ def publish(body: PublishRequest, current: AuthContext = Depends(require("core:p
     security_log.info("publication id=%s run=%s batch=%s published=%s held_back=%s sealed=%s username=%s "
                       "catalogue=%s", publication_id, body.run_id, run["batch_id"], published_count,
                       len(plan.held_back), sealed, current.username, catalogue.sha256[:12])
-    return _out(_get(conn, publication_id))
+    return publication_id
 
 
 @router.get("", response_model=list[PublicationOut])

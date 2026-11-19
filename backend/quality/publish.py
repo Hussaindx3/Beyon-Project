@@ -138,15 +138,18 @@ class Plan:
         return dict(sorted(found.items()))
 
 
-def plan_publication(tables: dict, issues: list, blocking_rules: set, existing: dict | None = None) -> Plan:
+def plan_publication(tables: dict, issues: list, blocking_rules: set, existing: dict | None = None,
+                     extra: dict | None = None) -> Plan:
     """Decide, record by record, what is published and what is held back (and why).
 
     tables:   the corrected batch (rows as dictionaries of text values)
     issues:   validation issues of exactly that data
     existing: IDs already in core per table (parents published earlier still count)
+    extra:    more reasons to hold a record back, by (table, record ID): a site sheet adds new sites only
+              (DC-61: "in-official-data", "same-site:<ID>")
     """
     existing = existing or {}
-    blocked = {}
+    blocked = {key: list(codes) for key, codes in (extra or {}).items()}
     for issue in issues:
         if issue.rule_id in blocking_rules:
             blocked.setdefault((issue.table, issue.record_id), []).append(issue.rule_id)

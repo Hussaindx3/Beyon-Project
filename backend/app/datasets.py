@@ -32,6 +32,7 @@ security_log = logging.getLogger("ran_security")
 UPLOAD_PATH = "/datasets/upload"
 SHEET_CHECK_PATH = "/sheets/check"
 FILE_SCAN_PATH = "/files/scan"
+SITE_SHEET_PATH = "/site-sheets"                # one sheet of new sites (app/site_sheets.py, DC-61)
 TOO_LARGE = {413: {"model": ErrorMessage, "description": "Upload larger than the allowed size"}}
 
 
@@ -56,9 +57,10 @@ class UploadSizeLimit:
 
     @staticmethod
     def limit_mb(path: str) -> int | None:
-        """The largest request (in MB) a path accepts: the six RAN files, or one sheet or one file to check
-        (20 MB of file plus the multipart framing)."""
-        return {UPLOAD_PATH: settings.upload_max_mb, SHEET_CHECK_PATH: 21, FILE_SCAN_PATH: 21}.get(path)
+        """The largest request (in MB) a path accepts: the six RAN files, or one sheet, one file to check or one
+        sheet of new sites (20 MB of file plus the multipart framing)."""
+        return {UPLOAD_PATH: settings.upload_max_mb, SHEET_CHECK_PATH: 21, FILE_SCAN_PATH: 21,
+                SITE_SHEET_PATH: 21}.get(path)
 
     async def __call__(self, scope, receive, send):
         limit_mb = self.limit_mb(scope["path"]) if scope["type"] == "http" else None

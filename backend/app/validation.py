@@ -37,6 +37,8 @@ from app.permissions import ANALYST
 from app.schema import (RAN_COLUMNS, core_tables, correction_request, load_batch, staging_tables, validation_issue,
                         validation_run)
 from quality.corrections import apply_corrections
+
+apply_corrections_to = apply_corrections        # create_run's parameter has the same name
 from quality.publish import plan_publication
 from quality.engine import PRIMARY_KEY, CatalogueError, load_catalogue, validate
 from quality.score import by_region, clean_pct, run_score
@@ -269,23 +271,31 @@ def start_run(body: RunRequest, current: AuthContext = Depends(require("validati
     """Check one uploaded batch with every enabled rule and store the issues."""
     if conn.execute(select(load_batch.c.batch_id).where(load_batch.c.batch_id == body.batch_id)).first() is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Dataset not found")
+    run_id = create_run(conn, body.batch_id, current.username, body.apply_corrections)
+    conn.commit()
+    return _summary(conn, _get_run(conn, run_id))
+
+
+def create_run(conn: Connection, batch_id: int, username: str, apply_corrections: bool | str = False) -> int:
+    """Check a batch with every enabled rule and store the run and its issues; the caller commits. Also used when
+    a site sheet is uploaded (app/site_sheets.py, DC-61)."""
     try:
         catalogue = load_catalogue()
     except CatalogueError:
         logger.exception("Rule catalogue could not be loaded")          # details in the server log only
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Rule catalogue unavailable")
 
-    tables, applied, corrected = read_batch(conn, body.batch_id), 0, False
-    if body.apply_corrections:                       # true, or "if_any": an Analyst sees only their own requests
-        approved = approved_corrections(conn, body.batch_id)
-        corrected = body.apply_corrections is True or bool(approved)
+    tables, applied, corrected = read_batch(conn, batch_id), 0, False
+    if apply_corrections:                            # true, or "if_any": an Analyst sees only their own requests
+        approved = approved_corrections(conn, batch_id)
+        corrected = apply_corrections is True or bool(approved)
         if corrected:
-            tables, applied = apply_corrections(tables, approved)
+            tables, applied = apply_corrections_to(tables, approved)
     as_of = datetime.now(timezone.utc).date()
     issues = validate(tables, catalogue, as_of)
 
     run_id = conn.execute(insert(validation_run).values(
-        batch_id=body.batch_id, started_by=current.username, as_of=as_of,
+        batch_id=batch_id, started_by=username, as_of=as_of,
         catalogue_version=catalogue.version, catalogue_sha256=catalogue.sha256, issue_count=len(issues),
         kind="corrected" if corrected else "raw", corrections_applied=applied,
     ).returning(validation_run.c.run_id)).scalar_one()
@@ -295,11 +305,10 @@ def start_run(body: RunRequest, current: AuthContext = Depends(require("validati
             "severity": i.severity, "table_name": i.table, "record_id": i.record_id, "field": i.field,
             "message": i.message, "action": i.action, "related_id": i.related_id,
         } for i in issues])
-    conn.commit()
     security_log.info("validation_run run=%s batch=%s kind=%s corrections=%s username=%s issues=%s catalogue=%s",
-                      run_id, body.batch_id, "corrected" if corrected else "raw", applied,
-                      current.username, len(issues), catalogue.sha256[:12])
-    return _summary(conn, _get_run(conn, run_id))
+                      run_id, batch_id, "corrected" if corrected else "raw", applied,
+                      username, len(issues), catalogue.sha256[:12])
+    return run_id
 
 
 @router.get("/runs", response_model=list[RunSummary])

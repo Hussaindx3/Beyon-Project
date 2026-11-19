@@ -61,7 +61,7 @@ def test_a_correction_by_another_engineer_is_a_task_and_ones_own_is_not(client, 
     assert sum(view["latest_run"]["by_severity"].values()) == lab["run"]["issue_count"]
     assert f"Upload {lab['batch_id']} is at step 3, Anomalies: Compare the upload with the trusted data." in texts(view)
     assert view["publication"] is None and "security_open" not in view and "blocked_today" not in view
-    assert len(paths) <= 10
+    assert len(paths) <= 11                                       # DC-61: the sheets of new sites
 
     decide(client, lab, "eng1", theirs.json()["request_id"])
     view, _ = home_of(db, "eng1")
@@ -86,7 +86,7 @@ def test_a_data_analyst_sees_their_own_pending_and_rejected_corrections(client, 
     assert "1 correction of yours waits for an engineer's approval." in texts(view)
     assert "1 correction of yours was rejected: read the engineer's note." in texts(view)
     assert {t["page"] for t in view["tasks"]} == {"workflow"}
-    assert len(paths) <= 10
+    assert len(paths) <= 11                                       # DC-61: the sheets of new sites
 
 
 def test_an_auditor_reviews_findings_but_never_one_about_themselves(client, db, lab):
@@ -103,7 +103,7 @@ def test_an_auditor_reviews_findings_but_never_one_about_themselves(client, db, 
     assert view["upload"]["batch_id"] == lab["batch_id"] and view["latest_run"] is not None
     assert "to_approve" not in view and "my_pending" not in view                # reads corrections, decides none
     assert not any(t["page"] == "workflow" for t in view["tasks"])              # an auditor does no workflow step
-    assert len(paths) <= 14                     # DC-59: the department sheets; DC-60: corrections for the activity
+    assert len(paths) <= 15         # DC-59 department sheets; DC-60 corrections for the activity; DC-61 site sheets
 
 
 def test_every_role_sees_the_same_step_though_an_analyst_reads_only_their_own_corrections(client, db, lab):
@@ -276,7 +276,8 @@ class HomeApi:
                                          "corrections_applied": 0}],
                    "/validation/runs/9": {"run_id": 9, "by_severity": {"High": 1, "Low": 2}},
                    "/corrections": corrections, "/anomalies/runs": [], "/anomalies": {"total": 0, "items": []},
-                   "/corrections/counts": {"pending": 2, "approved": 0, "rejected": 0}, "/sheets/checks": []}
+                   "/corrections/counts": {"pending": 2, "approved": 0, "rejected": 0}, "/sheets/checks": [],
+                   "/site-sheets": []}
         assert self.can("validation:read") or path == "/sites", f"{path} would be refused"
         return answers[path]
 

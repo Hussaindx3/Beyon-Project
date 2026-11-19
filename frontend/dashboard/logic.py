@@ -40,6 +40,7 @@ PAGES = {
     "anomalies": ("Anomalies and site risk", "anomalies:read"),
     "security": ("Security", "dashboard:security"),
     "sheets": ("Check a sheet", "datasets:upload"),
+    "sitesheets": ("Add sites", "site_sheets:read"),
     "files": ("Check a file", "files:scan"),
     "guard": ("Blocked files", "audit:read"),
     "audit": ("Audit log", "audit:read"),
@@ -681,11 +682,13 @@ def home_view(api, now: datetime | None = None) -> dict:
     me = api.me.get("username", "")
     data = {"sites_total": api.get("/sites", limit=1)["total"], "tasks": []}
     tasks = data["tasks"]
+    site_sheets = api.get("/site-sheets", limit=10) if api.can("site_sheets:read") else []      # DC-61
     anomaly_runs = api.get("/anomalies/runs", limit=100) if api.can("anomalies:read") else []
     if api.can("validation:read"):
         publications = api.get("/publications", limit=100)
         data["publication"] = publications[0] if publications else None
-        batches = api.get("/datasets", limit=10)                                # the newest first; ten for activity
+        everything = api.get("/datasets", limit=20)                    # the newest first; also for the activity
+        batches = monthly(everything)                                 # a sheet of new sites is not the month (DC-61)
         runs = api.get("/validation/runs", limit=100)
         data["upload"] = batches[0] if batches else None
         data["latest_run"] = None
@@ -750,15 +753,29 @@ def home_view(api, now: datetime | None = None) -> dict:
             tasks.append({"text": f"RAN Guard blocked {_count(guard['blocked_today'], 'file', 'files')} today.",
                           "page": "guard"})
     corrections = api.get("/corrections", limit=30) if api.can("corrections:read") else []
-    if api.can("validation:read"):                          # an Admin and an Intern read none of these sources
-        data["activity"] = activity(batches, data.get("sheet_checks", []), publications, corrections)
+    if api.can("site_sheets:decide"):                       # another person's sheet of new sites (DC-61)
+        for sheet in site_sheets:
+            if sheet["status"] == "Waits for approval" and sheet["uploaded_by"] != me:
+                tasks.append({"text": f"Site sheet {sheet['sheet_id']} of {sheet['uploaded_by']} waits for your "
+                                      f"approval: {_count(sheet['to_add'], 'new site', 'new sites')} to add.",
+                              "page": "sitesheets"})
+    if api.can("validation:read"):
+        data["activity"] = activity(batches, data.get("sheet_checks", []), publications, corrections, site_sheets)
+    elif site_sheets:                                       # the Admin: the sheets only (DC-61)
+        data["activity"] = activity([], [], [], [], site_sheets)
     return data
 
 
 ACTIVITY_SIZE = 10
 
 
-def activity(batches: list, sheet_checks: list, publications: list, corrections: list) -> list:
+def monthly(batches: list) -> list:
+    """The month's uploads only: a sheet of new sites (source "site-sheet", DC-61) is not one."""
+    return [b for b in batches if b.get("source") != "site-sheet"]
+
+
+def activity(batches: list, sheet_checks: list, publications: list, corrections: list,
+             site_sheets: list = ()) -> list:
     """Latest activity on Home (DC-60): who did what and when, newest first, from what the role may read. Uploads of
     the month's files, department sheets checked, publications, and corrections proposed and decided (an Analyst's
     own only, as the API gives them). Nothing here is a data value: numbers, IDs, departments and usernames."""
@@ -770,7 +787,21 @@ def activity(batches: list, sheet_checks: list, publications: list, corrections:
     for c in sheet_checks:
         events.append((c["checked_at"], c["checked_by"], f"Checked a {c['department']} sheet: {c['score']:.1f} "
                                                          f"({c['grade']}), {c['rows']:,} rows"))
+    sheets = {s["sheet_id"]: s for s in site_sheets}
+    for s in site_sheets:
+        events.append((s["uploaded_at"], s["uploaded_by"],
+                       f"Uploaded site sheet {s['sheet_id']}: {_count(s['rows'], 'site', 'sites')}, "
+                       f"{s['to_add']:,} new to add"))
+        if s["status"] == "Refused":
+            events.append((s["decided_at"], s["decided_by"], f"Refused site sheet {s['sheet_id']} of "
+                                                             f"{s['uploaded_by']}"))
+        if s["status"] == "Added":
+            events.append((s["decided_at"], s["decided_by"],
+                           f"Approved site sheet {s['sheet_id']} of {s['uploaded_by']}: "
+                           f"{_count(s['to_add'], 'new site', 'new sites')} added"))
     for p in publications:
+        if p["batch_id"] in sheets:                         # said above, from the sheet itself
+            continue
         added = p["metrics"].get("sites_added")
         new = f", {_count(added, 'new site', 'new sites')}" if added else ""
         events.append((p["published_at"], p["published_by"],
@@ -785,6 +816,46 @@ def activity(batches: list, sheet_checks: list, publications: list, corrections:
     events.sort(key=lambda e: str(e[0]), reverse=True)
     return [{"when": local_time(when), "who": neutralise(who), "what": neutralise(what)}
             for when, who, what in events[:ACTIVITY_SIZE]]
+
+
+SHEET_COLUMNS = ["row", "site_id", "site_name", "region", "outcome", "reason", "warnings"]
+SITE_COLUMNS = ("site_id", "site_name", "region", "latitude", "longitude", "site_type", "status", "num_sectors",
+                "on_air_date", "last_updated", "access_info", "landlord_name", "landlord_phone")  # data dictionary
+
+
+def site_sheets_view(api, sheet_id: int | None = None) -> dict:
+    """The Add sites page (DC-61): the latest sheets, and one sheet row by row."""
+    sheets = api.get("/site-sheets", limit=20)
+    chosen = sheet_id if sheet_id in {s["sheet_id"] for s in sheets} else (sheets[0]["sheet_id"] if sheets else None)
+    return {"sheets": sheets, "sheet": api.get(f"/site-sheets/{chosen}") if chosen else None}
+
+
+def sheet_label(sheet: dict) -> str:
+    return (f"Sheet {sheet['sheet_id']}: {_count(sheet['rows'], 'site', 'sites')}, {sheet['to_add']:,} to add, by "
+            f"{neutralise(sheet['uploaded_by'])}, {local_time(sheet['uploaded_at'])} ({sheet['status'].lower()})")
+
+
+def sheet_state(sheet: dict, me: str, can_decide: bool) -> tuple:
+    """What the sheet waits for and who may do it, in one sentence: (kind, text). The words say it all."""
+    adds = _count(sheet["to_add"], "new site", "new sites")
+    kept = f" {_count(sheet['kept_out'], 'row is', 'rows are')} kept out: the reason is on each row." \
+        if sheet["kept_out"] else ""
+    if sheet["status"] == "Added":
+        return "success", (f"Added: {adds} joined the official data (publication {sheet['publication_id']}), "
+                           f"approved by {neutralise(sheet['decided_by'])} on {local_time(sheet['decided_at'])}."
+                           + kept)
+    if sheet["status"] == "Refused":
+        why = f" Why: {neutralise(sheet['note'])}" if sheet.get("note") else ""
+        return "error", (f"Refused by {neutralise(sheet['decided_by'])} on {local_time(sheet['decided_at'])}: "
+                         f"nothing was added.{why}")
+    if sheet["status"] == "Nothing to add":
+        return "warning", "Nothing to add: every row is kept out, and the reason is on each row."
+    if sheet["uploaded_by"] == me:
+        return "info", (f"Waits for another engineer's approval: {adds} to add.{kept} You uploaded it, so someone "
+                        "else approves it.")
+    if can_decide:
+        return "info", f"Waits for your approval: approving adds {adds} to the official data.{kept}"
+    return "info", f"Waits for an engineer's approval: {adds} to add.{kept}"
 
 
 def home_summary(data: dict) -> tuple:
