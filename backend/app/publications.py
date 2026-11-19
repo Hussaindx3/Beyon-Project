@@ -74,6 +74,8 @@ class Metrics(BaseModel):
     issues_after_corrections: int       # EM-03: issues left after the approved corrections
     issues_in_published_data: int       # only non-blocking warnings can remain here
     resolution_rate_pct: float          # EM-03: share of the raw issues resolved by corrections
+    sites_added: int | None = None      # sites new to the trusted data (DC-60); None for publications before it
+    sites_updated: int | None = None    # sites already in the trusted data, written again
 
 
 class PublicationOut(BaseModel):
@@ -185,6 +187,9 @@ def publish(body: PublishRequest, current: AuthContext = Depends(require("core:p
         issues_in_published_data=len(remaining),
         resolution_rate_pct=round(100 * (len(raw_issues) - len(issues)) / len(raw_issues), 2) if raw_issues else 0.0)
     published_count = sum(len(rows) for rows in plan.rows.values())
+    published_sites = {row["site_id"] for row in plan.rows.get("sites", [])}
+    metrics.sites_added = len(published_sites - existing["sites"])            # Home: "+3 new in #6" (DC-60)
+    metrics.sites_updated = len(published_sites & existing["sites"])
 
     try:
         publication_id = conn.execute(insert(publication).values(
