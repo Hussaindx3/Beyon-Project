@@ -26,6 +26,10 @@ PERMISSIONS: dict[str, frozenset] = {
     "corrections:read":      frozenset({ENGINEER, ANALYST, AUDITOR}),  # Analyst: own requests only
     "corrections:approve":   frozenset({ENGINEER}),                    # never own request (SoD-1)
     "core:publish":          frozenset({ENGINEER}),                    # move reviewed data into core
+    # Sheets of new sites (DC-61): an engineer, or the manager (Admin) when no engineer can, decides another
+    # person's sheet; never one's own, and the Admin never one from an account made in the last 7 days
+    "site_sheets:read":      frozenset({ADMIN, ENGINEER, ANALYST, AUDITOR}),
+    "site_sheets:decide":    frozenset({ADMIN, ENGINEER}),
     # Integrity, audit and security monitoring
     "integrity:verify":      frozenset({ADMIN, AUDITOR}),
     "integrity:read_alerts": frozenset({ADMIN, AUDITOR}),

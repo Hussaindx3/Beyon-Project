@@ -326,6 +326,19 @@ publication = Table(
     schema=APP,
 )
 
+# A site sheet (DC-61) refused by another engineer. Approval is its publication; a sheet with neither waits.
+# Insert-only for the API: a decision is never changed (migration 0015).
+site_sheet_decision = Table(
+    "site_sheet_decision", metadata,
+    Column("batch_id", BigInteger, ForeignKey(f"{STAGING}.load_batch.batch_id"), primary_key=True),
+    Column("decision", String(10), nullable=False),
+    Column("decided_by", Text, nullable=False),
+    Column("decided_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
+    Column("note", Text, nullable=True),
+    CheckConstraint("decision IN ('rejected')", name="ck_site_sheet_decision"),
+    schema=APP,
+)
+
 publication_holdback = Table(
     "publication_holdback", metadata,
     Column("holdback_id", BigId, Identity(), primary_key=True),

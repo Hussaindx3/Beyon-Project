@@ -330,6 +330,23 @@ engineer or analyst can propose a correction.
 | Any other file on its own: a PDF, a Word or PowerPoint file, a text file, a program | **Check this file for safety**: the same checks and verdict as *Check a file* (section 5a); only its type is sent, never its name, and it is not stored |
 | Other files together with CSV or Excel files | Listed with the reason; nothing is sent. Choose such a file on its own to check it for safety |
 
+## 9a. Add sites from one sheet (RAN Engineers and Data Analysts; the Admin decides as the manager; Auditors read)
+
+New sites can come in one file instead of the month's six (**Add sites**, menu *Data*):
+
+1. **Empty sheet with the columns** gives a CSV file with the site columns; fill one row per new site (Excel or
+   CSV, at most 20 MB). Only the file's type is sent, never its name.
+2. **Check and upload**: every rule checks the sites at once. Each row says **To add** or **Kept out**, and
+   why: already in the official data (a sheet adds new sites only; changes come with the monthly upload),
+   probably the same site as an official one, or the rule it breaks.
+3. **Another engineer** opens the sheet and chooses **Approve and add the new sites** (the new sites join the
+   official data and are sealed; *Sites* on Home rises, with *+N new*) or **Refuse** with a note. Nobody
+   approves or refuses their own sheet; Home shows the other engineers the sheet that waits for them. When no
+   engineer can, the **Admin** (the manager) decides it, except for a sheet from an account made in the last
+   7 days; every Admin decision is a high-risk event the Auditor sees.
+
+A new site has no sectors, cells or equipment yet: they come with the monthly upload, and the row says so.
+
 ## 10. RAN Guard on your computer
 
 RAN Guard checks a file **before it opens**: what it really is, macros, risky content, what a ZIP holds, the

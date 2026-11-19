@@ -15,7 +15,8 @@ from pathlib import Path
 TABLES = ("controllers", "sites", "sectors", "cells", "equipment", "transmission")
 
 # Three invented sites: IDs in the naming convention (VR-08), inside Bahrain (VR-02), far apart (VR-07),
-# Planned with no sector yet (num_sectors 0, so VR-05 agrees), every required field filled (VR-01).
+# Planned with one sector to come (num_sectors 1: the official data takes 1 to 4; VR-05 only warns until its
+# sector is linked), every required field filled (VR-01).
 NEW_SITES = [
     {"site_id": "BH-CAP-8901", "site_name": "Demo New Site 8901", "region": "Capital",
      "latitude": "26.2110", "longitude": "50.5860"},
@@ -24,7 +25,7 @@ NEW_SITES = [
     {"site_id": "BH-SOU-8903", "site_name": "Demo New Site 8903", "region": "Southern",
      "latitude": "26.0350", "longitude": "50.5480"},
 ]
-COMMON = {"site_type": "Macro", "status": "Planned", "num_sectors": "0", "on_air_date": "",
+COMMON = {"site_type": "Macro", "status": "Planned", "num_sectors": "1", "on_air_date": "",
           "last_updated": date.today().isoformat(), "access_info": "Key at the gate office",
           "landlord_name": "Demo landlord", "landlord_phone": "+973 0412 7781"}
 
