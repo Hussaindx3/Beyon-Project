@@ -280,7 +280,7 @@ def home_page() -> None:
         with panel(group["title"], group["note"]):            # only the groups the role can see
             figures(group["items"], group["helps"], group["notes"])
             if group["title"] == logic.HOME_GROUPS["month"][0] and data.get("steps"):
-                share, words = logic.step_progress(data["steps"])
+                share, words = logic.step_progress(data["steps"], logic.upload_end(data))
                 st.progress(share, text=words)
     if "activity" in data:
         tasks, latest = st.columns([1, 2], gap="medium")

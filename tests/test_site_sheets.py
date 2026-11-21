@@ -190,7 +190,7 @@ def test_home_gives_the_other_engineer_the_approval_and_everyone_the_activity(cl
     assert task in other["tasks"]
     mine = logic.home_view(signed_in(db, "eng1"))
     assert task not in mine["tasks"] and not any("Site sheet" in t["text"] for t in mine["tasks"])
-    assert mine["upload"]["batch_id"] == lab["batch_id"]           # the month's upload, not the sheet (DC-61)
+    assert mine["upload"]["batch_id"] == sheet["sheet_id"] and mine["month"] == lab["batch_id"]   # DC-62
     assert any(e["what"] == f"Uploaded site sheet {sheet['sheet_id']}: 1 site, 1 new to add" for e in mine["activity"])
     client.post(f"/site-sheets/{sheet['sheet_id']}/approve", headers=lab["tokens"]["eng2"])
     after = logic.home_view(signed_in(db, "eng1"))
@@ -198,6 +198,79 @@ def test_home_gives_the_other_engineer_the_approval_and_everyone_the_activity(cl
                for e in after["activity"])
     sites = next(g for g in logic.home_rows(after, True) if g["title"] == "Official site data")["items"][0]
     assert sites == ("Sites", f"{official['total'] + 1:,}", "+1 new")          # Home's "Sites" goes up
+
+
+def latest(view: dict) -> tuple:
+    """Home's "Latest upload" group: {label: value} and {label: note}."""
+    from dashboard import logic
+    group = next(g for g in logic.home_rows(view, True) if g["title"] == "Latest upload")
+    return {label: value for label, value, *_ in group["items"]}, group["notes"]
+
+
+def test_home_shows_a_sheet_of_new_sites_as_the_latest_upload_until_the_next_one(client, db, lab, official, dataset):
+    """DC-62 (21 Nov): one file of new sites changes Home's upload number, as the month's six files do; the month's
+    own tasks stay. TC-70."""
+    from dashboard import logic
+    from tests.test_corrections import NAMES
+    from tests.test_dashboard import signed_in
+    eng1, eng2 = lab["tokens"]["eng1"], lab["tokens"]["eng2"]
+    files = [("files", (f"{n}.csv", (dataset / f"{n}.csv").read_bytes(), "text/csv")) for n in NAMES]
+    month = client.post("/datasets/upload", files=files, headers=eng1).json()["batch_id"]   # not checked yet
+    sheet = upload(client, eng1, as_csv([site("BH-MUH-8905", "Demo New Site 8905", "26.2550", "50.6200", "Muharraq"),
+                                         site("BH-CAP-8906", "Demo New Site 8906", "26.2300", "50.5700"),
+                                         site(official["first"]["site_id"], official["first"]["site_name"])])).json()
+    assert sheet["sheet_id"] == month + 1                     # one numbering for every upload, whatever its kind
+
+    view = logic.home_view(signed_in(db, "eng2"))
+    shown, notes = latest(view)
+    assert shown == {"Upload": f"#{sheet['sheet_id']}", "Next step": "Approval", "New sites": "2", "Rows kept out": "1"}
+    assert notes["Upload"].startswith("A sheet of new sites, uploaded ") and notes["Upload"].endswith(
+        "by eng1: 3 records.")
+    assert notes["Next step"] == "Step 2 of 2: a second engineer approves it on Add sites."
+    assert notes["New sites"] == "Added once a second engineer approves the sheet."
+    assert notes["Rows kept out"] == "Each with its reason, on Add sites."
+    assert "Serious problems" not in shown and "Problems found" not in shown     # the sheet's rows say it instead
+    assert logic.step_progress(view["steps"], logic.upload_end(view)) == (0.5, "1 of 2 steps done; next, step 2: "
+                                                                                "Approval")
+    assert f"The latest upload ({sheet['sheet_id']}) is a sheet of new sites: it waits for a second engineer's " \
+           "approval." in logic.home_summary(view)[1]
+    texts = [t["text"] for t in view["tasks"]]
+    assert f"Upload {month} is at step 2, Check: Check the upload against the rules." in texts   # the month's task
+    assert any(t.startswith(f"Site sheet {sheet['sheet_id']} of eng1 waits") for t in texts)
+
+    client.post(f"/site-sheets/{sheet['sheet_id']}/approve", headers=eng2)
+    after = logic.home_view(signed_in(db, "eng1"))
+    shown, notes = latest(after)
+    assert (shown["Next step"], notes["Next step"]) == ("Done", "Added to the official data.")
+    assert notes["New sites"] == "Added to the official data."
+    assert logic.step_progress(after["steps"], logic.upload_end(after)) == (1.0, "2 of 2 steps done: added to the "
+                                                                                 "official data")
+    assert after["steps"][1]["detail"] == "Approved by eng2: 2 new sites added"
+
+    again = client.post("/datasets/upload", files=files, headers=eng1).json()["batch_id"]   # the next month's files
+    shown, notes = latest(logic.home_view(signed_in(db, "eng1")))
+    assert shown["Upload"] == f"#{again}" and shown["Next step"] == "Check" and "New sites" not in shown
+    assert notes["Upload"].startswith("The month's six files, uploaded ")
+
+
+def test_a_refused_sheet_or_one_with_nothing_new_says_so_on_home():
+    from dashboard import logic
+    base = {"sheet_id": 79, "rows": 2, "to_add": 2, "kept_out": 0, "decided_by": "eng3"}
+    upload_79 = {"batch_id": 79, "loaded_by": "eng2", "loaded_at": "2026-11-21T16:20:00Z", "row_count": 2}
+    for status, step, note, words in (
+            ("Refused", "Refused by eng3: nothing added", "Not added: the sheet was refused.",
+             "refused: nothing was added"),
+            ("Nothing to add", "Not needed: nothing new to add", "None: every row is kept out.", "nothing new to add")):
+        sheet = {**base, "status": status}
+        data = {"sites_total": 1993, "tasks": [], "upload": upload_79, "sheet": sheet,
+                "steps": logic.sheet_steps(sheet)}
+        shown, notes = latest(data)
+        assert shown["Next step"] == "Done" and notes["New sites"] == note
+        assert data["steps"][1]["detail"] == step and notes["Next step"] == f"{words.capitalize()}."
+        assert logic.home_summary(data)[1].endswith(f"is a sheet of new sites: {words}. Nothing waits for you.")
+        assert logic.step_progress(data["steps"], logic.upload_end(data))[1] == f"2 of 2 steps done: {words}"
+    hostile = logic.sheet_steps({**base, "status": "Added", "decided_by": "=cmd"})
+    assert hostile[1]["detail"] == "Approved by '=cmd: 2 new sites added"             # a name is never a formula
 
 
 def test_the_page_lets_another_engineer_approve_and_says_why_rows_are_kept_out(client, db, lab, official):

@@ -136,7 +136,7 @@ def test_the_issues_shown_are_the_newest_uploads_never_an_older_ones(client, db,
     view, _ = home_of(db, "eng1")
     assert view["upload"]["batch_id"] == newer and view["upload"]["loaded_at"]
     assert view["latest_run"] is None                                             # run 1 is of the older upload
-    month = next(g for g in logic.home_rows(view, True) if g["title"] == "This month's upload")
+    month = next(g for g in logic.home_rows(view, True) if g["title"] == "Latest upload")
     shown = {label: value for label, value, *_ in month["items"]}
     assert shown["Upload"] == f"#{newer}" and shown["Next step"] == "Check" and month["notes"]["Next step"] == (
         "Step 2 of 6.")
@@ -158,7 +158,7 @@ def test_every_figure_says_what_it_means_and_the_department_sheets_have_a_row():
             "anomaly_run": {"run_id": 64, "batch_id": 77, "anomaly_count": 6, "sites_high": 3},
             "security_open": 8, "integrity": None, "blocked_today": 0, "blocked_week": 2}
     rows = logic.home_rows(data, True, now)
-    assert [g["title"] for g in rows] == ["Official site data", "This month's upload", "Department sheets",
+    assert [g["title"] for g in rows] == ["Official site data", "Latest upload", "Department sheets",
                                           "Risk and security"]
     for group in rows:                     # a plain sentence under every number, and a "?" with its source
         labels = {label for label, *_ in group["items"]}
@@ -169,7 +169,7 @@ def test_every_figure_says_what_it_means_and_the_department_sheets_have_a_row():
     notes = {label: text for g in rows for label, text in g["notes"].items()}
     assert shown["Next step"] == "Publish" and notes["Next step"] == "Step 6 of 6."
     assert shown["Serious problems"] == "3" and notes["Serious problems"] == "Severity High, in check 43 (with corrections)."
-    assert notes["Upload"] == "Uploaded 11 Nov 2026 by eng3: 1,458 records."
+    assert notes["Upload"] == "The month's six files, uploaded 11 Nov 2026 by eng3: 1,458 records."
     assert shown["Last updated"] == "25 Oct 2026" and notes["Last updated"].startswith("Publication 4 at 09:00: 17,312")
     assert shown["Sheets checked today"] == "2" and shown["Latest sheet's score"] == "98.8 · Good"
     assert notes["Latest sheet's score"] == "BSSCore, 2026-11-18 13:30, by eng3."
@@ -206,13 +206,13 @@ def test_home_says_in_plain_words_how_things_stand_and_how_far_the_upload_is():
             "publication": {**PUBLICATION, "publication_id": 5, "published_at": "2026-11-18T17:03:00Z"},
             "upload": {"batch_id": 77}, "steps": steps}
     assert logic.home_summary(data) == ("info", "The official data holds 1,988 sites, last updated 18 Nov 2026 at 20:03. "
-                                                "This month's upload (77) is at the step Publish. 1 thing waits for "
-                                                "you below.")
+                                                "The latest upload (77) is the month's files: at the step Publish. 1 "
+                                                "thing waits for you below.")
     assert logic.step_progress(steps) == (5 / 6, "5 of 6 steps done; next, step 6: Publish")
     done = [{**s, "done": True, "next": False} for s in steps]
     assert logic.step_progress(done) == (1.0, "6 of 6 steps done: published")
     kind, text = logic.home_summary({**data, "tasks": [], "steps": done})
-    assert kind == "success" and text.endswith("This month's upload (77) is published. Nothing waits for you.")
+    assert kind == "success" and text.endswith("The latest upload (77) is the month's files: published. Nothing waits for you.")
 
 
 def test_published_sites_shows_the_new_sites_of_the_latest_publication():
@@ -298,7 +298,7 @@ def test_an_engineers_home_shows_the_figures_and_links_each_task_to_its_page():
     assert shown["Required fields filled"] == "100.00%" and shown["Records kept out"] == "34"
     assert shown["Upload"] == "#7" and shown["Next step"] == "Anomalies"
     assert (shown["Serious problems"], shown["Moderate problems"], shown["Minor problems"]) == ("1", "0", "2")
-    assert [s.value for s in page.subheader] == ["Official site data", "This month's upload", "Department sheets",
+    assert [s.value for s in page.subheader] == ["Official site data", "Latest upload", "Department sheets",
                                                  "Your tasks", "Latest activity"]   # DC-60: a panel for each group
     assert page.caption[0].value.startswith("Good ")                          # the greeting, not the two lines
     assert "Network sites checked, approved and sealed." in [c.value for c in page.caption]   # a note per figure
@@ -335,7 +335,7 @@ def test_an_auditors_home_has_the_three_rows():
             return answers[path] if path in answers else super().get(path, **params)
 
     page = open_home("Auditor", AuditorApi("Auditor"))
-    assert [c.value for c in page.subheader][:4] == ["Official site data", "This month's upload", "Department sheets",
+    assert [c.value for c in page.subheader][:4] == ["Official site data", "Latest upload", "Department sheets",
                                                      "Risk and security"]
     shown = {m.label: m.value for m in page.metric}
     assert shown["Sites at high risk"] == "2" and shown["Official data intact"] == "Not checked yet"

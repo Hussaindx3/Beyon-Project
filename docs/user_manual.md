@@ -74,16 +74,18 @@ role on every request. An Admin manages accounts and does not work on the data (
 may read:
 
 * **Groups:** *Official site data* (everyone): the sites in the official data, when it was last updated, the
-  required fields filled and the records kept out at the last update; *This month's upload* (Engineers, Analysts
-  and Auditors): the newest upload, its next step, a bar of the six steps, and the serious, moderate and minor
-  problems of its latest check; *Department sheets* (the same roles): the sheets checked today and the latest one's
+  required fields filled and the records kept out at the last update; *Latest upload* (Engineers, Analysts and
+  Auditors): the newest upload, whatever its kind. For the month's six files: its next step, a bar of the six
+  steps, and the serious, moderate and minor problems of its latest check. For a sheet of new sites (one file, on
+  *Add sites*): its approval step, a bar of its two steps, the new sites and the rows kept out. Every upload takes
+  the next number, whatever its kind; *Department sheets* (the same roles): the sheets checked today and the latest one's
   score; *Risk and security*: unusual changes and sites at high risk (the same roles), security alerts to review,
   whether the official data is intact, and the files RAN Guard blocked today and this week (Auditors and Admins).
 * **Every number says what it is:** a sentence under it in plain words, and its **?** says where it comes from.
   Before the newest upload's first check, its problems read *Not checked yet*. *Sites* shows how many new sites the
   last update added (*+3 new*); a site already in the official data is updated and not counted again.
 * **In short:** the sentence on top says how many sites the official data holds, when it was last updated, where
-  this month's upload stands and how many things wait for you. An upload, a check or a sheet changes the figures at
+  the latest upload stands and how many things wait for you. An upload, a check or a sheet changes the figures at
   once; the official data changes only when an upload is published. **Refresh**, on the right of the title, reads
   every figure again.
 * **Latest activity** (Engineers, Analysts and Auditors): the ten newest things done in the lab that your role may

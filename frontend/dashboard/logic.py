@@ -663,6 +663,24 @@ def workflow_steps(runs: list, corrections: list, anomaly_runs: list, publicatio
 
 SKIPPED = "Skipped: not done before publication"
 
+# How a sheet of new sites ended (DC-61), in words for Home (DC-62)
+SHEET_ENDS = {"Added": "added to the official data", "Refused": "refused: nothing was added",
+              "Nothing to add": "nothing new to add"}
+
+
+def sheet_steps(sheet: dict) -> list:
+    """The two steps of a sheet of new sites (DC-61), as workflow_steps gives the month's six: the upload, then the
+    approval of a second engineer on Add sites. A sheet with nothing new to add needs no approval."""
+    decided = sheet["status"] != "Waits for approval"
+    who = neutralise(sheet.get("decided_by") or "")
+    approval = {"Added": f"Approved by {who}: {_count(sheet['to_add'], 'new site', 'new sites')} added",
+                "Refused": f"Refused by {who}: nothing added",
+                "Nothing to add": "Not needed: nothing new to add"}.get(sheet["status"],
+                                                                         "A second engineer approves it on Add sites.")
+    return [{"step": "Upload", "done": True, "next": False, "skipped": False,
+             "detail": f"Sheet {sheet['sheet_id']}: {_count(sheet['rows'], 'row', 'rows')}"},
+            {"step": "Approval", "done": decided, "next": not decided, "skipped": False, "detail": approval}]
+
 
 def step_state(step: dict) -> str:
     """One step in words, for a tile (the state is written, never only coloured)."""
@@ -691,6 +709,7 @@ def home_view(api, now: datetime | None = None) -> dict:
         batches = monthly(everything)                                 # a sheet of new sites is not the month (DC-61)
         runs = api.get("/validation/runs", limit=100)
         data["upload"] = batches[0] if batches else None
+        data["month"] = data["upload"]["batch_id"] if batches else None      # the month's files: tasks, corrections
         data["latest_run"] = None
         data["sheet_checks"] = api.get("/sheets/checks", limit=50)            # department sheets (DC-55, DC-59)
         if batches:
@@ -707,6 +726,12 @@ def home_view(api, now: datetime | None = None) -> dict:
                 step = steps[upcoming - 1]
                 tasks.append({"text": f"Upload {batch_id} is at step {upcoming}, {step['step']}: {step['detail']}",
                               "page": "workflow"})
+        # Home shows the latest upload, whatever its size: a sheet of new sites (one file) too (DC-62, 21 Nov: "the
+        # upload number must change", the department). The month's tasks above stay those of the month's files.
+        newest = everything[0]["batch_id"] if everything else None
+        sheet = next((s for s in site_sheets if s["sheet_id"] == newest), None)
+        if sheet:
+            data.update(upload=everything[0], sheet=sheet, steps=sheet_steps(sheet), latest_run=None)
     if api.can("corrections:approve"):
         waiting = [c for c in api.get("/corrections", status="pending", limit=100) if c["proposed_by"] != me]
         data["to_approve"] = len(waiting)                                   # never the user's own (SoD-1)
@@ -715,7 +740,7 @@ def home_view(api, now: datetime | None = None) -> dict:
                           "page": "workflow"})
     elif api.can("corrections:propose"):
         mine = [c for c in api.get("/corrections", limit=100) if c["proposed_by"] == me]
-        newest = (data.get("upload") or {}).get("batch_id")
+        newest = data.get("month")
         data["my_pending"] = sum(1 for c in mine if c["status"] == "pending")
         data["my_rejected"] = sum(1 for c in mine if c["status"] == "rejected" and c["batch_id"] == newest)  # this month
         if data["my_pending"]:
@@ -868,9 +893,13 @@ def home_summary(data: dict) -> tuple:
                      f"{local_time(publication['published_at'])[11:]}")
     upload, steps = data.get("upload"), data.get("steps") or []
     upcoming = next((s["step"] for s in steps if s["next"]), None)
-    if upload:
-        parts.append(f"This month's upload ({upload['batch_id']}) is published" if not upcoming else
-                     f"This month's upload ({upload['batch_id']}) is at the step {upcoming}")
+    sheet = data.get("sheet")
+    if sheet:                                                          # one file of new sites (DC-62)
+        parts.append(f"The latest upload ({upload['batch_id']}) is a sheet of new sites: " +
+                     ("it waits for a second engineer's approval" if upcoming else SHEET_ENDS[sheet["status"]]))
+    elif upload:
+        parts.append(f"The latest upload ({upload['batch_id']}) is the month's files: " +
+                     ("published" if not upcoming else f"at the step {upcoming}"))
     waiting = len(data["tasks"])
     parts.append("Nothing waits for you" if not waiting else f"{_count(waiting, 'thing waits', 'things wait')} for you "
                                                              "below")
@@ -887,8 +916,8 @@ def _count(n: int, one: str, many: str) -> str:
 HOME_GROUPS = {
     "official": ("Official site data", "Network data that has been checked, approved and sealed: what every team can "
                                        "rely on. It changes only when an upload is published."),
-    "month": ("This month's upload", "The month's six files from the network teams, on their way to the official "
-                                     "data in six steps."),
+    "month": ("Latest upload", "The newest files on their way to the official data: the month's six files in six "
+                               "steps on Monthly data, or one sheet of new sites in two steps on Add sites."),
     "sheets": ("Department sheets", "Sheets that departments checked against their own rules. Each gets a score; "
                                     "the sheet itself is never stored."),
     "risk": ("Risk and security", "Unusual changes in the data, sites at risk, and the safety of the lab itself."),
@@ -901,10 +930,16 @@ HOME_HELP = {
                               "into the official data.",
     "Records kept out": "Records the latest publication kept out of the official data: a blocking problem, or linked "
                         "to a record that had one. They wait for a correction.",
-    "Upload": "The newest upload of the month's six files (GET /datasets). Its records stay in staging, apart from "
-              "the official data, until it is published.",
-    "Next step": "Where the newest upload stands in the six steps of Monthly data: upload, check, unusual changes, "
-                 "correct, check again, publish.",
+    "Upload": "The newest upload (GET /datasets): the month's six files, or a sheet of new sites. Every upload has "
+              "the next number, whatever its kind. Its records stay in staging, apart from the official data, until "
+              "they are published.",
+    "Next step": "Where the newest upload stands. The month's files: the six steps of Monthly data (upload, check, "
+                 "unusual changes, correct, check again, publish). A sheet of new sites: upload, then the approval "
+                 "of a second engineer on Add sites.",
+    "New sites": "Rows of the sheet that are not in the official data yet and have no blocking problem "
+                 "(GET /site-sheets).",
+    "Rows kept out": "Rows of the sheet that are not added: already in the official data, probably the same site "
+                     "under another ID, or a problem to fix first such as a position outside Bahrain.",
     "Problems found": "The newest upload has not been checked yet: run a Quick or Deep check on Monthly data.",
     "Sites at high risk": "Sites whose risk score (their problems and unusual changes together) is High, in the "
                           "latest anomaly run.",
@@ -950,14 +985,30 @@ def home_rows(data: dict, can_read_risk: bool, now: datetime | None = None) -> l
         groups["month"] += [("Upload", f"#{upload['batch_id']}"),
                             ("Next step", upcoming[1] if upcoming else "Done")]
         when = f" {day(upload['loaded_at'])}" if upload.get("loaded_at") else ""
-        notes["Upload"] = f"Uploaded{when} by {neutralise(upload['loaded_by'])}: {upload['row_count']:,} records."
-        notes["Next step"] = (f"Step {upcoming[0]} of {len(steps)}." if upcoming else
-                              "Published into the official data.")
+        sheet = data.get("sheet")
+        what = "A sheet of new sites" if sheet else "The month's six files"
+        notes["Upload"] = (f"{what}, uploaded{when} by {neutralise(upload['loaded_by'])}: "
+                           f"{_count(upload['row_count'], 'record', 'records')}.")
+        if sheet:                                                       # one file of new sites (DC-62)
+            notes["Next step"] = (f"Step {upcoming[0]} of {len(steps)}: a second engineer approves it on Add sites."
+                                  if upcoming else f"{SHEET_ENDS[sheet['status']].capitalize()}.")
+        else:
+            notes["Next step"] = (f"Step {upcoming[0]} of {len(steps)}." if upcoming else
+                                  "Published into the official data.")
         skipped = [s["step"] for s in steps if s["skipped"]]
         if skipped:
             helps["Next step"] = f"{SKIPPED}: {', '.join(skipped)}."
         run = data.get("latest_run")
-        if run:
+        if sheet:
+            groups["month"] += [("New sites", f"{sheet['to_add']:,}"), ("Rows kept out", f"{sheet['kept_out']:,}")]
+            notes["New sites"] = {"Waits for approval": "Added once a second engineer approves the sheet.",
+                                  "Added": "Added to the official data.",
+                                  "Refused": "Not added: the sheet was refused."}.get(sheet["status"],
+                                                                                      "None: every row is kept out.")
+            notes["Rows kept out"] = "Each with its reason, on Add sites." if sheet["kept_out"] else (
+                "Every row of the sheet can be added.")
+            helps["New sites"] = f"{HOME_HELP['New sites']} Sheet {sheet['sheet_id']}."
+        elif run:
             kind = "with corrections" if run.get("kind") == "corrected" else "as uploaded"
             for level in LEVELS:
                 label = LEVEL_WORDS[level]
@@ -1030,13 +1081,20 @@ def greeting(username: str, now: datetime | None = None) -> str:
     return f"Good {part}, {neutralise(username)}. {local.strftime('%A %d %B %Y').replace(' 0', ' ')}."
 
 
-def step_progress(steps: list) -> tuple:
-    """How far the newest upload is, for a progress bar: (share done, words). The words say it, not the bar alone."""
+def step_progress(steps: list, end: str = "published") -> tuple:
+    """How far the newest upload is, for a progress bar: (share done, words). The words say it, not the bar alone;
+    end says how it finished (a sheet of new sites may be refused, DC-62)."""
     done = sum(1 for s in steps if s["done"] or s["skipped"])
     upcoming = next(((n, s["step"]) for n, s in enumerate(steps, start=1) if s["next"]), None)
-    text = (f"{done} of {len(steps)} steps done: published" if not upcoming else
+    text = (f"{done} of {len(steps)} steps done: {end}" if not upcoming else
             f"{done} of {len(steps)} steps done; next, step {upcoming[0]}: {upcoming[1]}")
     return (done / len(steps) if steps else 0.0), text
+
+
+def upload_end(data: dict) -> str:
+    """How Home's latest upload finished, for its progress bar: published, or how a sheet of new sites ended."""
+    sheet = data.get("sheet")
+    return SHEET_ENDS.get(sheet["status"], "published") if sheet else "published"
 
 
 def run_label(run: dict) -> str:
