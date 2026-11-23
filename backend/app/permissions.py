@@ -51,6 +51,11 @@ PERMISSIONS: dict[str, frozenset] = {
     # Account administration
     "users:manage":          frozenset({ADMIN}),
     "users:change_role":     frozenset({ADMIN}),                       # never own account (SoD-4)
+    # Deleting an account (DC-63): an Admin asks (never for their own), two RAN Engineers approve (never the Admin
+    # who asked, never the account itself, and never from an account made in the last 7 days)
+    "users:delete":          frozenset({ADMIN}),
+    "account_deletions:read":    frozenset({ADMIN, ENGINEER, AUDITOR}),
+    "account_deletions:approve": frozenset({ENGINEER}),
 }
 
 # Routes anyone may call without signing in. Every other route must require a

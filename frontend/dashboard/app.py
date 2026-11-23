@@ -27,10 +27,10 @@ ICONS = {"home": ":material/home:", "quality": ":material/network_check:", "site
          "security": ":material/shield_lock:", "sheets": ":material/table_view:", "files": ":material/policy:",
          "sitesheets": ":material/add_location_alt:",
          "guard": ":material/block:", "audit": ":material/manage_search:",
-         "admin": ":material/manage_accounts:"}                                       # bundled with Streamlit
+         "admin": ":material/manage_accounts:", "deletions": ":material/person_remove:"}                                       # bundled with Streamlit
 SECTIONS = {"home": "", "quality": "Data", "site": "Data", "workflow": "Data", "sheets": "Data", "sitesheets": "Data",
             "anomalies": "Risk", "security": "Risk", "files": "Risk", "guard": "Risk", "audit": "Risk",
-            "admin": "Admin"}                                                         # menu groups
+            "admin": "Admin", "deletions": "Admin"}                                                         # menu groups
 
 st.set_page_config(page_title="RAN Data Security", page_icon=SITE, layout="wide")   # nothing loads from outside
 
@@ -195,7 +195,7 @@ def main() -> None:
                  "sheets": views.sheet_page, "sitesheets": views.site_sheet_page, "files": views.file_page,
                  "guard": views.guard_page,
                  "audit": views.audit_page,
-                 "admin": views.admin_page}
+                 "admin": views.admin_page, "deletions": views.deletions_page}
     sections, menu = {}, {}
     for key in logic.pages_for(api.me.get("permissions")):
         page = st.Page(functions[key], title=logic.PAGES[key][0], url_path=key, icon=ICONS[key],

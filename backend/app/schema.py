@@ -219,8 +219,37 @@ users = Table(
     Column("must_change_password", Boolean, server_default="false", nullable=False),
     Column("temp_password_expires_at", DateTime(timezone=True)),
     Column("created_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
+    # Deleted when two RAN Engineers approved it (DC-63): the row stays, so the history keeps its name and the name
+    # is never given to anyone else; it can never sign in or be enabled again
+    Column("deleted_at", DateTime(timezone=True)),
     CheckConstraint("role IN ('Admin', 'RAN Engineer', 'Data Analyst', 'Auditor', 'Intern')",
                     name="ck_user_role"),
+    schema=APP,
+)
+
+# Deleting an account (DC-63): an Admin asks, two RAN Engineers approve. Both tables are insert-only for the API.
+account_deletion = Table(
+    "account_deletion", metadata,
+    Column("request_id", Integer, Identity(), primary_key=True),
+    Column("user_id", Integer, ForeignKey(f"{APP}.users.user_id"), nullable=False),
+    Column("username", String(50), nullable=False),            # the account, as it was named
+    Column("requested_by", String(50), nullable=False),
+    Column("requested_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
+    CheckConstraint("requested_by <> username", name="ck_deletion_not_own"),
+    schema=APP,
+)
+
+account_deletion_decision = Table(
+    "account_deletion_decision", metadata,
+    Column("request_id", Integer, ForeignKey(f"{APP}.account_deletion.request_id"), primary_key=True),
+    Column("decided_by", String(50), primary_key=True),       # one decision per person and request
+    Column("decision", String(10), nullable=False),
+    Column("decided_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
+    # copied from the request so the database itself refuses a decision by the Admin who asked or by the account
+    Column("requested_by", String(50), nullable=False),
+    Column("username", String(50), nullable=False),
+    CheckConstraint("decision IN ('approved', 'refused')", name="ck_deletion_decision"),
+    CheckConstraint("decided_by <> requested_by AND decided_by <> username", name="ck_deletion_second_people"),
     schema=APP,
 )
 

@@ -131,7 +131,7 @@ role is always read from the database. Security events are written to the API lo
 
 ## Roles and permissions
 
-Five roles (Admin, RAN Engineer, Data Analyst, Auditor, Intern) and 26 permissions are
+Five roles (Admin, RAN Engineer, Data Analyst, Auditor, Intern) and 29 permissions are
 defined in `backend/app/permissions.py`, the single source of truth for the RBAC table in
 `docs/design_spec.md`. Every endpoint is protected by one dependency, `require("<permission>")`;
 anything not listed is denied (HTTP 403) and the denial is logged. `GET /auth/me` shows
@@ -153,6 +153,12 @@ and every other endpoint answers 403 "Password change required" until the user c
 `POST /auth/change-password`. A temporary password that is not changed within 24 hours
 (`TEMP_PASSWORD_HOURS`) no longer signs in; the Admin must reset it again (finding F-09). An Admin can never change their own role or disable
 their own account (separation of duties), and every admin action is logged.
+
+**Deleting an account (DC-63)** takes three people: an Admin asks (`POST /admin/users/{id}/delete-request`, never
+for their own account), the account is disabled at once, and two RAN Engineers approve on *Account deletions*
+(never the Admin who asked nor the account itself, never from an account made in the last 7 days). The second
+approval deletes it for good; one refusal ends the request. The account's row stays, so the audit chain keeps its
+meaning, and its name is never given to anyone else.
 
 ## Generate synthetic data
 
@@ -463,7 +469,8 @@ Desktop and wait about a minute.
 | Anomalies and site risk | Engineer, Analyst, Auditor | Findings of an anomaly run by detector, the sites with the highest risk, the findings table; Engineers can triage |
 | Security | Admin, Auditor | User risk, behaviour findings, integrity checks, recent warnings; only the Auditor can triage; chain verification; a *Live* switch that shows new warnings as they arrive (read again every 15 seconds) |
 | Audit log | Admin, Auditor | Every event of a period (24 hours to 90 days) filtered by severity, type, user and words; events per day and by type; the newest whole-chain check; one event's own seal and link to the one before (*Intact* or *Broken*); a *Live* switch that shows the newest events as they arrive |
-| Accounts and devices | Admin | Accounts by role and state (change a role, disable, enable, unlock; never one's own); RAN Guard computers from the audit chain (revoke a token). No password is ever made or shown here: `python -m app.users create --temporary` / `reset` on the laptop |
+| Accounts and devices | Admin | Accounts by role and state (change a role, disable, enable, unlock; never one's own); RAN Guard computers from the audit chain (revoke a token). No password is ever made or shown here: `python -m app.users create --temporary` / `reset` on the laptop; ask to delete an account (DC-63) |
+| Account deletions | Admin, Auditor (read), RAN Engineer (approve or refuse) | The requests to delete an account: two RAN Engineers approve, never the Admin who asked nor the account itself; the second approval deletes it, one refusal ends the request (DC-63) |
 | Add sites | Engineer, Analyst (upload), Engineer or the Admin as manager (decide), Auditor (reads) | New sites from one .xlsx or .csv sheet with the site columns: checked at once by every rule; each row *To add* or *Kept out* with its reason in words (already in the official data, a probable duplicate of an official site, a blocking rule); another engineer approves (a sealed publication: *Sites* on Home rises) or refuses it with a note; the Admin may decide as the manager, never for an account made in the last 7 days (DC-61) |
 | Check a sheet | Engineer, Analyst | Upload any .xlsx or .csv site sheet (20 MB): problems by severity and rule, with their Excel row, a quality score, every column profiled, distributions, repeats and far-out values; the file is not stored, only its counts and score under the department chosen first |
 | Check a file | All | Upload any file (20 MB) before opening it: RAN Guard's checks on the server and the ClamAV antivirus (DC-53) (real type, scripts and installers, macros, content rules, what a ZIP holds, scripts and launch actions in a PDF or RTF, every link), the verdict BLOCKED, WARNING or CLEAN with the reasons first; the file is sent as `upload` plus its extension, checked in a separate limited process and deleted; logged as `file_checked` (DC-51) |

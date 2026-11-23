@@ -85,7 +85,7 @@ def test_accounts_are_shown_in_words_and_counted():
     assert rows[0]["note"] == "You" and (rows[1]["status"], rows[1]["locked"], rows[1]["password"]) == \
         ("Disabled", "Locked", "Temporary")
     assert dict((k, v) for k, v in logic.account_figures(accounts)) == {
-        "Accounts": "2", "Active": "1", "Disabled": "1", "Locked": "1", "Temporary password": "1"}
+        "Accounts": "2", "Active": "1", "Disabled": "1", "Locked": "1", "Temporary password": "1", "Deleted": "0"}
     assert logic.ROLES == tuple(ROLES)                                              # the API's own roles
 
 
@@ -183,7 +183,7 @@ def test_disabling_needs_the_box_ticked_and_unlock_goes_to_the_api():
     fake = AdminApi()
     page.session_state["api"], page.session_state["account"] = fake, ACCOUNTS[1]
     page.run()
-    assert [b.label for b in page.button] == ["Unlock", "Change role", "Disable"]
+    assert [b.label for b in page.button] == ["Unlock", "Change role", "Disable", "Ask to delete"]   # DC-63
     page.button[2].click().run()
     assert "Tick the box first" in page.warning[0].value and fake.calls == []
     page.button[0].click().run()

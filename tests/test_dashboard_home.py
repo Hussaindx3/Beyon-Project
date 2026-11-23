@@ -61,7 +61,7 @@ def test_a_correction_by_another_engineer_is_a_task_and_ones_own_is_not(client, 
     assert sum(view["latest_run"]["by_severity"].values()) == lab["run"]["issue_count"]
     assert f"Upload {lab['batch_id']} is at step 3, Anomalies: Compare the upload with the trusted data." in texts(view)
     assert view["publication"] is None and "security_open" not in view and "blocked_today" not in view
-    assert len(paths) <= 11                                       # DC-61: the sheets of new sites
+    assert len(paths) <= 12                                       # DC-63: the requests to delete an account
 
     decide(client, lab, "eng1", theirs.json()["request_id"])
     view, _ = home_of(db, "eng1")
@@ -86,7 +86,7 @@ def test_a_data_analyst_sees_their_own_pending_and_rejected_corrections(client, 
     assert "1 correction of yours waits for an engineer's approval." in texts(view)
     assert "1 correction of yours was rejected: read the engineer's note." in texts(view)
     assert {t["page"] for t in view["tasks"]} == {"workflow"}
-    assert len(paths) <= 11                                       # DC-61: the sheets of new sites
+    assert len(paths) <= 12                                       # DC-63: the requests to delete an account
 
 
 def test_an_auditor_reviews_findings_but_never_one_about_themselves(client, db, lab):
@@ -277,7 +277,7 @@ class HomeApi:
                    "/validation/runs/9": {"run_id": 9, "by_severity": {"High": 1, "Low": 2}},
                    "/corrections": corrections, "/anomalies/runs": [], "/anomalies": {"total": 0, "items": []},
                    "/corrections/counts": {"pending": 2, "approved": 0, "rejected": 0}, "/sheets/checks": [],
-                   "/site-sheets": []}
+                   "/site-sheets": [], "/account-deletions": []}
         assert self.can("validation:read") or path == "/sites", f"{path} would be refused"
         return answers[path]
 

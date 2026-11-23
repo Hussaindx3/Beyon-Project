@@ -14,7 +14,9 @@ documents are in English; talk to the student in Gulf Arabic, simply, a few step
 * **Git.** The student reviews, commits, pushes and merges, always on a branch; you never do. Commits carry
   his name only, with no Co-Authored-By or session lines.
 * **The lab.** Never `docker compose down -v`. Docker publishes Nginx on `127.0.0.1` only; never change a
-  port to `0.0.0.0` or a network address. Never `tailscale funnel`. Accounts are disabled, never deleted.
+  port to `0.0.0.0` or a network address. Never `tailscale funnel`. You never delete an account; the lab deletes
+  one only through the dashboard, when an Admin asks and two RAN Engineers approve (DC-63; changed by the
+  student, 23 Nov 2026).
 * **Networks.** Defensive work on the lab only. Nothing is scanned, captured or tested on the company
   network without the written approval of Information Security. No attack tools; harmless samples only.
 * **Honesty in documents.** Write in `docs/` only what was run and seen on the laptop; mark the rest as

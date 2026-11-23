@@ -539,7 +539,8 @@ RESET_COMMAND = "docker compose exec api python -m app.users reset --username <n
 def admin_page() -> None:
     header("Accounts and devices", "Who may sign in, and which computers may send RAN Guard reports. An Admin "
                                    "manages access and does not work on the data; an Admin never changes their "
-                                   "own account (SoD-4). Accounts are disabled, never deleted.")
+                                   "own account (SoD-4). An account is deleted only when two RAN Engineers "
+                                   "approve; its name stays in the history and is never given to anyone else.")
     show_notice()
     try:
         with st.spinner("Loading the accounts…"):
@@ -557,9 +558,9 @@ def admin_page() -> None:
                        key="accounts", on_select="rerun", selection_mode="single-row")
         chosen = picked.selection.rows if picked else []
         if chosen:
-            account_actions(data["accounts"][chosen[0]], me)
+            account_actions(logic.living(data["accounts"])[chosen[0]], me)
         else:
-            st.caption("Select an account to change its role, disable or enable it, or unlock it.")
+            st.caption("Select an account to change its role, disable or enable it, unlock it, or ask to delete it.")
     with panel("RAN Guard computers", "Enrolled on the lab laptop with python -m tools.enrol_device: the token goes "
                                       "on a USB stick, in person, and never through a browser. Revoking stops that "
                                       "computer's reports at once."):
@@ -576,6 +577,10 @@ def account_actions(account: dict, me: str) -> None:
     name = logic.neutralise(account["username"])
     if account["username"] == me:
         st.info("This is your own account: another Admin must change it (SoD-4).", icon=":material/group:")
+        return
+    if account.get("deletion_waiting"):
+        st.info(f"A deletion of {name} waits for two RAN Engineers on Account deletions. The account stays disabled "
+                "until they decide; if one refuses, you may enable it again.", icon=":material/hourglass_top:")
         return
     row = st.container(horizontal=True, wrap=True, gap="small")
     if account["locked"] and row.button("Unlock", icon=":material/lock_open:", key=f"unlock-{account['user_id']}"):
@@ -603,6 +608,28 @@ def account_actions(account: dict, me: str) -> None:
                        icon=":material/warning:")
             return
         account_action(account, "disable", f"{name} is disabled: every session ended. The account is kept.")
+    delete_form(account, name)
+
+
+def delete_form(account: dict, name: str) -> None:
+    """Ask to delete an account (DC-63): two RAN Engineers approve it on "Account deletions"."""
+    if account.get("deletion_waiting"):
+        st.info(f"A deletion of {name} waits for two RAN Engineers on Account deletions.",
+                icon=":material/hourglass_top:")
+        return
+    with st.form(f"delete-{account['user_id']}", border=False):
+        sure = st.checkbox(f"Delete {name}: the account is disabled now and deleted for good when two RAN Engineers "
+                           "approve. Its name stays in the history and is never given to anyone else.")
+        ask = st.form_submit_button("Ask to delete", icon=":material/person_remove:")
+    if ask:
+        if not sure:
+            st.warning("Tick the box first.", icon=":material/warning:")
+            return
+        try:
+            api().post(f"/admin/users/{account['user_id']}/delete-request", None)
+        except ApiError as error:
+            return handle(error)
+        notice("success", f"{name} is disabled. The deletion waits for two RAN Engineers on Account deletions.")
 
 
 def account_action(account: dict, action: str, done: str) -> None:
@@ -611,6 +638,62 @@ def account_action(account: dict, action: str, done: str) -> None:
     except ApiError as error:
         return handle(error)
     notice("success", done)
+
+
+def deletions_page() -> None:
+    header("Account deletions", "An Admin asks to delete an account, and the account is disabled at once. Two RAN "
+                                "Engineers approve it, never the Admin who asked nor the account itself; the second "
+                                "approval deletes it for good. One refusal ends the request. A deleted account's name "
+                                "stays in the history and is never given to anyone else (DC-63).")
+    show_notice()
+    try:
+        with st.spinner("Loading the requests…"):
+            data = logic.deletions_view(api())
+    except ApiError as error:
+        return handle(error)
+    figures([("Waiting", f"{data['waiting']:,}"), ("Deleted", f"{data['deleted']:,}"),
+             ("Refused", f"{data['refused']:,}")])
+    me = api().me.get("username", "")
+    with panel("Requests", "Newest first. Select a waiting request to approve or refuse it."
+               if api().can("account_deletions:approve") else "Newest first."):
+        picked = table(logic.deletion_rows(data["requests"]), logic.DELETION_COLUMNS,
+                       empty_text="No account has been asked to be deleted.", key="deletions",
+                       on_select="rerun", selection_mode="single-row")
+        chosen = picked.selection.rows if picked else []
+        if chosen and api().can("account_deletions:approve"):
+            decide_deletion(data["requests"][chosen[0]], me)
+
+
+def decide_deletion(request: dict, me: str) -> None:
+    """Approve or refuse one request; the API checks every rule again (two people, age of the account)."""
+    name = logic.neutralise(request["username"])
+    if not logic.can_decide_deletion(request, me):
+        st.info("You cannot decide this request: it is decided already, you asked for it, it is your own account, "
+                "or you have approved it already.", icon=":material/info:")
+        return
+    with st.form(f"deletion-{request['request_id']}", border=False):
+        sure = st.checkbox(f"I checked with my team that {name} is no longer needed. Approving is final once two "
+                           "RAN Engineers have approved.")
+        buttons = st.container(horizontal=True, gap="small")
+        approve = buttons.form_submit_button("Approve", type="primary", icon=":material/check:")
+        refuse = buttons.form_submit_button("Refuse", icon=":material/close:")
+    if not (approve or refuse):
+        return
+    if approve and not sure:
+        st.warning("Tick the box first.", icon=":material/warning:")
+        return
+    try:
+        result = api().post(f"/account-deletions/{request['request_id']}/{'approve' if approve else 'refuse'}",
+                            None)
+    except ApiError as error:
+        return handle(error)
+    if result["status"] == "Deleted":
+        notice("success", f"{name} is deleted: you gave the second approval.")
+    elif result["status"] == "Refused":
+        notice("success", f"The deletion of {name} is refused. The account stays disabled; the Admin may enable it.")
+    else:
+        notice("success", f"Approved: {result['approvals']} of {logic.DELETION_APPROVALS}. Another RAN Engineer "
+                          "gives the second approval.")
 
 
 def revoke_form(device: dict) -> None:
