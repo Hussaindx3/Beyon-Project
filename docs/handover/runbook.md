@@ -100,8 +100,10 @@ The first Admin's temporary password is shown once and must be changed at first 
 * Forgotten password: `docker compose exec api python -m app.users reset --username <name>` (a new temporary
   password, pasted the same way; unlocks the account and ends every session). Both commands are written to the
   audit chain as `admin_action ... actor=cli`. (`POST /admin/users/{id}/reset-password` shows a password once.)
-* Leaver or unused account: **disable, never delete** (`POST /admin/users/{id}/disable`). The audit log keeps
-  pointing at the account name, so it must keep existing.
+* Leaver or unused account: **disable** it first (`POST /admin/users/{id}/disable`). If it will never be needed
+  again, the Admin may **ask to delete** it (*Ask to delete*, DC-63): two RAN Engineers approve on **Account
+  deletions**, and the second approval deletes it for good. The account's row and name stay, because the audit log
+  keeps pointing at the name: a deleted account cannot sign in or be enabled, and its name is never reused.
 * Separation of duties: an Admin cannot change their own role or disable themselves, and does not approve data.
 
 ## 7. Backup and restore

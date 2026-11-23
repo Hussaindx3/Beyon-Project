@@ -49,8 +49,10 @@ def create_user(conn, username: str, role: str, password: str, temporary: bool =
     problems = password_problems(password, username)
     if problems:
         raise ValueError("Password " + "; ".join(problems))
-    if conn.execute(select(users.c.user_id).where(users.c.username == username)).first():
-        raise ValueError(f"User '{username}' already exists")
+    existing = conn.execute(select(users.c.deleted_at).where(users.c.username == username)).first()
+    if existing:
+        raise ValueError(f"User '{username}' already exists" if existing.deleted_at is None else
+                         f"The name '{username}' belonged to a deleted account: it is never given to anyone else")
     user_id = conn.execute(
         insert(users).values(username=username, role=role, password_hash=hash_password(password),
                              is_active=True, failed_attempts=0, must_change_password=temporary,
@@ -63,8 +65,11 @@ def create_user(conn, username: str, role: str, password: str, temporary: bool =
 def reset_password(conn, username: str, password: str) -> None:
     """A new temporary password for an account: it must be changed at first sign-in; the account is unlocked
     and every session it had ends at once (as POST /admin/users/{id}/reset-password)."""
-    if conn.execute(select(users.c.user_id).where(users.c.username == username)).first() is None:
+    row = conn.execute(select(users.c.user_id, users.c.deleted_at).where(users.c.username == username)).first()
+    if row is None:
         raise ValueError(f"User '{username}' does not exist")
+    if row.deleted_at is not None:
+        raise ValueError(f"User '{username}' is deleted (DC-63): the account can never be used again")
     problems = password_problems(password, username)
     if problems:
         raise ValueError("Password " + "; ".join(problems))

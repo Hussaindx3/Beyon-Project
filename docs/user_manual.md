@@ -251,10 +251,14 @@ before it:
 
 **Accounts and devices** (Admins only):
 
-* **Figures:** accounts, active, disabled, locked, and with a temporary password still to change.
+* **Figures:** accounts, active, disabled, locked, with a temporary password still to change, and deleted.
 * **Accounts:** select one to **change its role**, **disable** it (tick the box first: every session of the
-  account ends at once) or **enable** it again, or **unlock** it. An account is never deleted, and you can never
-  change your own account (another Admin must).
+  account ends at once) or **enable** it again, or **unlock** it. You can never change your own account (another
+  Admin must).
+* **Ask to delete** (DC-63): tick the box, then *Ask to delete*. The account is disabled at once and shows
+  *Deletion waits for approval*; two RAN Engineers decide on **Account deletions**. When both approve, the account
+  is deleted for good and leaves the list (it is counted under *Deleted*); its name stays in the history and can
+  never be given to anyone else. If an engineer refuses, the account stays disabled and you may enable it again.
 * **A new account or a new password is never made on this page**, so no password is ever on a screen. On the lab
   laptop, put a generated password in the clipboard, then type one of these and paste the password (right-click)
   when asked; it is temporary, so the person chooses their own at first sign-in, within 24 hours:
@@ -269,6 +273,17 @@ before it:
   by whom, and its token ID. Select an active one to **revoke** its token (tick the box first): its reports are
   refused at once. A computer is enrolled on the lab laptop only (`python -m tools.enrol_device`), and its token
   travels on a USB stick, never through a browser.
+
+**Account deletions** (Admins and Auditors read; RAN Engineers decide), DC-63:
+
+* **Figures:** requests waiting, deleted and refused.
+* **Requests:** newest first: the account, who asked and when, the status, the approvals (*1 of 2*), who approved
+  or refused, and when it ended.
+* **To decide** (RAN Engineers): select a waiting request, tick *I checked with my team that … is no longer
+  needed*, then **Approve** or **Refuse**. You cannot decide a request you asked for, your own account's, or one you
+  approved already, and an account made less than 7 days ago cannot decide (an Admin creates accounts). The second
+  approval, by another engineer, deletes the account; one refusal ends the request. Home lists each request that
+  waits for you.
 
 ## 8. Exports (RAN Engineers, Data Analysts and Auditors)
 

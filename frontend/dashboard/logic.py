@@ -45,6 +45,7 @@ PAGES = {
     "guard": ("Blocked files", "audit:read"),
     "audit": ("Audit log", "audit:read"),
     "admin": ("Accounts and devices", "users:manage"),
+    "deletions": ("Account deletions", "account_deletions:read"),
 }
 ROLES = ("Admin", "RAN Engineer", "Data Analyst", "Auditor", "Intern")      # app/schema.py ROLES
 SEVERITIES = ("High", "Medium", "Low", "Review")            # of the sheet rules (quality/sheet_rules.yaml)
@@ -474,19 +475,66 @@ def type_rows(summary: dict, top: int = 10) -> list:
 
 # --------------------------------------------------------------------------- accounts and devices (DC-40)
 
+def account_status(account: dict) -> str:
+    if account.get("deletion_waiting"):
+        return "Deletion waits for approval"              # disabled until two RAN Engineers decide (DC-63)
+    return "Active" if account["is_active"] else "Disabled"
+
+
+def living(accounts: list) -> list:
+    """The accounts that are not deleted: a deleted one stays in the API's list for the history only (DC-63)."""
+    return [a for a in accounts if not a.get("deleted")]
+
+
 def account_rows(accounts: list, me: str) -> list:
-    """GET /admin/users as table rows: every state written in words (never a password: the API has none to give)."""
-    return [{"user_id": a["user_id"], "username": a["username"], "role": a["role"],
-             "status": "Active" if a["is_active"] else "Disabled", "locked": "Locked" if a["locked"] else "",
+    """GET /admin/users as table rows: every state written in words (never a password: the API has none to give).
+    Deleted accounts are not listed (DC-63)."""
+    return [{"user_id": a["user_id"], "username": neutralise(a["username"]), "role": a["role"],
+             "status": account_status(a), "locked": "Locked" if a["locked"] else "",
              "password": "Temporary" if a["must_change_password"] else "", "note": "You" if a["username"] == me else ""}
-            for a in accounts]
+            for a in living(accounts)]
 
 
 def account_figures(accounts: list) -> list:
-    return [("Accounts", f"{len(accounts):,}"), ("Active", f"{sum(a['is_active'] for a in accounts):,}"),
-            ("Disabled", f"{sum(not a['is_active'] for a in accounts):,}"),
-            ("Locked", f"{sum(a['locked'] for a in accounts):,}"),
-            ("Temporary password", f"{sum(a['must_change_password'] for a in accounts):,}")]
+    alive = living(accounts)
+    return [("Accounts", f"{len(alive):,}"), ("Active", f"{sum(a['is_active'] for a in alive):,}"),
+            ("Disabled", f"{sum(not a['is_active'] for a in alive):,}"),
+            ("Locked", f"{sum(a['locked'] for a in alive):,}"),
+            ("Temporary password", f"{sum(a['must_change_password'] for a in alive):,}"),
+            ("Deleted", f"{len(accounts) - len(alive):,}")]
+
+
+# --------------------------------------------------------------------------- deleting an account (DC-63)
+
+DELETION_APPROVALS = 2          # app/account_deletions.py APPROVALS
+DELETION_COLUMNS = ["request", "account", "asked_by", "asked_at", "status", "approvals", "approved_by",
+                    "refused_by", "decided_at"]
+
+
+def deletion_rows(requests: list) -> list:
+    """GET /account-deletions as table rows, every state in words."""
+    return [{"request": r["request_id"], "account": neutralise(r["username"]),
+             "asked_by": neutralise(r["requested_by"]), "asked_at": local_time(r["requested_at"]),
+             "status": r["status"], "approvals": f"{r['approvals']} of {DELETION_APPROVALS}",
+             "approved_by": ", ".join(neutralise(n) for n in r["approved_by"]),
+             "refused_by": neutralise(r["refused_by"] or ""),
+             "decided_at": local_time(r["decided_at"]) if r["decided_at"] else ""}
+            for r in requests]
+
+
+def can_decide_deletion(request: dict, me: str) -> bool:
+    """A request this engineer may still approve or refuse: waiting, not asked by them, not their own account,
+    and not approved by them already (the API checks again, with the age of the account)."""
+    return (request["status"] == "Waits for approval" and me not in request["approved_by"]
+            and me not in (request["requested_by"], request["username"]))
+
+
+def deletions_view(api) -> dict:
+    """The "Account deletions" page: every request, newest first."""
+    requests = api.get("/account-deletions")
+    return {"requests": requests, "waiting": sum(r["status"] == "Waits for approval" for r in requests),
+            "deleted": sum(r["status"] == "Deleted" for r in requests),
+            "refused": sum(r["status"] == "Refused" for r in requests)}
 
 
 def device_rows(enrolled: list, revoked: list, today=None) -> list:
@@ -784,6 +832,12 @@ def home_view(api, now: datetime | None = None) -> dict:
                 tasks.append({"text": f"Site sheet {sheet['sheet_id']} of {sheet['uploaded_by']} waits for your "
                                       f"approval: {_count(sheet['to_add'], 'new site', 'new sites')} to add.",
                               "page": "sitesheets"})
+    if api.can("account_deletions:approve"):                # deleting an account needs two engineers (DC-63)
+        for request in api.get("/account-deletions"):
+            if can_decide_deletion(request, me):
+                tasks.append({"text": f"Deleting the account {request['username']}, asked by "
+                                      f"{request['requested_by']}, waits for your approval: {request['approvals']} "
+                                      f"of {DELETION_APPROVALS} so far.", "page": "deletions"})
     if api.can("validation:read"):
         data["activity"] = activity(batches, data.get("sheet_checks", []), publications, corrections, site_sheets)
     elif site_sheets:                                       # the Admin: the sheets only (DC-61)

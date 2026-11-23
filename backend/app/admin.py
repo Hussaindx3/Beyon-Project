@@ -10,6 +10,9 @@ user must replace it at first sign-in, within TEMP_PASSWORD_HOURS, so the admin
 never knows a password that is still in use.
 
 The very first Admin is created from the command line (python -m app.users).
+
+An account is deleted only when two RAN Engineers approve an Admin's request (app/account_deletions.py, DC-63);
+a deleted account is never changed again here (409).
 """
 import logging
 import secrets
@@ -26,6 +29,7 @@ from app.authz import NOT_ALLOWED, require, route_template
 from app.db import get_connection
 from app.params import Id
 from app.responses import CONFLICT, FORBIDDEN, INVALID, NOT_FOUND, UNAUTHORIZED
+from app.account_deletions import DELETED, waiting_for
 from app.schema import ROLES, users
 from app.security import hash_password, password_problems
 from app.users import create_user, temporary_password_expiry
@@ -74,22 +78,33 @@ class UserSummary(BaseModel):
     is_active: bool
     locked: bool
     must_change_password: bool
+    deleted: bool = False              # deleted with two approvals (DC-63): kept for the history, never usable
+    deletion_waiting: bool = False     # a deletion waits for the RAN Engineers' approvals
 
 
-def _summary(row) -> UserSummary:
+def _summary(row, waiting: bool = False) -> UserSummary:
     locked_until = row["locked_until"]
     if locked_until is not None and locked_until.tzinfo is None:
         locked_until = locked_until.replace(tzinfo=timezone.utc)
     return UserSummary(user_id=row["user_id"], username=row["username"], role=row["role"],
                        is_active=row["is_active"],
                        locked=bool(locked_until and locked_until > datetime.now(timezone.utc)),
-                       must_change_password=row["must_change_password"])
+                       must_change_password=row["must_change_password"],
+                       deleted=row["deleted_at"] is not None, deletion_waiting=waiting)
 
 
 def _get_user(conn: Connection, user_id: int):
     row = conn.execute(select(users).where(users.c.user_id == user_id)).mappings().first()
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    return row
+
+
+def _usable(conn: Connection, user_id: int):
+    """The account, if it is not deleted: a deleted account is never changed again (DC-63)."""
+    row = _get_user(conn, user_id)
+    if row["deleted_at"] is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, DELETED)
     return row
 
 
@@ -110,7 +125,8 @@ def _audit(action: str, actor: str, target: str, **details) -> None:
 def list_users(current: AuthContext = Depends(require("users:manage")),
                conn: Connection = Depends(get_connection)) -> list[UserSummary]:
     rows = conn.execute(select(users).order_by(users.c.user_id)).mappings().all()
-    return [_summary(row) for row in rows]   # password hashes are never returned
+    waiting = {row["user_id"] for row in rows if row["deleted_at"] is None and waiting_for(conn, row["user_id"])}
+    return [_summary(row, row["user_id"] in waiting) for row in rows]   # password hashes are never returned
 
 
 @router.post("/users", response_model=UserSummary, status_code=status.HTTP_201_CREATED, responses=CONFLICT)
@@ -121,19 +137,21 @@ def add_user(body: NewUser, current: AuthContext = Depends(require("users:manage
     if problems:
         raise HTTPException(422,
                             "Password does not meet the policy: " + "; ".join(problems))
-    if conn.execute(select(users.c.user_id).where(users.c.username == body.username)).first():
-        raise HTTPException(status.HTTP_409_CONFLICT, "User already exists")
+    existing = conn.execute(select(users.c.deleted_at).where(users.c.username == body.username)).first()
+    if existing:
+        raise HTTPException(status.HTTP_409_CONFLICT, "User already exists" if existing.deleted_at is None else
+                            "The name belonged to a deleted account: it is never given to anyone else")
     user_id = create_user(conn, body.username, body.role, body.password, temporary=True)
     _audit("create_user", current.username, body.username, role=body.role)
     return _summary(_get_user(conn, user_id))
 
 
-@router.patch("/users/{user_id}/role", response_model=UserSummary, responses=NOT_FOUND)
+@router.patch("/users/{user_id}/role", response_model=UserSummary, responses={**NOT_FOUND, **CONFLICT})
 def change_role(user_id: Id, body: RoleChange, request: Request,
                 current: AuthContext = Depends(require("users:change_role")),
                 conn: Connection = Depends(get_connection)) -> UserSummary:
     _not_self(request, current, user_id, "change_role")
-    target = _get_user(conn, user_id)
+    target = _usable(conn, user_id)
     if target["role"] != body.role:
         conn.execute(update(users).where(users.c.user_id == user_id).values(role=body.role))
         conn.commit()
@@ -148,36 +166,40 @@ def _set_flags(conn: Connection, user_id: int, **values) -> UserSummary:
     return _summary(_get_user(conn, user_id))
 
 
-@router.post("/users/{user_id}/disable", response_model=UserSummary, responses=NOT_FOUND)
+@router.post("/users/{user_id}/disable", response_model=UserSummary, responses={**NOT_FOUND, **CONFLICT})
 def disable_user(user_id: Id, request: Request,
                  current: AuthContext = Depends(require("users:manage")),
                  conn: Connection = Depends(get_connection)) -> UserSummary:
     _not_self(request, current, user_id, "disable_user")
-    target = _get_user(conn, user_id)
+    target = _usable(conn, user_id)
     result = _set_flags(conn, user_id, is_active=False)   # existing tokens stop working at once
     _audit("disable_user", current.username, target["username"])
     return result
 
 
-@router.post("/users/{user_id}/enable", response_model=UserSummary, responses=NOT_FOUND)
+@router.post("/users/{user_id}/enable", response_model=UserSummary, responses={**NOT_FOUND, **CONFLICT})
 def enable_user(user_id: Id, current: AuthContext = Depends(require("users:manage")),
                 conn: Connection = Depends(get_connection)) -> UserSummary:
-    target = _get_user(conn, user_id)
+    target = _usable(conn, user_id)
+    if waiting_for(conn, user_id):
+        raise HTTPException(status.HTTP_409_CONFLICT, "A deletion of this account waits for approval: an engineer "
+                                                      "refuses it first, then the account can be enabled")
     result = _set_flags(conn, user_id, is_active=True)
     _audit("enable_user", current.username, target["username"])
     return result
 
 
-@router.post("/users/{user_id}/unlock", response_model=UserSummary, responses=NOT_FOUND)
+@router.post("/users/{user_id}/unlock", response_model=UserSummary, responses={**NOT_FOUND, **CONFLICT})
 def unlock_user(user_id: Id, current: AuthContext = Depends(require("users:manage")),
                 conn: Connection = Depends(get_connection)) -> UserSummary:
-    target = _get_user(conn, user_id)
+    target = _usable(conn, user_id)
     result = _set_flags(conn, user_id, failed_attempts=0, locked_until=None)
     _audit("unlock_user", current.username, target["username"])
     return result
 
 
-@router.post("/users/{user_id}/reset-password", response_model=TemporaryPassword, responses=NOT_FOUND)
+@router.post("/users/{user_id}/reset-password", response_model=TemporaryPassword,
+             responses={**NOT_FOUND, **CONFLICT})
 def reset_password(user_id: Id, request: Request, response: Response,
                    current: AuthContext = Depends(require("users:manage")),
                    conn: Connection = Depends(get_connection)) -> TemporaryPassword:
@@ -187,7 +209,7 @@ def reset_password(user_id: Id, request: Request, response: Response,
     every other endpoint refuses them, and after `expires_at` it no longer signs in.
     """
     _not_self(request, current, user_id, "reset_password")   # admins change their own password themselves
-    target = _get_user(conn, user_id)
+    target = _usable(conn, user_id)
     temporary = secrets.token_urlsafe(18)                     # 24 random characters, never logged
     expires_at = temporary_password_expiry()
     conn.execute(update(users).where(users.c.user_id == user_id).values(

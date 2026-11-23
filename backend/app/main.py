@@ -10,8 +10,8 @@ from sqlalchemy.exc import TimeoutError as PoolTimeout
 
 from slowapi.errors import RateLimitExceeded
 
-from app import (admin, anomalies, audit, auth, corrections, datasets, exports, file_scan, guard_reports, integrity,
-                 publications, security_monitor, sheets, site_sheets, sites, validation)
+from app import (account_deletions, admin, anomalies, audit, auth, corrections, datasets, exports, file_scan,
+                 guard_reports, integrity, publications, security_monitor, sheets, site_sheets, sites, validation)
 from app.config import settings
 from app.db import audit_engine, engine
 from app.ratelimit import limiter, too_many_requests
@@ -46,6 +46,7 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, too_many_requests)
 app.include_router(auth.router)
 app.include_router(admin.router)
+app.include_router(account_deletions.router)
 app.include_router(datasets.router)
 app.include_router(validation.router)
 app.include_router(corrections.router)

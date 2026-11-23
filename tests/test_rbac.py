@@ -137,7 +137,7 @@ def test_denial_is_logged_without_request_values(client, people, caplog):
 def test_me_lists_the_permissions_of_the_role(client, people):
     me = client.get("/auth/me", headers=bearer(token_for(client, "intern1"))).json()
     assert me["permissions"] == ["dashboard:quality", "files:scan", "sites:read"]
-    assert len(permissions_for("Admin")) == 13                     # with the sheets of new sites (DC-61)
+    assert len(permissions_for("Admin")) == 15                     # with deleting accounts (DC-63)
 
 
 # --------------------------------------------------------------------------- account administration
@@ -222,7 +222,8 @@ def test_user_list_never_contains_password_hashes(client, people):
     response = client.get("/admin/users", headers=bearer(token_for(client, "admin1")))
     assert response.status_code == 200 and len(response.json()) == 5
     assert "argon2" not in response.text and "password_hash" not in response.text
-    assert set(response.json()[0]) == {"user_id", "username", "role", "is_active", "locked", "must_change_password"}
+    assert set(response.json()[0]) == {"user_id", "username", "role", "is_active", "locked", "must_change_password",
+                                         "deleted", "deletion_waiting"}
 
 
 def test_unknown_user_gives_404(client, people):
