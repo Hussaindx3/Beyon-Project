@@ -274,12 +274,13 @@ before it:
   refused at once. A computer is enrolled on the lab laptop only (`python -m tools.enrol_device`), and its token
   travels on a USB stick, never through a browser.
 
-**Account deletions** (Admins and Auditors read; RAN Engineers decide), DC-63:
+**Account deletions** (Admins and Auditors read every request; RAN Engineers decide), DC-63 and DC-64:
 
-* **Figures:** requests waiting, deleted and refused.
-* **Requests:** newest first: the account, who asked and when, the status, the approvals (*1 of 2*), who approved
-  or refused, and when it ended.
-* **To decide** (RAN Engineers): select a waiting request, tick *I checked with my team that … is no longer
+* **Admins and Auditors:** the figures (requests waiting, deleted and refused) and every request, newest first: the
+  account, who asked and when, the status, the approvals (*1 of 2*), who approved or refused, and when it ended.
+* **RAN Engineers** see only **Waiting for you**: the requests they may still decide, without figures and without
+  the accounts already deleted or refused.
+* **To decide** (RAN Engineers): select a request, tick *I checked with my team that … is no longer
   needed*, then **Approve** or **Refuse**. You cannot decide a request you asked for, your own account's, or one you
   approved already, and an account made less than 7 days ago cannot decide (an Admin creates accounts). The second
   approval, by another engineer, deletes the account; one refusal ends the request. Home lists each request that

@@ -641,7 +641,11 @@ def account_action(account: dict, action: str, done: str) -> None:
 
 
 def deletions_page() -> None:
-    header("Account deletions", "An Admin asks to delete an account, and the account is disabled at once. Two RAN "
+    engineer = api().can("account_deletions:approve")
+    header("Account deletions", "Requests to delete an account that wait for your approval. An account is deleted "
+                                "when two RAN Engineers approve; one refusal ends the request. You never decide a "
+                                "request about your own account." if engineer else
+                                "An Admin asks to delete an account, and the account is disabled at once. Two RAN "
                                 "Engineers approve it, never the Admin who asked nor the account itself; the second "
                                 "approval deletes it for good. One refusal ends the request. A deleted account's name "
                                 "stays in the history and is never given to anyone else (DC-63).")
@@ -651,17 +655,21 @@ def deletions_page() -> None:
             data = logic.deletions_view(api())
     except ApiError as error:
         return handle(error)
+    me = api().me.get("username", "")
+    if not data["everything"]:                       # a RAN Engineer: only what waits for them (DC-64)
+        with panel("Waiting for you", "Select a request to approve or refuse it."):
+            picked = table(logic.deletion_rows(data["requests"]), logic.WAITING_COLUMNS,
+                           empty_text="Nothing waits for your approval.", key="deletions",
+                           on_select="rerun", selection_mode="single-row")
+            chosen = picked.selection.rows if picked else []
+            if chosen:
+                decide_deletion(data["requests"][chosen[0]], me)
+        return
     figures([("Waiting", f"{data['waiting']:,}"), ("Deleted", f"{data['deleted']:,}"),
              ("Refused", f"{data['refused']:,}")])
-    me = api().me.get("username", "")
-    with panel("Requests", "Newest first. Select a waiting request to approve or refuse it."
-               if api().can("account_deletions:approve") else "Newest first."):
-        picked = table(logic.deletion_rows(data["requests"]), logic.DELETION_COLUMNS,
-                       empty_text="No account has been asked to be deleted.", key="deletions",
-                       on_select="rerun", selection_mode="single-row")
-        chosen = picked.selection.rows if picked else []
-        if chosen and api().can("account_deletions:approve"):
-            decide_deletion(data["requests"][chosen[0]], me)
+    with panel("Requests", "Newest first."):
+        table(logic.deletion_rows(data["requests"]), logic.DELETION_COLUMNS,
+              empty_text="No account has been asked to be deleted.", key="deletions")
 
 
 def decide_deletion(request: dict, me: str) -> None:
