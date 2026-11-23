@@ -103,7 +103,8 @@ The first Admin's temporary password is shown once and must be changed at first 
 * Leaver or unused account: **disable** it first (`POST /admin/users/{id}/disable`). If it will never be needed
   again, the Admin may **ask to delete** it (*Ask to delete*, DC-63): two RAN Engineers approve on **Account
   deletions**, and the second approval deletes it for good. The account's row and name stay, because the audit log
-  keeps pointing at the name: a deleted account cannot sign in or be enabled, and its name is never reused.
+  keeps pointing at the name: a deleted account cannot sign in or be enabled. Its name may be given to a new
+  account (DC-66), which has its own ID; the creation names the deleted account's ID in the audit log.
 * Separation of duties: an Admin cannot change their own role or disable themselves, and does not approve data.
 
 ## 7. Backup and restore

@@ -3,7 +3,8 @@ requests that wait for them (DC-64).
 
 The account is disabled at once; the second approval by another engineer deletes it for good. Never the Admin
 who asked, never the account itself, never twice by one engineer, never an engineer whose account is less than
-7 days old. The account's row and the audit chain stay, and its name is never given to anyone else.
+7 days old. The account's row and the audit chain stay; its name may later be given to a new account, with
+its own ID (DC-66).
 """
 from datetime import datetime, timedelta, timezone
 
@@ -87,16 +88,32 @@ def test_two_engineers_delete_an_account_and_its_name_is_kept_for_the_history(cl
     assert client.patch(f"/admin/users/{target}/role", json={"role": "Auditor"},
                         headers=tokens["admin1"]).status_code == 409
     assert ask(client, lab).status_code == 409
-    taken = client.post("/admin/users", json={"username": "intern1", "role": "Intern",
-                                              "password": "a-long-enough-new-password"}, headers=tokens["admin1"])
-    assert taken.status_code == 409 and "deleted account" in taken.json()["detail"]
     with db.connect() as conn:
         with pytest.raises(ValueError, match="deleted"):
-            reset_password(conn, "intern1", "another-long-enough-password")
-        with pytest.raises(ValueError, match="never given to anyone else"):
-            create_user(conn, "intern1", "Intern", "another-long-enough-password")
+            reset_password(conn, "intern1", "another-long-enough-password")    # the deleted one: never again
     listed = {u["username"]: u for u in client.get("/admin/users", headers=tokens["admin1"]).json()}
     assert listed["intern1"]["deleted"] and not listed["intern1"]["deletion_waiting"]
+
+    # DC-66: the name may be given to a new account, with its own ID; the deleted one stays as it was
+    again = client.post("/admin/users", json={"username": "intern1", "role": "Intern",
+                                              "password": "a-long-enough-new-password"}, headers=tokens["admin1"])
+    assert again.status_code == 201 and again.json()["user_id"] != target and not again.json()["deleted"]
+    twice = client.post("/admin/users", json={"username": "intern1", "role": "Intern",
+                                              "password": "a-long-enough-new-password"}, headers=tokens["admin1"])
+    assert twice.status_code == 409                                        # one live account per name
+    with db.connect() as conn:
+        with pytest.raises(ValueError, match="already exists"):
+            create_user(conn, "intern1", "Intern", "another-long-enough-password")
+        reset_password(conn, "intern1", "another-long-enough-password")    # the new account, never the old one
+        both = conn.execute(select(users).where(users.c.username == "intern1")
+                            .order_by(users.c.user_id)).mappings().all()
+    assert [(u["user_id"], u["deleted_at"] is not None) for u in both] == [(target, True), (again.json()["user_id"],
+                                                                                           False)]
+    assert both[0]["password_hash"] == deleted["password_hash"] and not both[0]["is_active"]   # untouched
+    assert login(client, username="intern1", password="another-long-enough-password").status_code == 200
+    rows = {u["user_id"]: u for u in client.get("/admin/users", headers=tokens["admin1"]).json()}
+    assert rows[target]["deleted"] and not rows[again.json()["user_id"]]["deleted"]
+    assert client.post(f"/admin/users/{target}/enable", headers=tokens["admin1"]).status_code == 409
 
     # the history keeps its meaning: intern1's own events stay, and the chain still verifies
     with db.connect() as conn:
@@ -107,6 +124,8 @@ def test_two_engineers_delete_an_account_and_its_name_is_kept_for_the_history(cl
     messages = [r.getMessage() for r in caplog.records]
     assert any(m.startswith("account_deleted actor=eng2 target=intern1") and "approved_by=eng1,eng2" in m
                for m in messages)
+    assert any(m.startswith("admin_action action=create_user actor=admin1 target=intern1") and
+               m.endswith(f"reuses_name_of={target}") for m in messages)            # the reuse is on record (DC-66)
     assert all(r.levelname == "WARNING" for r in caplog.records
                if r.getMessage().startswith(("account_deleted", "account_deletion", "admin_action")))
 

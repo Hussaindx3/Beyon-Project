@@ -18,9 +18,10 @@ Rules (each refused with 403 or 409 and logged):
 * the second approval deletes the account: it can never sign in, be enabled, unlocked or given a password again.
 
 What "deleted" means here: the account's row stays with users.deleted_at set and an unusable password, so the
-tamper-evident audit chain and every record that names the account keep their meaning, and the name is never
-given to anyone else (nobody can later act under a name the history already holds). The requests and decisions
-are insert-only (migration 0016). Every step is a high-risk (WARNING) event in the audit chain.
+tamper-evident audit chain and every record that names the account keep their meaning. Its name may later be given
+to a new account (DC-66, the student's decision): the new account has its own ID, its creation names the deleted
+account's ID in the audit chain, and the two are told apart by ID and by the time of the deletion. The requests and
+decisions are insert-only (migration 0016). Every step is a high-risk (WARNING) event in the audit chain.
 """
 import logging
 import secrets

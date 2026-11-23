@@ -540,7 +540,8 @@ def admin_page() -> None:
     header("Accounts and devices", "Who may sign in, and which computers may send RAN Guard reports. An Admin "
                                    "manages access and does not work on the data; an Admin never changes their "
                                    "own account (SoD-4). An account is deleted only when two RAN Engineers "
-                                   "approve; its name stays in the history and is never given to anyone else.")
+                                   "approve; it stays in the history with its ID, and its name may be given to a new "
+                                   "account (DC-66).")
     show_notice()
     try:
         with st.spinner("Loading the accounts…"):
@@ -619,7 +620,7 @@ def delete_form(account: dict, name: str) -> None:
         return
     with st.form(f"delete-{account['user_id']}", border=False):
         sure = st.checkbox(f"Delete {name}: the account is disabled now and deleted for good when two RAN Engineers "
-                           "approve. Its name stays in the history and is never given to anyone else.")
+                           "approve. It stays in the history with its ID.")
         ask = st.form_submit_button("Ask to delete", icon=":material/person_remove:")
     if ask:
         if not sure:
@@ -648,7 +649,8 @@ def deletions_page() -> None:
                                 "An Admin asks to delete an account, and the account is disabled at once. Two RAN "
                                 "Engineers approve it, never the Admin who asked nor the account itself; the second "
                                 "approval deletes it for good. One refusal ends the request. A deleted account's name "
-                                "stays in the history and is never given to anyone else (DC-63).")
+                                "stays in the history with its ID (DC-63); a new account may later take the name, with an ID "
+                                "of its own (DC-66).")
     show_notice()
     try:
         with st.spinner("Loading the requests…"):

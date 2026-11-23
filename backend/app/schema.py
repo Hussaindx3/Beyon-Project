@@ -207,7 +207,9 @@ ROLES = ("Admin", "RAN Engineer", "Data Analyst", "Auditor", "Intern")
 users = Table(
     "users", metadata,
     Column("user_id", Integer, Identity(), primary_key=True),
-    Column("username", String(50), nullable=False, unique=True),
+    # unique among the accounts that are not deleted (index below): a deleted account's name may be given to a new
+    # account, which has its own ID (DC-66)
+    Column("username", String(50), nullable=False),
     Column("password_hash", Text, nullable=False),      # Argon2id hash, never the password
     Column("role", String(20), nullable=False),
     Column("is_active", Boolean, server_default="true", nullable=False),
@@ -220,12 +222,14 @@ users = Table(
     Column("temp_password_expires_at", DateTime(timezone=True)),
     Column("created_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
     # Deleted when two RAN Engineers approved it (DC-63): the row stays, so the history keeps its name and the name
-    # is never given to anyone else; it can never sign in or be enabled again
+    # stays with its ID (its name may be given to a new account, DC-66); it can never sign in or be enabled again
     Column("deleted_at", DateTime(timezone=True)),
     CheckConstraint("role IN ('Admin', 'RAN Engineer', 'Data Analyst', 'Auditor', 'Intern')",
                     name="ck_user_role"),
     schema=APP,
 )
+Index("uq_users_live_username", users.c.username, unique=True,
+      postgresql_where=users.c.deleted_at.is_(None), sqlite_where=users.c.deleted_at.is_(None))
 
 # Deleting an account (DC-63): an Admin asks, two RAN Engineers approve. Both tables are insert-only for the API.
 account_deletion = Table(

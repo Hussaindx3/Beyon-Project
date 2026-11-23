@@ -158,7 +158,8 @@ their own account (separation of duties), and every admin action is logged.
 for their own account), the account is disabled at once, and two RAN Engineers approve on *Account deletions*
 (never the Admin who asked nor the account itself, never from an account made in the last 7 days). The second
 approval deletes it for good; one refusal ends the request. The account's row stays, so the audit chain keeps its
-meaning, and its name is never given to anyone else.
+meaning. Its name may later be given to a new account, which has its own ID (DC-66); the reuse is a
+high-risk event that names the deleted account's ID.
 
 ## Generate synthetic data
 
