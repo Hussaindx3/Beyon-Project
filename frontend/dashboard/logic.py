@@ -529,10 +529,16 @@ def can_decide_deletion(request: dict, me: str) -> bool:
             and me not in (request["requested_by"], request["username"]))
 
 
+WAITING_COLUMNS = ["request", "account", "asked_by", "asked_at", "approvals"]      # what an engineer decides on
+
+
 def deletions_view(api) -> dict:
-    """The "Account deletions" page: every request, newest first."""
+    """The "Account deletions" page, newest first. The Admin and the Auditor see every request with the figures; a
+    RAN Engineer gets from the API only the requests that wait for their own decision (DC-64), and no figures."""
     requests = api.get("/account-deletions")
-    return {"requests": requests, "waiting": sum(r["status"] == "Waits for approval" for r in requests),
+    everything = not api.can("account_deletions:approve")
+    return {"requests": requests, "everything": everything,
+            "waiting": sum(r["status"] == "Waits for approval" for r in requests),
             "deleted": sum(r["status"] == "Deleted" for r in requests),
             "refused": sum(r["status"] == "Refused" for r in requests)}
 

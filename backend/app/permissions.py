@@ -54,7 +54,7 @@ PERMISSIONS: dict[str, frozenset] = {
     # Deleting an account (DC-63): an Admin asks (never for their own), two RAN Engineers approve (never the Admin
     # who asked, never the account itself, and never from an account made in the last 7 days)
     "users:delete":          frozenset({ADMIN}),
-    "account_deletions:read":    frozenset({ADMIN, ENGINEER, AUDITOR}),
+    "account_deletions:read":    frozenset({ADMIN, ENGINEER, AUDITOR}),     # Engineer: those waiting for them
     "account_deletions:approve": frozenset({ENGINEER}),
 }
 

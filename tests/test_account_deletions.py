@@ -1,4 +1,5 @@
-"""Deleting an account (DC-63): an Admin asks, two RAN Engineers approve. TC-71.
+"""Deleting an account (DC-63): an Admin asks, two RAN Engineers approve. TC-71. An engineer reads only the
+requests that wait for them (DC-64).
 
 The account is disabled at once; the second approval by another engineer deletes it for good. Never the Admin
 who asked, never the account itself, never twice by one engineer, never an engineer whose account is less than
@@ -165,6 +166,25 @@ def test_one_refusal_ends_the_request_and_the_admin_may_enable_the_account_again
     assert [r["status"] for r in listed] == ["Waits for approval", "Refused"]   # newest first
 
 
+def test_an_engineer_reads_only_the_requests_that_wait_for_them(client, db, lab):
+    """DC-64 (23 Nov, the student): an engineer sees only what waits for their own decision; the Admin and the
+    Auditor see every request, decided or not."""
+    tokens = lab["tokens"]
+    first = ask(client, lab).json()                                    # intern1
+    second = ask(client, lab, "analyst1", by="admin2").json()
+    read = lambda name: [r["request_id"] for r in client.get("/account-deletions", headers=tokens[name]).json()]
+    assert read("eng1") == read("eng2") == [second["request_id"], first["request_id"]]
+    client.post(f"/account-deletions/{first['request_id']}/approve", headers=tokens["eng1"])
+    assert read("eng1") == [second["request_id"]]                     # approved: no longer waits for eng1
+    assert read("eng2") == [second["request_id"], first["request_id"]]
+    client.post(f"/account-deletions/{first['request_id']}/approve", headers=tokens["eng2"])
+    client.post(f"/account-deletions/{second['request_id']}/refuse", headers=tokens["eng1"])
+    assert read("eng1") == read("eng2") == read("eng3") == []          # deleted and refused: an engineer sees none
+    assert read("auditor1") == read("admin1") == [second["request_id"], first["request_id"]]
+    statuses = [r["status"] for r in client.get("/account-deletions", headers=tokens["admin2"]).json()]
+    assert statuses == ["Refused", "Deleted"]
+
+
 # --------------------------------------------------------------------------- the dashboard
 
 def test_the_dashboard_hides_deleted_accounts_and_gives_engineers_the_task(client, db, lab):
@@ -249,8 +269,14 @@ def test_an_engineer_approves_on_the_page_only_with_the_box_ticked():
     page.session_state["api"] = fake
     page.run()
     assert not page.exception and [t.value for t in page.title] == ["Account deletions"]
-    assert {m.label: m.value for m in page.metric} == {"Waiting": "1", "Deleted": "0", "Refused": "0"}
+    assert not page.metric                                  # an engineer sees what waits for them, no figures (DC-64)
+    assert list(page.dataframe[0].value.columns) == ["request", "account", "asked_by", "asked_at", "approvals"]
     assert page.dataframe[0].value["approvals"].tolist() == ["1 of 2"]
+    auditor = testing.AppTest.from_function(deletions_page, default_timeout=30)   # the Auditor: everything
+    auditor.session_state["api"] = DeletionApi(username="auditor1", role="Auditor")
+    auditor.run()
+    assert {m.label: m.value for m in auditor.metric} == {"Waiting": "1", "Deleted": "0", "Refused": "0"}
+    assert "decided_at" in auditor.dataframe[0].value.columns
 
     choice = testing.AppTest.from_function(decide, default_timeout=30)    # a selected row: its approve form
     choice.session_state["api"] = fake

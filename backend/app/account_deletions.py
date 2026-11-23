@@ -4,7 +4,8 @@ Before this an account could only be disabled. The student asked (22-23 Nov) tha
 needed can be deleted for good, "but for the strength of the project only when two RAN Engineers approve".
 
     POST /admin/users/{id}/delete-request       users:delete           the Admin asks; the account is disabled at once
-    GET  /account-deletions                     account_deletions:read the requests, newest first
+    GET  /account-deletions                     account_deletions:read the requests, newest first (an engineer:
+                                                                       only those waiting for them, DC-64)
     POST /account-deletions/{id}/approve        account_deletions:approve   one of the two approvals
     POST /account-deletions/{id}/refuse         account_deletions:approve   ends the request
 
@@ -35,6 +36,7 @@ from app.auth import AuthContext, sessions_cutoff
 from app.authz import NOT_ALLOWED, require, route_template
 from app.db import get_connection
 from app.params import Id
+from app.permissions import ENGINEER
 from app.responses import CONFLICT, FORBIDDEN, INVALID, NOT_FOUND, UNAUTHORIZED
 from app.schema import account_deletion, account_deletion_decision, users
 from app.security import hash_password
@@ -128,10 +130,22 @@ def request_deletion(user_id: Id, request: Request, current: AuthContext = Depen
 @router.get("/account-deletions", response_model=list[Deletion])
 def list_deletions(current: AuthContext = Depends(require("account_deletions:read")),
                    conn: Connection = Depends(get_connection)) -> list[Deletion]:
-    """Every request to delete an account, newest first (at most 100)."""
+    """The requests to delete an account, newest first (at most 100). The Admin and the Auditor read every request;
+    a RAN Engineer only those that still wait for their own decision (DC-64): who was deleted, refused or asked
+    about before is not an engineer's business (least privilege)."""
     rows = conn.execute(select(account_deletion).order_by(account_deletion.c.request_id.desc())
                         .limit(100)).mappings().all()
-    return [describe(conn, row) for row in rows]
+    found = [describe(conn, row) for row in rows]
+    if current.role == ENGINEER:
+        found = [d for d in found if waits_for(d, current.username)]
+    return found
+
+
+def waits_for(deletion: Deletion, username: str) -> bool:
+    """A request this person may still decide: waiting, not asked by them, not about their own account, and not
+    decided by them yet (a refusal ends the request, so only approvals remain to check)."""
+    return (deletion.status == "Waits for approval" and username not in deletion.approved_by
+            and username not in (deletion.requested_by, deletion.username))
 
 
 def _decide(conn: Connection, request_id: int, current: AuthContext, decision: str):
