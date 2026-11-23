@@ -28,7 +28,7 @@ BLOCKING_NOTE = ("Severity says how serious an issue is; its rule decides whethe
 FORMULA_START = ("=", "+", "-", "@", "\uff1d", "\uff0b", "\uff0d", "\uff20")   # also full-width
 CONTROL_START = ("\t", "\r", "\n")
 TIME_COLUMNS = {"occurred_at", "checked_at", "started_at", "triaged_at", "found_at", "published_at", "detected_at",
-                "proposed_at", "decided_at"}
+                "proposed_at", "decided_at", "asked_at"}     # table() turns these into Bahrain time, once
 BAHRAIN = timezone(timedelta(hours=3))
 
 # page key -> (title, permission needed); the first is the default page after sign-in
@@ -512,13 +512,13 @@ DELETION_COLUMNS = ["request", "account", "asked_by", "asked_at", "status", "app
 
 
 def deletion_rows(requests: list) -> list:
-    """GET /account-deletions as table rows, every state in words."""
+    """GET /account-deletions as table rows, every state in words. The times stay as the API gives them (UTC):
+    table() shows them in Bahrain time, once (converting them here too showed 09:33 as 12:33, DC-65)."""
     return [{"request": r["request_id"], "account": neutralise(r["username"]),
-             "asked_by": neutralise(r["requested_by"]), "asked_at": local_time(r["requested_at"]),
+             "asked_by": neutralise(r["requested_by"]), "asked_at": r["requested_at"],
              "status": r["status"], "approvals": f"{r['approvals']} of {DELETION_APPROVALS}",
              "approved_by": ", ".join(neutralise(n) for n in r["approved_by"]),
-             "refused_by": neutralise(r["refused_by"] or ""),
-             "decided_at": local_time(r["decided_at"]) if r["decided_at"] else ""}
+             "refused_by": neutralise(r["refused_by"] or ""), "decided_at": r["decided_at"]}
             for r in requests]
 
 

@@ -224,7 +224,15 @@ def test_who_may_still_decide_a_request_on_the_page():
     hostile = logic.deletion_rows([{"request_id": 1, "username": "=cmd", "requested_by": "admin1",
                                     "requested_at": "2026-11-23T05:00:00Z", "status": "Refused", "approvals": 0,
                                     "approved_by": [], "refused_by": "eng2", "decided_at": "2026-11-23T06:00:00Z"}])
-    assert hostile[0]["account"] == "'=cmd" and hostile[0]["decided_at"] == "2026-11-23 09:00"
+    assert hostile[0]["account"] == "'=cmd"
+    shown = logic.rows(hostile, logic.DELETION_COLUMNS)[0]                   # what table() puts on the screen
+    assert (shown["asked_at"], shown["decided_at"]) == ("2026-11-23 08:00", "2026-11-23 09:00")   # once (DC-65)
+    waiting = logic.rows(logic.deletion_rows([{**{"request_id": 2, "username": "eng4", "requested_by": "admin1",
+                                                   "requested_at": "2026-11-23T06:32:00Z", "status": "Deleted",
+                                                   "approvals": 2, "approved_by": ["eng2", "eng3"],
+                                                   "refused_by": None, "decided_at": "2026-11-23T06:33:00Z"}}]),
+                         logic.DELETION_COLUMNS)[0]
+    assert (waiting["asked_at"], waiting["decided_at"]) == ("2026-11-23 09:32", "2026-11-23 09:33")   # not 12:33
 
 
 # --------------------------------------------------------------------------- the pages (Streamlit)
