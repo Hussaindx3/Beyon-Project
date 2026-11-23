@@ -40,8 +40,22 @@ def temporary_password_expiry() -> datetime:
     return datetime.now(timezone.utc) + timedelta(hours=settings.temp_password_hours)
 
 
+def live_account(conn, username: str):
+    """The account with this name that is not deleted, if any: a deleted account's name may be given to a new
+    account, with its own ID (DC-66), so a name alone never picks a deleted one."""
+    return conn.execute(select(users).where(users.c.username == username, users.c.deleted_at.is_(None))
+                        ).mappings().first()
+
+
+def deleted_ids(conn, username: str) -> list:
+    """The IDs of the deleted accounts that had this name, oldest first."""
+    return conn.execute(select(users.c.user_id).where(users.c.username == username, users.c.deleted_at.is_not(None))
+                        .order_by(users.c.user_id)).scalars().all()
+
+
 def create_user(conn, username: str, role: str, password: str, temporary: bool = False) -> int:
-    """Create an account. temporary=True: the password must be changed at first sign-in."""
+    """Create an account. temporary=True: the password must be changed at first sign-in. A name already used by a
+    deleted account may be given again: the new account has its own ID (DC-66)."""
     if not USERNAME_RULE.fullmatch(username or ""):
         raise ValueError("Username must be 3-50 characters: letters, digits, '.', '_' or '-'")
     if role not in ROLES:
@@ -49,10 +63,8 @@ def create_user(conn, username: str, role: str, password: str, temporary: bool =
     problems = password_problems(password, username)
     if problems:
         raise ValueError("Password " + "; ".join(problems))
-    existing = conn.execute(select(users.c.deleted_at).where(users.c.username == username)).first()
-    if existing:
-        raise ValueError(f"User '{username}' already exists" if existing.deleted_at is None else
-                         f"The name '{username}' belonged to a deleted account: it is never given to anyone else")
+    if live_account(conn, username):
+        raise ValueError(f"User '{username}' already exists")
     user_id = conn.execute(
         insert(users).values(username=username, role=role, password_hash=hash_password(password),
                              is_active=True, failed_attempts=0, must_change_password=temporary,
@@ -65,15 +77,14 @@ def create_user(conn, username: str, role: str, password: str, temporary: bool =
 def reset_password(conn, username: str, password: str) -> None:
     """A new temporary password for an account: it must be changed at first sign-in; the account is unlocked
     and every session it had ends at once (as POST /admin/users/{id}/reset-password)."""
-    row = conn.execute(select(users.c.user_id, users.c.deleted_at).where(users.c.username == username)).first()
+    row = live_account(conn, username)
     if row is None:
-        raise ValueError(f"User '{username}' does not exist")
-    if row.deleted_at is not None:
-        raise ValueError(f"User '{username}' is deleted (DC-63): the account can never be used again")
+        raise ValueError(f"User '{username}' is deleted (DC-63): the account can never be used again"
+                         if deleted_ids(conn, username) else f"User '{username}' does not exist")
     problems = password_problems(password, username)
     if problems:
         raise ValueError("Password " + "; ".join(problems))
-    conn.execute(update(users).where(users.c.username == username).values(
+    conn.execute(update(users).where(users.c.user_id == row["user_id"]).values(      # never a deleted one
         password_hash=hash_password(password), failed_attempts=0, locked_until=None,
         tokens_valid_after=datetime.now(timezone.utc).replace(microsecond=0),     # every session ends
         must_change_password=True, temp_password_expires_at=temporary_password_expiry()))
@@ -128,9 +139,15 @@ def main() -> None:
             user_id = create_user(conn, args.username, args.role, password, temporary=temporary)
         except ValueError as error:
             raise SystemExit(f"User not created: {error}")
+    with engine.connect() as conn:
+        before = [i for i in deleted_ids(conn, args.username) if i != user_id]
+    reused = f" reuses_name_of={','.join(map(str, before))}" if before else ""
     audited(f"admin_action action=create_user actor=cli target={args.username} "
-            f"role={args.role.replace(' ', '_')}")
+            f"role={args.role.replace(' ', '_')} user_id={user_id}{reused}")
     print(f"Created user '{args.username}' (id {user_id}) with role '{args.role}'.")
+    if before:
+        print(f"The name belonged to deleted account(s) {', '.join(map(str, before))}: this is a new account with its "
+              f"own ID, and the history before shows the old one.")
     if args.generate:
         print(f"Generated password (shown only once, store it safely): {password}")
     if temporary:

@@ -32,7 +32,7 @@ from app.responses import CONFLICT, FORBIDDEN, INVALID, NOT_FOUND, UNAUTHORIZED
 from app.account_deletions import DELETED, waiting_for
 from app.schema import ROLES, users
 from app.security import hash_password, password_problems
-from app.users import create_user, temporary_password_expiry
+from app.users import create_user, deleted_ids, live_account, temporary_password_expiry
 
 router = APIRouter(prefix="/admin", tags=["Administration"],
                    responses={**UNAUTHORIZED, **FORBIDDEN, **INVALID})
@@ -137,12 +137,12 @@ def add_user(body: NewUser, current: AuthContext = Depends(require("users:manage
     if problems:
         raise HTTPException(422,
                             "Password does not meet the policy: " + "; ".join(problems))
-    existing = conn.execute(select(users.c.deleted_at).where(users.c.username == body.username)).first()
-    if existing:
-        raise HTTPException(status.HTTP_409_CONFLICT, "User already exists" if existing.deleted_at is None else
-                            "The name belonged to a deleted account: it is never given to anyone else")
+    if live_account(conn, body.username):
+        raise HTTPException(status.HTTP_409_CONFLICT, "User already exists")
+    before = deleted_ids(conn, body.username)          # a deleted account's name may be given again (DC-66)
     user_id = create_user(conn, body.username, body.role, body.password, temporary=True)
-    _audit("create_user", current.username, body.username, role=body.role)
+    _audit("create_user", current.username, body.username, role=body.role, user_id=user_id,
+           **({"reuses_name_of": ",".join(map(str, before))} if before else {}))
     return _summary(_get_user(conn, user_id))
 
 

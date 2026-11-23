@@ -54,7 +54,8 @@ def test_the_command_line_types_the_password_in_hidden_and_writes_the_action_to_
     with db.connect() as conn:
         actions = [r.message for r in conn.execute(select(audit_event.c.message)
                                                    .where(audit_event.c.event_type == "admin_action"))]
-    assert actions == ["admin_action action=create_user actor=cli target=guest1 role=Intern",
+    assert actions == [f"admin_action action=create_user actor=cli target=guest1 role=Intern "
+                       f"user_id={account(db, 'guest1')['user_id']}",                # its own ID (DC-66)
                        "admin_action action=reset_password actor=cli target=guest1"]
 
 

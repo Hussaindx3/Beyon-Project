@@ -242,8 +242,10 @@ def _second_person(conn: Connection, batch, current: AuthContext, action: str) -
         raise HTTPException(status.HTTP_403_FORBIDDEN,
                             "Another engineer must approve or refuse a site sheet: you uploaded this one")
     if current.role == ADMIN:
-        made = conn.execute(select(users.c.created_at).where(users.c.username == batch["loaded_by"])).scalar()
-        made = made.replace(tzinfo=timezone.utc) if made is not None and made.tzinfo is None else made
+        # the account that had this name when the sheet came (a deleted account's name may be given again, DC-66)
+        times = [t.replace(tzinfo=timezone.utc) if t.tzinfo is None else t for t in conn.execute(
+            select(users.c.created_at).where(users.c.username == batch["loaded_by"])).scalars()]
+        made = max((t for t in times if t <= batch_time(batch)), default=None)
         if made is None or made > batch_time(batch) - timedelta(days=NEW_ACCOUNT_DAYS):
             security_log.warning("site_sheet_refused reason=new_account action=%s sheet=%s username=%s",
                                  action, batch["batch_id"], current.username)

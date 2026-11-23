@@ -258,7 +258,8 @@ before it:
 * **Ask to delete** (DC-63): tick the box, then *Ask to delete*. The account is disabled at once and shows
   *Deletion waits for approval*; two RAN Engineers decide on **Account deletions**. When both approve, the account
   is deleted for good and leaves the list (it is counted under *Deleted*); its name stays in the history and can
-  never be given to anyone else. If an engineer refuses, the account stays disabled and you may enable it again.
+  be given to a new account later, which has its own ID (DC-66). If an engineer refuses, the account stays
+  disabled and you may enable it again.
 * **A new account or a new password is never made on this page**, so no password is ever on a screen. On the lab
   laptop, put a generated password in the clipboard, then type one of these and paste the password (right-click)
   when asked; it is temporary, so the person chooses their own at first sign-in, within 24 hours:

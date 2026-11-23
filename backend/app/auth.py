@@ -99,7 +99,8 @@ def _unauthorized(detail: str) -> HTTPException:
 @limiter.limit(login_limit)
 def login(request: Request, body: LoginRequest, conn: Connection = Depends(get_connection)) -> TokenResponse:
     now = datetime.now(timezone.utc)
-    user = conn.execute(select(users).where(users.c.username == body.username)).mappings().first()
+    user = conn.execute(select(users).where(users.c.username == body.username,
+                                            users.c.deleted_at.is_(None))).mappings().first()   # DC-66
 
     if user is None:
         verify_password(DUMMY_HASH, body.password)   # same work as a real check
