@@ -39,6 +39,10 @@ built or run; for that, see the README and the runbook. The lab holds **syntheti
    all. To try two accounts at once (an Admin and an engineer, say), sign in to each in its own tab.
 4. **Sign out** (left menu) when you finish: it ends that tab's sign-in at once (and a duplicate of that tab).
    Accounts signed in other tabs stay signed in until you sign them out too.
+5. **Forgot your password?** Open it under the sign-in form, type your username and press **Tell an Admin**. The
+   Admins are told; an Admin checks it is really you and gives you a temporary password **in person**, and you
+   choose your own when you sign in with it. Nothing changes on your account until then. The page shows the same
+   sentence whatever name you type, and nobody will ever ask for your password by e-mail, chat or phone (DC-68).
 
 | Message | What it means | What to do |
 |---|---|---|
@@ -260,6 +264,11 @@ before it:
   is deleted for good and leaves the list (it is counted under *Deleted*); its name stays in the history and can
   be given to a new account later, which has its own ID (DC-66). If an engineer refuses, the account stays
   disabled and you may enable it again.
+* **Forgot password requests** (DC-68): people who pressed *Forgot your password?* on the sign-in page, the waiting
+  ones first (*Home* also tells you how many wait). Check it is really the person, face to face or on a phone number
+  you already know. Select the request: it shows the reset command for that account; type it on the lab server and
+  give the temporary password in person, and the request closes by itself (*Password given*). If the person did not
+  ask, tick the box and **Dismiss**. Your own request is answered by another Admin.
 * **A new account or a new password is never made on this page**, so no password is ever on a screen. On the lab
   laptop, put a generated password in the clipboard, then type one of these and paste the password (right-click)
   when asked; it is temporary, so the person chooses their own at first sign-in, within 24 hours:

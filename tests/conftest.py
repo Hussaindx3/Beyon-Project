@@ -12,6 +12,7 @@ os.environ.setdefault("DATA_ENCRYPTION_KEY", "test-only-data-encryption-key-at-l
 os.environ.setdefault("POSTGRES_HOST", "127.0.0.1")
 os.environ.setdefault("POSTGRES_PORT", "5999")  # nothing listens here, so the DB is "down"
 os.environ.setdefault("LOGIN_RATE_LIMIT", "1000/minute")  # high for normal tests; the rate-limit test lowers it
+os.environ.setdefault("FORGOT_PASSWORD_RATE_LIMIT", "1000/minute")  # high too; its own test lowers it
 
 import pytest  # noqa: E402
 

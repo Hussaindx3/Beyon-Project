@@ -161,6 +161,17 @@ approval deletes it for good; one refusal ends the request. The account's row st
 meaning. Its name may later be given to a new account, which has its own ID (DC-66); the reuse is a
 high-risk event that names the deleted account's ID.
 
+**Forgot your password? (DC-68)** The sign-in page has *Forgot your password?*: the person types their username and
+the Admins are told (`POST /auth/forgot-password`, no sign-in). The answer is the same for every name, so it tells
+nobody which accounts exist; the request changes nothing on the account (no lock, no new password), one request
+waits per account, a disabled account gets none, and the requests are limited per address (5 an hour in the API,
+the sign-in's limit in Nginx). The Admin sees the requests on *Accounts and devices* and on *Home*, checks it is
+really the person, and gives a temporary password in person with `python -m app.users reset` on the lab server
+(or `POST /admin/users/{id}/reset-password`), which closes the request; or dismisses it
+(`POST /admin/password-resets/{id}/dismiss`), never for their own account. The lab sends no e-mail and a password
+is never on a screen. Requests and their ends are insert-only tables (migration 0018) and every step is in the
+audit chain.
+
 ## Generate synthetic data
 
 The generator uses only the Python standard library, so it runs without installing anything:
@@ -470,7 +481,7 @@ Desktop and wait about a minute.
 | Anomalies and site risk | Engineer, Analyst, Auditor | Findings of an anomaly run by detector, the sites with the highest risk, the findings table; Engineers can triage |
 | Security | Admin, Auditor | User risk, behaviour findings, integrity checks, recent warnings; only the Auditor can triage; chain verification; a *Live* switch that shows new warnings as they arrive (read again every 15 seconds) |
 | Audit log | Admin, Auditor | Every event of a period (24 hours to 90 days) filtered by severity, type, user and words; events per day and by type; the newest whole-chain check; one event's own seal and link to the one before (*Intact* or *Broken*); a *Live* switch that shows the newest events as they arrive |
-| Accounts and devices | Admin | Accounts by role and state (change a role, disable, enable, unlock; never one's own); RAN Guard computers from the audit chain (revoke a token). No password is ever made or shown here: `python -m app.users create --temporary` / `reset` on the laptop; ask to delete an account (DC-63) |
+| Accounts and devices | Admin | Accounts by role and state (change a role, disable, enable, unlock; never one's own); the *Forgot your password?* requests, waiting first, with the reset command or Dismiss (DC-68); RAN Guard computers from the audit chain (revoke a token). No password is ever made or shown here: `python -m app.users create --temporary` / `reset` on the laptop; ask to delete an account (DC-63) |
 | Account deletions | Admin, Auditor (every request), RAN Engineer (only those waiting for them, to approve or refuse) | The requests to delete an account: two RAN Engineers approve, never the Admin who asked nor the account itself; the second approval deletes it, one refusal ends the request (DC-63, DC-64) |
 | Add sites | Engineer, Analyst (upload), Engineer or the Admin as manager (decide), Auditor (reads) | New sites from one .xlsx or .csv sheet with the site columns: checked at once by every rule; each row *To add* or *Kept out* with its reason in words (already in the official data, a probable duplicate of an official site, a blocking rule); another engineer approves (a sealed publication: *Sites* on Home rises) or refuses it with a note; the Admin may decide as the manager, never for an account made in the last 7 days (DC-61) |
 | Check a sheet | Engineer, Analyst | Upload any .xlsx or .csv site sheet (20 MB): problems by severity and rule, with their Excel row, a quality score, every column profiled, distributions, repeats and far-out values; the file is not stored, only its counts and score under the department chosen first |

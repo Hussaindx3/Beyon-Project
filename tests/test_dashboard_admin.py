@@ -121,6 +121,12 @@ ACCOUNTS = [{"user_id": 1, "username": "admin1", "role": "Admin", "is_active": T
              "must_change_password": False}]
 
 
+RESETS = [{"request_id": 4, "user_id": 7, "username": "eng4", "requested_at": "2026-12-06T07:10:00Z",
+           "status": "Password given", "closed_by": "admin1", "closed_at": "2026-12-06T07:30:00Z"},
+          {"request_id": 5, "user_id": 7, "username": "eng4", "requested_at": "2026-12-06T08:00:00Z",
+           "status": "Waiting", "closed_by": None, "closed_at": None}]
+
+
 class AdminApi:
     def __init__(self):
         self.me = {"username": "admin1", "role": "Admin", "permissions": permissions_of("Admin")}
@@ -135,6 +141,8 @@ class AdminApi:
         if path == "/audit/events":
             found = [e for e in ENROLLED if params["event_type"] == "guard_device_enrolled"]
             return {"total": len(found), "items": found}
+        if path == "/admin/password-resets":                        # DC-68
+            return RESETS
         raise AssertionError(path)
 
     def post(self, path, body=None, timeout=None):
@@ -166,7 +174,8 @@ def test_the_page_shows_counts_the_commands_and_both_tables_and_no_password():
     assert {m.label: m.value for m in page.metric}["Locked"] == "1"
     assert "app.users create" in page.code[0].value and "app.users reset" in page.code[0].value
     assert page.dataframe[0].value["note"].tolist() == ["You", ""]
-    assert page.dataframe[1].value["computer"].tolist() == ["BTC-LT-0999", "BTC-LT-0412", "OLD-PC"]
+    assert page.dataframe[1].value["status"].tolist() == ["Waiting", "Password given"]    # DC-68: waiting first
+    assert page.dataframe[2].value["computer"].tolist() == ["BTC-LT-0999", "BTC-LT-0412", "OLD-PC"]
     assert not any("password" in str(v).lower() and len(str(v)) > 20 for v in page.dataframe[0].value.values.ravel())
 
 

@@ -26,7 +26,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import insert, select, update
 
 from app.config import settings
-from app.schema import ROLES, users
+from app.schema import ROLES, password_reset_outcome, password_reset_request, users
 from app.security import hash_password, password_problems
 
 
@@ -74,9 +74,27 @@ def create_user(conn, username: str, role: str, password: str, temporary: bool =
     return user_id
 
 
-def reset_password(conn, username: str, password: str) -> None:
+def waiting_resets(conn, user_id: int) -> list:
+    """The IDs of this account's "Forgot your password?" requests that are still waiting (DC-68)."""
+    closed = select(password_reset_outcome.c.request_id)
+    return conn.execute(select(password_reset_request.c.request_id)
+                        .where(password_reset_request.c.user_id == user_id,
+                               password_reset_request.c.request_id.not_in(closed))).scalars().all()
+
+
+def close_resets(conn, user_id: int, by: str, outcome: str = "reset") -> list:
+    """End this account's waiting requests (DC-68): a temporary password was given (reset) or an Admin dismissed
+    them. Insert-only: the end is a new row. The caller commits."""
+    waiting = waiting_resets(conn, user_id)
+    for request_id in waiting:
+        conn.execute(insert(password_reset_outcome).values(request_id=request_id, outcome=outcome, decided_by=by))
+    return waiting
+
+
+def reset_password(conn, username: str, password: str, by: str = "cli") -> list:
     """A new temporary password for an account: it must be changed at first sign-in; the account is unlocked
-    and every session it had ends at once (as POST /admin/users/{id}/reset-password)."""
+    and every session it had ends at once (as POST /admin/users/{id}/reset-password). A waiting "Forgot your
+    password?" request of the account is closed (DC-68)."""
     row = live_account(conn, username)
     if row is None:
         raise ValueError(f"User '{username}' is deleted (DC-63): the account can never be used again"
@@ -88,7 +106,9 @@ def reset_password(conn, username: str, password: str) -> None:
         password_hash=hash_password(password), failed_attempts=0, locked_until=None,
         tokens_valid_after=datetime.now(timezone.utc).replace(microsecond=0),     # every session ends
         must_change_password=True, temp_password_expires_at=temporary_password_expiry()))
+    closed = close_resets(conn, row["user_id"], by)
     conn.commit()
+    return closed
 
 
 def typed_password() -> str:
@@ -124,12 +144,15 @@ def main() -> None:
         password = typed_password()
         with engine.connect() as conn:
             try:
-                reset_password(conn, args.username, password)
+                closed = reset_password(conn, args.username, password)
             except ValueError as error:
                 raise SystemExit(f"Password not changed: {error}")
-        audited(f"admin_action action=reset_password actor=cli target={args.username}")
+        extra = f" reset_requests_closed={len(closed)}" if closed else ""
+        audited(f"admin_action action=reset_password actor=cli target={args.username}{extra}")
         print(f"New temporary password set for '{args.username}': it must be changed at first sign-in, within "
               f"{settings.temp_password_hours} hours. The account is unlocked and its sessions have ended.")
+        if closed:
+            print("Their \"Forgot your password?\" request is closed. Give the password in person.")
         return
 
     temporary = args.generate or args.temporary

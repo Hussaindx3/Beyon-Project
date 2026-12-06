@@ -257,6 +257,27 @@ account_deletion_decision = Table(
     schema=APP,
 )
 
+# "Forgot your password?" (DC-68): a person asks on the sign-in page; an Admin gives a temporary password in person
+# and the request closes. Both tables are insert-only for the API: a request is never changed, its end is a new row.
+password_reset_request = Table(
+    "password_reset_request", metadata,
+    Column("request_id", Integer, Identity(), primary_key=True),
+    Column("user_id", Integer, ForeignKey(f"{APP}.users.user_id"), nullable=False),
+    Column("username", String(50), nullable=False),            # the account, as it was named
+    Column("requested_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
+    schema=APP,
+)
+
+password_reset_outcome = Table(
+    "password_reset_outcome", metadata,
+    Column("request_id", Integer, ForeignKey(f"{APP}.password_reset_request.request_id"), primary_key=True),
+    Column("outcome", String(10), nullable=False),             # reset: a temporary password was given; dismissed
+    Column("decided_by", String(50), nullable=False),          # the Admin, or "cli" for the lab server's command
+    Column("decided_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
+    CheckConstraint("outcome IN ('reset', 'dismissed')", name="ck_reset_outcome"),
+    schema=APP,
+)
+
 revoked_tokens = Table(
     "revoked_tokens", metadata,
     Column("jti", String(36), primary_key=True),          # unique ID of a logged-out token

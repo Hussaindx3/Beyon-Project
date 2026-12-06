@@ -122,6 +122,8 @@ def test_every_answer_carries_the_security_headers():
 def test_login_is_limited_and_uploads_are_capped_by_the_proxy_too():
     login = NGINX.split("location = /auth/login", 1)[1].split("}", 1)[0]
     assert "limit_req zone=login" in login and "rate=10r/m" in NGINX
+    forgot = NGINX.split("location = /auth/forgot-password", 1)[1].split("}", 1)[0]       # DC-68
+    assert "limit_req zone=login" in forgot
     assert "client_max_body_size 101m;" in NGINX
     assert "return 429 '{\"detail\":\"Too many requests\"}'" in NGINX          # same generic answer as the API
 

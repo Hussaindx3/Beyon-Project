@@ -51,6 +51,7 @@ class Settings(BaseSettings):
     lockout_threshold: int = 5           # failed logins before the account is locked
     lockout_minutes: int = 15            # how long the lock lasts
     login_rate_limit: str = "10/minute"  # login attempts allowed per client address (then HTTP 429)
+    forgot_password_rate_limit: str = "5/hour"  # "Forgot your password?" requests per client address (DC-68)
     temp_password_hours: int = 24        # a temporary password must be replaced within this time
     upload_max_mb: int = 100             # largest dataset upload (all six files together)
 

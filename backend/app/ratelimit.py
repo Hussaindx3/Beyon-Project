@@ -28,6 +28,12 @@ def login_limit() -> str:
     return settings.login_rate_limit
 
 
+def forgot_password_limit() -> str:
+    """"Forgot your password?" requests per client address (DC-68): a request only tells the Admins, but a flood of
+    them would bury the real ones."""
+    return settings.forgot_password_rate_limit
+
+
 async def too_many_requests(request: Request, exc: RateLimitExceeded) -> JSONResponse:
     route = getattr(request.scope.get("route"), "path", "unknown")
     retry_after = exc.limit.limit.get_expiry() if getattr(exc, "limit", None) else 60
