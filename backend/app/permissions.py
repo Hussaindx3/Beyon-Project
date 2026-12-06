@@ -62,7 +62,9 @@ PERMISSIONS: dict[str, frozenset] = {
 # signed-in user, and (except the user's own session routes) a permission.
 # "/guard/reports" needs no signed-in user: RAN Guard computers send a device token instead, which
 # app/guard_reports.py checks (a token for its own audience that only allows reports).
-PUBLIC_ROUTES = frozenset({"/health", "/health/db", "/auth/login", "/guard/reports"})
+# "/auth/forgot-password" needs none either: a person who forgot their password cannot sign in. It only tells the
+# Admins, with the same answer for every name and a limit per address (app/password_resets.py, DC-68).
+PUBLIC_ROUTES = frozenset({"/health", "/health/db", "/auth/login", "/auth/forgot-password", "/guard/reports"})
 SESSION_ROUTES = frozenset({"/auth/me", "/auth/logout", "/auth/change-password"})
 
 

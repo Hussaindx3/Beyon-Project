@@ -238,7 +238,8 @@ def test_sign_in_page_and_an_interns_view():
     page = testing.AppTest.from_file(str(DASHBOARD / "app.py"), default_timeout=30)
     page.run()
     assert [t.value for t in page.title] == ["RAN Data Security"]
-    assert [i.label for i in page.text_input] == ["Username", "Password"]
+    assert [i.label for i in page.text_input] == ["Username", "Password", "Username"]     # the last: DC-68
+    assert [e.label for e in page.expander] == ["Forgot your password?"]
 
     page = testing.AppTest.from_file(str(DASHBOARD / "app.py"), default_timeout=30)
     page.session_state["api"] = FakeApi("Intern")

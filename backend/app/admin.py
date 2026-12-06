@@ -32,7 +32,7 @@ from app.responses import CONFLICT, FORBIDDEN, INVALID, NOT_FOUND, UNAUTHORIZED
 from app.account_deletions import DELETED, waiting_for
 from app.schema import ROLES, users
 from app.security import hash_password, password_problems
-from app.users import create_user, deleted_ids, live_account, temporary_password_expiry
+from app.users import close_resets, create_user, deleted_ids, live_account, temporary_password_expiry
 
 router = APIRouter(prefix="/admin", tags=["Administration"],
                    responses={**UNAUTHORIZED, **FORBIDDEN, **INVALID})
@@ -215,8 +215,10 @@ def reset_password(user_id: Id, request: Request, response: Response,
     conn.execute(update(users).where(users.c.user_id == user_id).values(
         password_hash=hash_password(temporary), failed_attempts=0, locked_until=None,
         tokens_valid_after=sessions_cutoff(), must_change_password=True, temp_password_expires_at=expires_at))
+    closed = close_resets(conn, user_id, current.username)   # a waiting "Forgot your password?" request (DC-68)
     conn.commit()
-    _audit("reset_password", current.username, target["username"])
+    _audit("reset_password", current.username, target["username"],
+           **({"reset_requests_closed": len(closed)} if closed else {}))
     response.headers["Cache-Control"] = "no-store"            # browsers and proxies must not keep the password
     return TemporaryPassword(user_id=user_id, username=target["username"], temporary_password=temporary,
                              expires_at=expires_at)

@@ -559,10 +559,40 @@ def device_rows(enrolled: list, revoked: list, today=None) -> list:
     return rows
 
 
+ACCOUNT_NAME = re.compile(r"^[A-Za-z0-9_.-]{3,50}$")               # the API's rule for a username
+
+
+def valid_username(name: str) -> bool:
+    return bool(ACCOUNT_NAME.fullmatch(name or ""))
+
+
+RESET_COLUMNS = ["request", "account", "asked_at", "status", "closed_by", "closed_at"]
+
+
+def reset_rows(requests: list) -> list:
+    """GET /admin/password-resets as table rows (DC-68), the waiting ones first, then the newest. The times stay
+    as the API gives them (UTC): table() shows them in Bahrain time."""
+    ordered = sorted(requests, key=lambda r: (r["status"] != "Waiting", -r["request_id"]))
+    return [{"request": r["request_id"], "account": neutralise(r["username"]), "asked_at": r["requested_at"],
+             "status": r["status"], "closed_by": neutralise(r["closed_by"] or ""), "closed_at": r["closed_at"]}
+            for r in ordered]
+
+
+def waiting_resets(requests: list, me: str) -> list:
+    """The requests this Admin may act on: waiting, and not about their own account (SoD-4)."""
+    return [r for r in requests if r["status"] == "Waiting" and r["username"] != me]
+
+
+def reset_command(username: str) -> str:
+    """The lab server's command that gives this account a new temporary password and closes its request."""
+    return f"docker compose exec api python -m app.users reset --username {username}"
+
+
 def admin_view(api, today=None) -> dict:
-    """The "Accounts and devices" page: the accounts (GET /admin/users) and the RAN Guard computers enrolled,
-    from the audit chain (the token itself is never stored or shown, only its ID)."""
-    return {"accounts": api.get("/admin/users"),
+    """The "Accounts and devices" page: the accounts (GET /admin/users), the "Forgot your password?" requests
+    (DC-68) and the RAN Guard computers enrolled, from the audit chain (the token itself is never stored or shown,
+    only its ID)."""
+    return {"accounts": api.get("/admin/users"), "resets": api.get("/admin/password-resets"),
             "devices": device_rows(all_pages(api, "/audit/events", event_type="guard_device_enrolled"),
                                    all_pages(api, "/audit/events", event_type="guard_device_revoked"), today)}
 
@@ -838,6 +868,11 @@ def home_view(api, now: datetime | None = None) -> dict:
                 tasks.append({"text": f"Site sheet {sheet['sheet_id']} of {sheet['uploaded_by']} waits for your "
                                       f"approval: {_count(sheet['to_add'], 'new site', 'new sites')} to add.",
                               "page": "sitesheets"})
+    if api.can("users:manage"):                             # "Forgot your password?" (DC-68)
+        waiting = waiting_resets(api.get("/admin/password-resets"), me)
+        if waiting:
+            tasks.append({"text": f"{_count(len(waiting), 'person forgot their password', 'people forgot their password')}"
+                                  ": check it is them, then give a temporary password in person.", "page": "admin"})
     if api.can("account_deletions:approve"):                # deleting an account needs two engineers (DC-63)
         for request in api.get("/account-deletions"):
             if can_decide_deletion(request, me):

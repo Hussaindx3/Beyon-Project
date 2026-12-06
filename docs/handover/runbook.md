@@ -96,6 +96,8 @@ The first Admin's temporary password is shown once and must be changed at first 
 * Create: `docker compose exec api python -m app.users create --username <name> --role "<role>" --temporary`, the
   password generated into the clipboard and pasted when asked (never on the screen); temporary until changed.
   (`POST /admin/users` does the same through the API.)
+* *Forgot your password?* (DC-68): the request appears on **Accounts and devices** and on *Home* (Admin). Check it
+  is the person, then the reset command below; it closes the request. *Dismiss* one the person did not make.
 * Locked after 5 wrong passwords for 15 minutes; an Admin unlocks it on the page.
 * Forgotten password: `docker compose exec api python -m app.users reset --username <name>` (a new temporary
   password, pasted the same way; unlocks the account and ends every session). Both commands are written to the

@@ -116,6 +116,11 @@ class Api:
         self.me = self.get("/auth/me")
         return result
 
+    def forgot_password(self, username: str) -> str:
+        """Tell the Admins that this account's owner forgot the password (DC-68). No sign-in; the API answers the
+        same sentence whatever the name."""
+        return self.request("POST", "/auth/forgot-password", body={"username": username})["detail"]
+
     def change_password(self, current: str, new: str) -> None:
         self.request("POST", "/auth/change-password", body={"current_password": current, "new_password": new})
 

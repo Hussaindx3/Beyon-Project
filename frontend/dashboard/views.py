@@ -562,6 +562,18 @@ def admin_page() -> None:
             account_actions(logic.living(data["accounts"])[chosen[0]], me)
         else:
             st.caption("Select an account to change its role, disable or enable it, unlock it, or ask to delete it.")
+    with panel("Forgot password requests", "People who asked on the sign-in page (DC-68). Check it is really them, "
+                                           "face to face or on a phone number you already know, then give a "
+                                           "temporary password with the command below on the lab server: it closes "
+                                           "the request. Dismiss a request the person did not make."):
+        rows = logic.reset_rows(data["resets"])
+        picked = table(rows, logic.RESET_COLUMNS, empty_text="Nobody has asked.", key="resets", on_select="rerun",
+                       selection_mode="single-row")
+        chosen = picked.selection.rows if picked else []
+        if chosen:
+            reset_actions(next(r for r in data["resets"] if r["request_id"] == rows[chosen[0]]["request"]), me)
+        else:
+            st.caption("Select a waiting request to see its command or to dismiss it.")
     with panel("RAN Guard computers", "Enrolled on the lab laptop with python -m tools.enrol_device: the token goes "
                                       "on a USB stick, in person, and never through a browser. Revoking stops that "
                                       "computer's reports at once."):
@@ -571,6 +583,33 @@ def admin_page() -> None:
         chosen = picked.selection.rows if picked else []
         if chosen and data["devices"][chosen[0]]["status"] == "Active":
             revoke_form(data["devices"][chosen[0]])
+
+
+def reset_actions(request: dict, me: str) -> None:
+    """One "Forgot your password?" request (DC-68): the command that answers it, or Dismiss. The API checks again
+    (users:manage, SoD-4)."""
+    name = logic.neutralise(request["username"])
+    if request["status"] != "Waiting":
+        st.caption(f"This request is closed: {request['status']}.")
+        return
+    if request["username"] == me:
+        st.info("This is your own request: another Admin answers it (SoD-4).", icon=":material/group:")
+        return
+    st.code(logic.reset_command(request["username"]), language="text")
+    st.caption("Paste the generated password when asked, as for a new account. The person chooses their own at "
+               "first sign-in, within 24 hours.")
+    with st.form(f"reset-{request['request_id']}", border=False):
+        sure = st.checkbox(f"{name} did not ask: dismiss this request without a new password.")
+        dismiss = st.form_submit_button("Dismiss", icon=":material/close:")
+    if dismiss:
+        if not sure:
+            st.warning("Tick the box first.", icon=":material/warning:")
+            return
+        try:
+            api().post(f"/admin/password-resets/{request['request_id']}/dismiss", None)
+        except ApiError as error:
+            return handle(error)
+        notice("success", f"The request of {name} is dismissed.")
 
 
 def account_actions(account: dict, me: str) -> None:

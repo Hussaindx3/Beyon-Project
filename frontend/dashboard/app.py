@@ -103,19 +103,21 @@ def sign_in() -> None:
             password = st.text_input("Password", type="password", max_chars=128, autocomplete="current-password",
                                      icon=":material/lock:")
             submitted = st.form_submit_button("Sign in", type="primary", icon=":material/login:", width="stretch")
+        messages = st.container()                       # the sign-in's errors, right under its button
+        forgot_password()
         if not submitted:
             return
         if not username.strip() or not password:
-            st.error("Enter both your username and your password.", icon=":material/error:")
+            messages.error("Enter both your username and your password.", icon=":material/error:")
             return
         api = Api(client_ip=client_ip())
         try:
-            with st.spinner("Signing in…"):
+            with messages, st.spinner("Signing in…"):
                 result = api.login(username.strip(), password)
         except ApiError as error:
-            st.error({401: "Wrong username or password, or the account is locked.",
-                      429: "Too many attempts. Wait a minute and try again."}.get(error.status, error.detail),
-                     icon=":material/error:")
+            messages.error({401: "Wrong username or password, or the account is locked.",
+                            429: "Too many attempts. Wait a minute and try again."}.get(error.status, error.detail),
+                           icon=":material/error:")
             return
     st.session_state["api"] = api
     st.session_state["tab"] = tab = sessions.new_tab_id()      # a new one at every sign-in, never one from a link
@@ -124,6 +126,33 @@ def sign_in() -> None:
         sessions.STORE.remember(this_browser(), tab, api.token, api.me, result.get("expires_in", 0))
     keep_tab_in_address()
     st.rerun()
+
+
+def forgot_password() -> None:
+    """"Forgot your password?" (DC-68): the Admins are told; an Admin checks it is the person and gives a temporary
+    password in person. Nothing changes on the account, and the answer is the same for every name, so this tells
+    nobody which accounts exist. The lab sends no e-mail, and a password is never shown here."""
+    with st.expander("Forgot your password?", icon=":material/help:"):
+        st.caption("Type your username and the Admins are told. An Admin checks it is you and gives you a temporary "
+                   "password in person; you choose your own when you sign in with it. Until then your account stays "
+                   "as it is.")
+        with st.form("forgot-password", border=False, enter_to_submit=True):
+            username = st.text_input("Username", max_chars=50, autocomplete="username", key="forgot-username")
+            asked = st.form_submit_button("Tell an Admin", icon=":material/send:")
+        if not asked:
+            return
+        name = username.strip()
+        if not logic.valid_username(name):
+            st.error("Type your username: 3 to 50 letters, digits, '.', '_' or '-'.", icon=":material/error:")
+            return
+        try:
+            with st.spinner("Telling the Admins…"):
+                answer = Api(client_ip=client_ip()).forgot_password(name)
+        except ApiError as error:
+            st.error({429: "Too many requests from here. Try again later, or ask an Admin in person."}
+                     .get(error.status, error.detail), icon=":material/error:")
+            return
+        st.success(logic.neutralise(answer), icon=":material/mark_email_read:")
 
 
 def change_password() -> None:
