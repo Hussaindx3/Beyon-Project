@@ -4,6 +4,7 @@ The first tests read the scripts. The deployment tests run deploy.sh for real ag
 repository, with stand-ins for docker, curl and sleep; they need bash, git and flock, so they run on Linux
 (the server, or a container) and are skipped on Windows.
 """
+import configparser
 import os
 import re
 import shutil
@@ -50,6 +51,28 @@ def test_deploy_builds_before_it_replaces_containers_and_never_deletes_volumes()
     assert body.index("docker compose build") < body.index("docker compose up -d")
     assert body.index("backup.sh") < body.index("docker compose up -d")
     assert "down" not in body
+
+
+def image_steps(dockerfile: Path) -> list:
+    """The Dockerfile's instructions, one a line: comments left out, continuation lines joined."""
+    return [step for step in re.sub(r"\\\n\s*", " ", commands(dockerfile)).splitlines() if step.strip()]
+
+
+@pytest.mark.parametrize("dockerfile", [ROOT / "backend" / "Dockerfile", ROOT / "frontend" / "dashboard" / "Dockerfile"],
+                         ids=["api", "dashboard"])
+def test_pip_downloads_with_the_classic_key_exchanges_only_while_building(dockerfile):
+    # DC-69: from the Azure server, OpenSSL 3.5's larger post-quantum first message did not reach PyPI
+    steps = image_steps(dockerfile)
+    [step] = [step for step in steps if step.startswith("RUN ") and "pip install" in step]
+    written = re.search(r"printf '([^']*)' > /tmp/pip-tls\.cnf", step)
+    assert written, "the OpenSSL setting for pip is written in the same step"
+    settings = configparser.ConfigParser(delimiters=("=",))                       # OpenSSL's own file format
+    settings.read_string("[top]\n" + written.group(1).replace("\\n", "\n"))
+    tls = settings[settings[settings[settings["top"]["openssl_conf"]]["ssl_conf"]]["system_default"]]
+    assert tls["Groups"] == "X25519:P-256"
+    assert "&& OPENSSL_CONF=/tmp/pip-tls.cnf pip install --no-cache-dir -r " in step   # for pip only
+    assert step.rstrip().endswith("&& rm /tmp/pip-tls.cnf")                       # gone before the image is saved
+    assert not [other for other in steps if "OPENSSL_CONF" in other and other != step]   # the running image keeps the defaults
 
 
 def test_backup_copies_anchors_before_the_database_and_keeps_files_private():
