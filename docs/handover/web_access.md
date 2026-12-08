@@ -65,6 +65,10 @@ did on 27 Oct, and it was not bypassed).
 
 5. **Route:** published application `lab.ranguard.tech` to `https://127.0.0.1:8443`, with *No TLS Verify*
    (the lab's certificate is its own; this hop stays inside the laptop).
+6. **Web Analytics off (8 December 2026, F-40):** Cloudflare adds its Web Analytics script to every page of a site
+   behind it unless told not to; the dashboard's security policy blocked it. *Web Analytics* > `ranguard.tech` >
+   *Manage site* > *Real User Measurements (RUM)*: **Disable** > *Update*. The setting appears only after the site
+   is added to Web Analytics (*Add a site*, then *Done*). The dashboard's pages also say `no-transform` (DC-71).
 
 ## 3. The tunnel's own door (done 28 October 2026, TC-43)
 

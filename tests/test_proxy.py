@@ -187,6 +187,10 @@ class RealNginx:
             def do_GET(self):
                 seen.append(self.headers.get("X-Forwarded-For"))
                 self.send_response(200)
+                kind = {".js": "application/javascript", ".json": "application/json"}.get(Path(self.path).suffix)
+                self.send_header("Content-Type", kind or "text/html; charset=utf-8")    # pages by default
+                if kind == "application/javascript":                                    # as Streamlit does
+                    self.send_header("Cache-Control", "public, immutable, max-age=31536000")
                 self.send_header("Content-Length", "0")
                 self.end_headers()
 
@@ -318,6 +322,36 @@ def test_only_the_dashboard_names_the_site_to_another_site_and_never_the_page(re
         assert policy(port, path) == "strict-origin", path
     for path in ("/health", "/docs", "/dashboard", "/dashboardx", "/auth/login"):
         assert policy(lab, path) == "no-referrer", path
+
+
+def test_no_proxy_on_the_way_may_change_the_dashboards_pages(real_nginx):
+    """DC-71, F-40: Cloudflare added its Web Analytics script to the dashboard's pages (8 Dec, blocked by the policy).
+    The pages say "no-transform", so a proxy on the way must not change them; the scripts do not, so Cloudflare still
+    compresses them; the API's answers stay as they were."""
+    def caching(port: int, path: str) -> str | None:
+        connection = http.client.HTTPSConnection("127.0.0.1", port, context=real_nginx.context, timeout=5)
+        connection.request("GET", path)
+        answer = connection.getresponse()
+        answer.read()
+        connection.close()
+        return answer.getheader("Cache-Control")
+    lab, door = real_nginx.lab, real_nginx.door
+    for port, path in ((lab, "/dashboard/"), (lab, "/dashboard/map?site=BH-CAP-0001"), (door, "/dashboard/map")):
+        assert caching(port, path) == "no-store, no-transform", path
+    for path in ("/dashboard/static/js/index.js", "/dashboard/app/static/osm-style.json"):
+        assert caching(lab, path) == "no-store", path                            # one header: Streamlit's is hidden
+    assert caching(lab, "/health") == "no-store"                                 # the API's own rule (api_headers)
+
+
+def test_the_dashboard_sets_its_caching_once_and_only_pages_say_no_transform():
+    rules = NGINX.split("map $sent_http_content_type $dashboard_cache_control {", 1)[1].split("\n}", 1)[0]
+    assert [line.split(None, 1) for line in rules.strip().splitlines()] == [
+        ['"~^text/html"', '"no-store, no-transform";'], ["default", '"no-store";']]
+    policy = SNIPPETS["dashboard_headers.conf"]
+    assert re.search(r"^add_header Cache-Control \$dashboard_cache_control always;", policy, re.M)
+    assert re.search(r"^proxy_hide_header Cache-Control;", policy, re.M)              # Streamlit's own is hidden
+    assert policy.count("add_header Cache-Control") == 1 and NGINX.count("$dashboard_cache_control") == 1
+    assert not any("dashboard_cache_control" in text for name, text in SNIPPETS.items() if name != "dashboard_headers.conf")
 
 
 def test_the_browser_identifier_is_set_only_on_the_dashboard_and_only_when_missing():

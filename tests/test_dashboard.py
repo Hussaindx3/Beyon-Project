@@ -191,7 +191,8 @@ def test_the_dashboard_policy_allows_no_inline_or_foreign_script():
     policy = (ROOT / "infra" / "nginx" / "snippets" / "dashboard_headers.conf").read_text(encoding="utf-8")
     script_src = re.search(r"script-src ([^;]+);", policy).group(1)
     assert "'unsafe-inline'" not in script_src and "'unsafe-eval'" not in script_src and "http" not in script_src
-    assert "frame-ancestors 'none'" in policy and "object-src 'none'" in policy and "no-store" in policy
+    assert "frame-ancestors 'none'" in policy and "object-src 'none'" in policy
+    assert "add_header Cache-Control $dashboard_cache_control always;" in policy      # no-store, pages no-transform
     nginx = (ROOT / "infra" / "nginx" / "default.conf").read_text(encoding="utf-8")
     block = nginx.split("location ^~ /dashboard/", 1)[1].split("}", 1)[0]
     assert "proxy_set_header X-Forwarded-For $visitor;" in block and "dashboard_headers.conf" in block
