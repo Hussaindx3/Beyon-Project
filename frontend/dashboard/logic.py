@@ -36,6 +36,7 @@ PAGES = {
     "home": ("Home", "dashboard:quality"),
     "quality": ("Data quality", "dashboard:quality"),
     "site": ("Site profile", "sites:read"),
+    "map": ("Site map", "sites:read"),                      # DC-70
     "workflow": ("Monthly data", "validation:read"),
     "anomalies": ("Anomalies and site risk", "anomalies:read"),
     "security": ("Security", "dashboard:security"),
@@ -260,6 +261,111 @@ def site_profile(api, site_id: str) -> dict:
             "changed": sum(1 for state in states if state == "mismatch"),
             "record": [{"field": f.replace("_", " ").capitalize().replace(" id", " ID"), "value": site.get(f)}
                        for f in SITE_FIELDS]}
+
+
+# --------------------------------------------------------------------------- site map (DC-70)
+
+MAP_STYLE = "app/static/osm-style.json"     # the street map (OpenStreetMap tiles), served from dashboard/static/
+BAHRAIN_BOX = (25.55, 26.35, 50.35, 50.85)  # south, north, west, east: VR-02's box (data_generator.reference)
+MAP_VIEW = {"latitude": 25.95, "longitude": 50.6, "zoom": 8.8}      # all of Bahrain, when no point is inside it
+MAP_HEIGHT = 560                            # pixels
+MAP_WIDTH = 700                             # the narrowest the map is on a laptop, for the zoom
+STATUS_COLOURS = {"Active": (11, 122, 140), "Planned": (107, 95, 181), "Decommissioned": (123, 136, 148)}
+#   teal, violet and grey of the dashboard's palette (config.toml); the status is always written next to them
+MAP_COLUMNS = ["site_id", "site_name", "region", "site_type", "status", "latitude", "longitude", "seal"]
+MAP_TOOLTIP = "{site_id} · {site_name}\n{status} {site_type} site, {region}\nSeal: {seal}"
+ROUNDED_NOTE = ("Positions are rounded to about 1 km for your role, as in every export, so sites close together "
+                "can share one point. RAN Engineers see them exactly.")
+PRECISE_NOTE = "Positions are exact: your role may see them. Other roles see them rounded to about 1 km."
+
+
+def map_style_url(base_path: str) -> str:
+    """The street map style's address from the site's root (in the lab /dashboard/app/static/osm-style.json):
+    every page has its own address (/dashboard/map), so a relative one would point to the wrong folder."""
+    base = base_path.strip("/")
+    return f"/{base}/{MAP_STYLE}" if base else f"/{MAP_STYLE}"
+
+
+def map_view(points: list, height: int = MAP_HEIGHT, width: int = MAP_WIDTH) -> dict:
+    """Where the map opens: around the points inside Bahrain (a point outside it is still drawn, but does not pull
+    the view away), zoomed so they all fit. deck.gl's world is 512 pixels wide at zoom 0, and a degree of latitude
+    is taller than a degree of longitude by 1/cos(latitude) (Web Mercator)."""
+    south, north, west, east = BAHRAIN_BOX
+    inside = [(p["lat"], p["lon"]) for p in points if south <= p["lat"] <= north and west <= p["lon"] <= east]
+    if not inside:
+        return dict(MAP_VIEW)
+    lats, lons = [lat for lat, _ in inside], [lon for _, lon in inside]
+    centre = (min(lats) + max(lats)) / 2
+    lat_span, lon_span = max(max(lats) - min(lats), 0.01), max(max(lons) - min(lons), 0.01)
+    fit = min(math.log2(height * 360 * math.cos(math.radians(centre)) / (512 * lat_span)),
+              math.log2(width * 360 / (512 * lon_span)))
+    return {"latitude": round(centre, 4), "longitude": round((min(lons) + max(lons)) / 2, 4),
+            "zoom": round(min(max(fit - 0.3, 8.0), 13.0), 2)}                  # a little room around the points
+
+
+def position_note(precise: bool) -> str:
+    return PRECISE_NOTE if precise else ROUNDED_NOTE
+
+
+def site_map(api, region: str | None = None, statuses=SITE_STATUSES) -> dict:
+    """The published sites as points, read as the user (all pages of GET /sites). The coordinates are the API's,
+    already masked for the role (exact for engineers, about 1 km for everyone else), and each point keeps only
+    what the map and its table show: the map's data goes to the browser, so the access details and landlord
+    of a site never do. A position that is not a number (never expected) is counted, not drawn."""
+    items = all_pages(api, "/sites", maximum=5000, **({"region": region} if region else {}))
+    points, unplaced = [], 0
+    for site in items:
+        if site["status"] not in statuses:
+            continue
+        try:
+            lat, lon = float(site["latitude"]), float(site["longitude"])
+        except (TypeError, ValueError):
+            lat = lon = math.nan
+        if not (math.isfinite(lat) and math.isfinite(lon)):
+            unplaced += 1
+            continue
+        points.append({"site_id": site["site_id"], "site_name": neutralise(site["site_name"]),   # the ID: the key
+                       "region": site["region"], "site_type": neutralise(site["site_type"]),
+                       "status": site["status"], "seal": SEALS.get(site["integrity"], site["integrity"]),
+                       "latitude": site["latitude"], "longitude": site["longitude"], "lat": lat, "lon": lon,
+                       "colour": list(STATUS_COLOURS.get(site["status"], STATUS_COLOURS["Decommissioned"]))})
+    return {"points": points, "unplaced": unplaced,             # the figures in one order, whatever the choice
+            "counts": {status: sum(1 for p in points if p["status"] == status)
+                       for status in SITE_STATUSES if status in statuses},
+            "changed": sum(1 for p in points if p["seal"] == SEALS["mismatch"])}
+
+
+FOUND_ZOOM = 14                             # a found site: a few streets around it
+
+
+def site_choices(points: list) -> dict:
+    """The sites on the map to find by typing part of an ID or a name, as {site ID: "ID · name"}: chosen from this
+    list, never typed into a request."""
+    return {p["site_id"]: f"{p['site_id']} · {p['site_name']}" for p in points}
+
+
+def found_site(points: list, site_id: str | None) -> dict | None:
+    return next((p for p in points if p["site_id"] == site_id), None) if site_id else None
+
+
+def focus_view(point: dict) -> dict:
+    """The map opened on one site, close enough to see the streets around it."""
+    return {"latitude": point["lat"], "longitude": point["lon"], "zoom": FOUND_ZOOM}
+
+
+def found_line(point: dict) -> str:
+    return (f"{point['site_id']} · {point['site_name']}: {point['status']} {point['site_type']} site, "
+            f"{point['region']}. Seal: {point['seal']}.")
+
+
+def chosen_site(selection, points: list) -> str | None:
+    """The site ID of the point chosen on the map, if it is one of the points drawn (never a value from the
+    browser that the page did not send)."""
+    try:
+        picked = selection["objects"]["sites"][0]["site_id"]
+    except (KeyError, IndexError, TypeError):
+        return None
+    return picked if any(p["site_id"] == picked for p in points) else None
 
 
 def anomaly_view(api, run_id: int) -> dict:

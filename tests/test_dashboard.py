@@ -32,14 +32,14 @@ def signed_in(db, username: str) -> Api:
 # --------------------------------------------------------------------------- what each role is offered
 
 @pytest.mark.parametrize("role, pages", [
-    ("Admin", ["home", "quality", "site", "security", "sitesheets", "files", "guard", "audit", "admin",
+    ("Admin", ["home", "quality", "site", "map", "security", "sitesheets", "files", "guard", "audit", "admin",
                "deletions"]),
-    ("RAN Engineer", ["home", "quality", "site", "workflow", "anomalies", "sheets", "sitesheets", "files",
+    ("RAN Engineer", ["home", "quality", "site", "map", "workflow", "anomalies", "sheets", "sitesheets", "files",
                       "deletions"]),                                   # two engineers approve a deletion (DC-63)
-    ("Data Analyst", ["home", "quality", "site", "workflow", "anomalies", "sheets", "sitesheets", "files"]),
-    ("Auditor", ["home", "quality", "site", "workflow", "anomalies", "security", "sitesheets", "files", "guard",
+    ("Data Analyst", ["home", "quality", "site", "map", "workflow", "anomalies", "sheets", "sitesheets", "files"]),
+    ("Auditor", ["home", "quality", "site", "map", "workflow", "anomalies", "security", "sitesheets", "files", "guard",
                  "audit", "deletions"]),
-    ("Intern", ["home", "quality", "site", "files"]),                  # "Check a file" for every role (DC-51)
+    ("Intern", ["home", "quality", "site", "map", "files"]),           # "Check a file" (DC-51), the map (DC-70)
 ])
 def test_pages_follow_the_permission_matrix(role, pages):
     assert logic.pages_for(permissions_of(role)) == pages              # Home first: the page after sign-in
