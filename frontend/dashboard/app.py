@@ -23,16 +23,18 @@ SITE = str(Path(__file__).with_name("site.svg"))        # the coverage plot of a
 LOGO = str(Path(__file__).with_name("logo.svg"))        # the same site, small, with the name, for the sidebar
 LOGO_ICON = str(Path(__file__).with_name("logo_icon.svg"))   # the site alone, dark on light: closed sidebar, phones
 ICONS = {"home": ":material/home:", "quality": ":material/network_check:", "site": ":material/cell_tower:",
+         "map": ":material/map:",
          "workflow": ":material/account_tree:", "anomalies": ":material/troubleshoot:",
          "security": ":material/shield_lock:", "sheets": ":material/table_view:", "files": ":material/policy:",
          "sitesheets": ":material/add_location_alt:",
          "guard": ":material/block:", "audit": ":material/manage_search:",
          "admin": ":material/manage_accounts:", "deletions": ":material/person_remove:"}                                       # bundled with Streamlit
-SECTIONS = {"home": "", "quality": "Data", "site": "Data", "workflow": "Data", "sheets": "Data", "sitesheets": "Data",
-            "anomalies": "Risk", "security": "Risk", "files": "Risk", "guard": "Risk", "audit": "Risk",
+SECTIONS = {"home": "", "quality": "Data", "site": "Data", "map": "Data", "workflow": "Data", "sheets": "Data",
+            "sitesheets": "Data", "anomalies": "Risk", "security": "Risk", "files": "Risk", "guard": "Risk", "audit": "Risk",
             "admin": "Admin", "deletions": "Admin"}                                                         # menu groups
 
-st.set_page_config(page_title="RAN Data Security", page_icon=SITE, layout="wide")   # nothing loads from outside
+st.set_page_config(page_title="RAN Data Security", page_icon=SITE, layout="wide")   # our own icon; only the Site map's
+#                                                     street tiles come from outside (OpenStreetMap, DC-70)
 
 
 def client_ip() -> str | None:
@@ -220,6 +222,7 @@ def main() -> None:
         st.button("Sign out", on_click=sign_out, type="tertiary", icon=":material/logout:",
                   help="Ends this session; the token is revoked at once.")
     functions = {"home": views.home_page, "quality": views.quality_page, "site": views.site_page,
+                 "map": views.map_page,
                  "workflow": views.workflow_page, "anomalies": views.anomalies_page, "security": views.security_page,
                  "sheets": views.sheet_page, "sitesheets": views.site_sheet_page, "files": views.file_page,
                  "guard": views.guard_page,

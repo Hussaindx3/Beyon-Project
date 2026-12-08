@@ -302,6 +302,24 @@ def test_nginx_gives_each_browser_one_random_identifier_for_the_dashboard(real_n
     assert ask(real_nginx.lab, "/health")[2] is None                          # the API's answers carry none
 
 
+def test_only_the_dashboard_names_the_site_to_another_site_and_never_the_page(real_nginx):
+    """DC-70: OpenStreetMap refuses street tiles asked for without a Referer, so the dashboard's pages send the
+    site's own address (strict-origin), never the page, a site ID or the tab; every other answer sends nothing."""
+    def policy(port: int, path: str) -> str | None:
+        connection = http.client.HTTPSConnection("127.0.0.1", port, context=real_nginx.context, timeout=5)
+        connection.request("GET", path)
+        answer = connection.getresponse()
+        answer.read()
+        connection.close()
+        return answer.getheader("Referrer-Policy")
+    lab, door = real_nginx.lab, real_nginx.door
+    for port, path in ((lab, "/dashboard/"), (lab, "/dashboard/map?site=BH-CAP-0001"),
+                       (lab, "/dashboard/app/static/osm-style.json"), (door, "/dashboard/map")):
+        assert policy(port, path) == "strict-origin", path
+    for path in ("/health", "/docs", "/dashboard", "/dashboardx", "/auth/login"):
+        assert policy(lab, path) == "no-referrer", path
+
+
 def test_the_browser_identifier_is_set_only_on_the_dashboard_and_only_when_missing():
     cookie_map = NGINX.split("map $http_cookie $ran_browser_cookie {", 1)[1].split("\n}", 1)[0]
     assert '"~(?:^|;\\s*)__Host-ran-browser=[0-9a-f]{32}(?:;|$)"  "";' in cookie_map

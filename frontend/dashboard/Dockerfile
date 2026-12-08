@@ -20,7 +20,8 @@ RUN printf 'openssl_conf = i\n[i]\nssl_conf = s\n[s]\nsystem_default = d\n[d]\nG
     && rm /tmp/pip-tls.cnf
 
 COPY __init__.py app.py client.py logic.py sessions.py views.py site.svg logo.svg logo_icon.svg /srv/dashboard/
-# Fonts only (static/README.md): the heading font is copied here on the lab laptop and served by Streamlit
+# Fonts and the Site map's street map style only (static/README.md); the heading font is copied here on the
+# lab laptop. Streamlit serves this folder at /dashboard/app/static/
 COPY static /srv/dashboard/static
 COPY .streamlit /srv/.streamlit
 

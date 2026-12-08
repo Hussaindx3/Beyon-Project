@@ -1,9 +1,10 @@
 """Dashboard pages (Streamlit). Data comes from dashboard.logic, which calls the API as the user.
 
 Display rules:
-* everything is shown with st.metric, st.dataframe, st.progress or Altair charts, never as raw HTML, so
-  text from the data (site names, notes, messages, column names of an uploaded sheet) cannot inject
-  markup or scripts; the look comes from the design tokens in .streamlit/config.toml only;
+* everything is shown with st.metric, st.dataframe, st.progress, Altair charts or the site map (pydeck),
+  never as raw HTML, so text from the data (site names, notes, messages, column names of an uploaded
+  sheet) cannot inject markup or scripts; the map's labels are plain text ("text", never "html"); the
+  look comes from the design tokens in .streamlit/config.toml only;
 * text that a spreadsheet would treat as a formula is neutralised before it is shown, and
   table downloads are switched off (client.disableDataExport): files come only from the API's
   exports, which are masked for every role, neutralised and logged;
@@ -18,6 +19,7 @@ from datetime import date, datetime, timezone
 
 import altair as alt
 import pandas as pd
+import pydeck as pdk
 import streamlit as st
 
 from dashboard import logic
@@ -838,6 +840,76 @@ def site_history(history: dict) -> None:
             table(history["findings"], ["anomaly_id", "run_id", "score", "detector_id", "detector_name",
                                         "record_id", "message", "status"],
                   empty_text="No anomaly was ever found on this site.")
+
+
+def map_page() -> None:
+    """The published sites on a street map (DC-70, asked for by the RAN team on 8 Dec). The points are the API's
+    coordinates, masked for the role; the browser draws them over OpenStreetMap's street tiles (the only outside
+    address the page may reach), and every point is also in the table under the map."""
+    header("Site map", "Where the published sites are, on a street map. Read through the API as you: positions are "
+                       "masked for your role, and every record is checked against its seal.")
+    left, right = st.columns([1, 2])
+    region = left.selectbox("Region", ["All", *logic.REGIONS], key="map-region",
+                            format_func=lambda r: "Every region" if r == "All" else r)
+    statuses = right.multiselect("Status", logic.SITE_STATUSES, default=list(logic.SITE_STATUSES), key="map-status",
+                                 help="The colour of a point is its status, and the status is written in its label "
+                                      "and in the table.")
+    try:
+        with st.spinner("Loading the published sites…"):
+            data = logic.site_map(api(), None if region == "All" else region, statuses)
+    except ApiError as error:
+        return handle(error)
+    points = data["points"]
+    if not points:
+        empty("No published site matches these filters. Sites appear after an upload is checked and published.")
+        return
+    figures([("Sites on the map", f"{len(points):,}"), *((s, f"{n:,}") for s, n in data["counts"].items()),
+             ("Changed outside publication", f"{data['changed']:,}")],
+            helps={"Changed outside publication": "Sites whose record does not match the seal it got when it was "
+                                                  "published."})
+    if data["changed"]:
+        st.error(f"{data['changed']:,} site record(s) on the map do not match their seal: they were changed outside "
+                 "publication. Tell the auditor.", icon=":material/gpp_bad:")
+    if data["unplaced"]:
+        st.warning(f"{data['unplaced']:,} site(s) have no position that can be drawn; they are left off the map.",
+                   icon=":material/wrong_location:")
+    legend = " · ".join(f"{status}: {name}" for status, name in
+                        (("Active", "teal"), ("Planned", "violet"), ("Decommissioned", "grey")) if status in statuses)
+    with panel("Street map", f"Colours: {legend}. Point to a site for its name, status and seal; choose it to open "
+                             "its profile."):
+        choices = logic.site_choices(points)
+        found = logic.found_site(points, st.selectbox(
+            "Find a site", list(choices), index=None, format_func=choices.get, key=f"map-find-{region}-{'-'.join(sorted(statuses))}",
+            placeholder="Type part of a site ID or name", help="Only the sites on the map, with the filters above. The "
+                                                                "map moves to the site and rings it."))
+        layers = [pdk.Layer("ScatterplotLayer", id="sites", data=points, get_position=["lon", "lat"],
+                            get_fill_color="colour", get_line_color=[255, 255, 255], stroked=True,
+                            line_width_min_pixels=1.5, get_radius=180, radius_min_pixels=4, radius_max_pixels=12,
+                            pickable=True, auto_highlight=True)]
+        if found:                       # a dark ring around the site found; a click still picks the site under it
+            layers.append(pdk.Layer("ScatterplotLayer", id="found", data=[found], get_position=["lon", "lat"],
+                                    get_fill_color=[0, 0, 0, 0], get_line_color=[18, 41, 59], stroked=True,
+                                    filled=False, line_width_min_pixels=3, get_radius=180, radius_min_pixels=11,
+                                    radius_max_pixels=20, pickable=False))
+            st.caption(logic.found_line(found))
+        view = logic.focus_view(found) if found else logic.map_view(points)
+        deck = pdk.Deck(layers=layers, initial_view_state=pdk.ViewState(**view),
+                        map_provider="carto", map_style=logic.map_style_url(st.get_option("server.baseUrlPath")),
+                        tooltip={"text": logic.MAP_TOOLTIP})       # "text", never "html": names stay plain text
+        event = st.pydeck_chart(deck, height=logic.MAP_HEIGHT, on_select="rerun", selection_mode="single-object",
+                                key="site-map", alt=f"Street map of {len(points):,} published sites; the table "
+                                                    "below lists them.")
+        st.caption(logic.position_note(api().can("sites:read_sensitive")) + " Street map © OpenStreetMap "
+                   "contributors: your browser asks OpenStreetMap for the map pictures of the area on screen; the "
+                   "sites themselves never leave the lab.")
+        chosen = logic.chosen_site(getattr(event, "selection", None), points) or (found and found["site_id"])
+        menu = st.session_state.get(MENU, {})
+        if chosen and "site" in menu:
+            st.page_link(menu["site"], label=f"Open the profile of {chosen}", icon=":material/cell_tower:",
+                         query_params={"site": chosen})
+    with panel("The sites on the map", "The same sites as the points, with their positions as your role sees "
+                                       "them."):
+        table(points, logic.MAP_COLUMNS)
 
 
 def anomalies_page() -> None:

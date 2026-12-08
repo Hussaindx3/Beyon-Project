@@ -59,6 +59,7 @@ If you did not try to sign in and your account is locked, tell the auditor: some
 | Home (the first page after sign-in) | ✓ | ✓ | ✓ | ✓ | ✓ (counts only) |
 | Data quality | ✓ | ✓ | ✓ | ✓ | ✓ (counts only) |
 | Site profile | ✓ | ✓ | ✓ | ✓ (no history) | ✓ (masked, no history) |
+| Site map | ✓ (exact positions) | ✓ (about 1 km) | ✓ (about 1 km) | ✓ (about 1 km) | ✓ (about 1 km) |
 | Monthly data | ✓ | ✓ | ✓ (reads only) | | |
 | Check a sheet | ✓ | ✓ | | | |
 | Check a file | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -72,7 +73,7 @@ If you did not try to sign in and your account is locked, tell the auditor: some
 The menu shows only the pages your role may open, but the menu is not the protection: the system checks your
 role on every request. An Admin manages accounts and does not work on the data (separation of duties).
 
-## 4. Home, Data quality and Site profile (everyone)
+## 4. Home, Data quality, Site profile and Site map (everyone)
 
 **Home** is the first page after you sign in. It shows the state of the lab at a glance, and only what your role
 may read:
@@ -140,6 +141,22 @@ name to find it.
 * **History** (RAN Engineers, Data Analysts and Auditors): the issues found on the site or its parts in every upload,
   the corrections proposed for them (an analyst sees only their own) and the anomaly findings on the site, newest
   first. Together they show how a problem was found, corrected, approved by another engineer and published.
+
+**Site map** shows the published sites on a street map of Bahrain. Choose a region (or every region) and the
+statuses to show.
+
+* **Figures:** how many sites are on the map, how many of each status, and how many were *Changed outside
+  publication* (their record does not match its seal: a red message says so; tell the auditor).
+* **The map:** each site is a point coloured by its status (Active teal, Planned violet, Decommissioned grey; the
+  colours are written above the map). Point to a site to read its ID, name, status, type, region and seal. Choose
+  it, and a link opens its **Site profile**. Zoom with the mouse wheel or the + and − buttons.
+* **Find a site:** type part of a site's ID or name in the box above the map and choose it from the list (only the sites on the map, with the filters above). The map moves to it and puts a dark ring around it; the line under the box says its status, type, region and seal, and the link under the map opens its profile.
+* **Positions:** RAN Engineers see them exactly. Every other role sees them rounded to about 1 km, as in every
+  export, so sites close together can share one point; the table under the map lists every site.
+* **The street map** comes from OpenStreetMap (© OpenStreetMap contributors). Your browser asks OpenStreetMap for
+  the map pictures of the area on screen, so OpenStreetMap sees your address and that area, and the dashboard's
+  address, never the page or a site. The sites are drawn by your browser and never go to OpenStreetMap. If the
+  street map stays blank (no internet, or OpenStreetMap refuses), the points, the labels and the table still work.
 
 ## 5. Check a sheet (RAN Engineers and Data Analysts)
 
