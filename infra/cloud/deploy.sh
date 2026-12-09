@@ -9,7 +9,8 @@
 #      -> if the build fails, the running lab is NOT touched, the code goes back to the running commit,
 #         and that commit is skipped until a newer one arrives
 #   3. backs up the database (backup.sh), because the migrate service may change it
-#   4. recreates the changed containers (docker compose up -d) and waits for /health and /health/db
+#   4. recreates the changed containers (docker compose up -d), and the proxy too when infra/nginx changed (Nginx
+#      reads its settings only when it starts), then waits for /health and /health/db
 #      -> if the lab is not healthy after 3 minutes it says so and exits with an error; it does NOT go back
 #         by itself, since a migration may already have changed the database (DEPLOYMENT.md, section 9)
 #
@@ -65,6 +66,13 @@ main() {
     fi
 
     docker compose up -d --remove-orphans
+    # Nginx reads its settings only when it starts, and "up -d" restarts it only when the API or the dashboard is
+    # recreated: a change to infra/nginx alone reached the files but not the running Nginx, while the lab said
+    # "deployed" (8 Dec, F-41). So the proxy is recreated whenever its settings changed (or nothing ran before).
+    if [ -z "$current" ] || ! git diff --quiet "$current" "$target" -- infra/nginx; then
+        log "Nginx settings changed: recreating the proxy"
+        docker compose up -d --force-recreate --no-deps proxy
+    fi
     local i
     for i in $(seq 36); do
         if curl -fsSk --max-time 5 "$health/health" >/dev/null && curl -fsSk --max-time 5 "$health/health/db" >/dev/null; then

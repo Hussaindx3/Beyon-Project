@@ -200,6 +200,29 @@ def test_a_new_commit_is_built_then_started(server):
 
 
 @needs_linux
+def test_the_proxy_is_recreated_when_and_only_when_its_settings_changed(server):
+    """F-41 (8 Dec): DC-71 changed only infra/nginx; the server said "deployed cfcad03: healthy" while Nginx still ran
+    the old settings, since "up -d" restarts it only with a new API or dashboard. Now deploy.sh recreates it."""
+    recreate = "compose up -d --force-recreate --no-deps proxy"
+    result, calls = server["run"]()                                     # the first deployment: nothing ran before
+    assert result.returncode == 0 and recreate in calls
+    server["push"]("v2, code only")
+    result, calls = server["run"]()
+    assert result.returncode == 0 and "compose up -d --remove-orphans" in calls and recreate not in calls
+    work = server["work"]
+    (work / "infra" / "nginx").mkdir(parents=True)
+    (work / "infra" / "nginx" / "default.conf").write_text("# new settings\n")
+    git(work, "add", ".")
+    git(work, "commit", "--quiet", "-m", "nginx only")
+    git(work, "push", "--quiet", "origin", "main")
+    result, calls = server["run"]()
+    assert result.returncode == 0 and "Nginx settings changed" in result.stdout
+    lines = calls.splitlines()
+    assert lines.index(recreate) > lines.index("compose up -d --remove-orphans")       # after the others
+    assert "healthy" in result.stdout                                   # and the lab is checked after it
+
+
+@needs_linux
 def test_nothing_happens_when_main_has_not_changed(server):
     server["run"]()
     result, calls = server["run"]()
