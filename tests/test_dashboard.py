@@ -256,6 +256,56 @@ def test_sign_in_page_and_an_interns_view():
     assert not [b for b in page.button if b.label.startswith("Prepare")]           # interns export nothing
 
 
+# --------------------------------------------------------------------------- the company's logo (DC-67)
+
+def logos(element) -> list:
+    """The alt texts of every picture in a part of a page (Streamlit's testing tool has no list of pictures)."""
+    found = [image.alt for image in element.proto.imgs] if getattr(element, "type", None) == "image" else []
+    children = getattr(element, "children", None)
+    for child in (children.values() if isinstance(children, dict) else []):
+        found += logos(child)
+    return found
+
+
+def test_the_company_logo_is_at_the_top_right_of_every_page():
+    """DC-67: Batelco by Beyon's logo at the top right of the sign-in page, of Home and of every page's title row."""
+    testing = pytest.importorskip("streamlit.testing.v1")
+    page = testing.AppTest.from_file(str(DASHBOARD / "app.py"), default_timeout=30)
+    page.run()                                                           # the sign-in page
+    top = next(iter(page.main.children.values()))
+    assert not page.exception and "JUSTIFY_END" in str(top.proto) and logos(top) == ["Batelco by Beyon"]
+
+    page = testing.AppTest.from_file(str(DASHBOARD / "app.py"), default_timeout=30)
+    page.session_state["api"] = FakeApi("Intern")
+    page.run()                                                           # Home: the logo above Refresh, on the right
+    assert not page.exception and [t.value for t in page.title] == ["Home"]
+    assert logos(page.main).count("Batelco by Beyon") == 1
+
+    page = testing.AppTest.from_function(quality_page, default_timeout=30)
+    page.session_state["api"] = FakeApi("Intern")
+    page.run()                                                           # a page with header(): title, then logo
+    row = next(iter(page.main.children.values()))
+    words, logo = row.children.values()
+    assert not page.exception and "direction: HORIZONTAL" in str(row.proto)
+    assert [t.value for t in words.children.values() if t.type == "title"] == ["Data quality"]
+    assert logos(logo) == ["Batelco by Beyon"] and logos(page.main) == ["Batelco by Beyon"]
+    assert page.caption[0].value.startswith("The trusted RAN data")      # the sentence under the row, full width
+
+
+def test_the_company_logo_is_a_small_picture_copied_into_the_image():
+    """The picture is served by the dashboard itself (the page asks nothing from outside the lab for it), and every
+    file the code opens next to itself is in the image's file list: a missing one stops the page in Docker while every
+    test passes on the laptop, as sessions.py did on 28 Oct."""
+    data = (DASHBOARD / "batelco_by_beyon.png").read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) < 100_000
+    assert int.from_bytes(data[16:20], "big") >= 300                   # sharp at 150 px on a high-density screen
+    copied = next(line for line in (DASHBOARD / "Dockerfile").read_text(encoding="utf-8").splitlines()
+                  if line.startswith("COPY __init__.py")).split()[1:-1]
+    named = {name for module in ("app.py", "views.py")
+             for name in re.findall(r'with_name\("([^"]+)"\)', (DASHBOARD / module).read_text(encoding="utf-8"))}
+    assert "batelco_by_beyon.png" in named and named <= set(copied)
+
+
 PUBLICATION = {"publication_id": 4, "records_published": 17312, "records_held_back": 34,
                "metrics": {"completeness_before_pct": 99.92, "completeness_after_pct": 100.0,
                            "duplicate_sites_before": 3, "duplicate_sites_after": 0,

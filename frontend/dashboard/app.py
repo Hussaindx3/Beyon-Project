@@ -82,7 +82,8 @@ def drop_tab_from_address() -> None:
 def front_page(form_title: str):
     """The two halves of the sign-in and password pages: the name and the form on the left, the drawing on
     the right. On a phone the halves stack in that order, so the form comes before the drawing.
-    Returns the bordered card that holds the form."""
+    Returns the bordered card that holds the form. The company's logo is at the top right, as on every page (DC-67)."""
+    views.company_logo(st.container(horizontal=True, horizontal_alignment="right"))
     form, art = st.columns([1, 1], gap="large", vertical_alignment="center")
     with form:
         st.title("RAN Data Security")

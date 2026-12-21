@@ -488,6 +488,9 @@ Desktop and wait about a minute.
 | Check a sheet | Engineer, Analyst | Upload any .xlsx or .csv site sheet (20 MB): problems by severity and rule, with their Excel row, a quality score, every column profiled, distributions, repeats and far-out values; the file is not stored, only its counts and score under the department chosen first |
 | Check a file | All | Upload any file (20 MB) before opening it: RAN Guard's checks on the server and the ClamAV antivirus (DC-53) (real type, scripts and installers, macros, content rules, what a ZIP holds, scripts and launch actions in a PDF or RTF, every link), the verdict BLOCKED, WARNING or CLEAN with the reasons first; the file is sent as `upload` plus its extension, checked in a separate limited process and deleted; logged as `file_checked` (DC-51) |
 
+The company's logo, Batelco by Beyon, is at the top right of the sign-in page and of every page (DC-67); the
+picture is served by the dashboard itself, so it asks nothing from outside the lab.
+
 The dashboard is only a client of the API: it signs in through `POST /auth/login` and reads every
 page with **your own token**, so it shows exactly what the API allows your role, masked the same way.
 It has no password, key or database access of its own. The token stays on the server: the browser
