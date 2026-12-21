@@ -19,7 +19,7 @@ RUN printf 'openssl_conf = i\n[i]\nssl_conf = s\n[s]\nsystem_default = d\n[d]\nG
     && OPENSSL_CONF=/tmp/pip-tls.cnf pip install --no-cache-dir -r /srv/dashboard/requirements.txt \
     && rm /tmp/pip-tls.cnf
 
-COPY __init__.py app.py client.py logic.py sessions.py views.py site.svg logo.svg logo_icon.svg /srv/dashboard/
+COPY __init__.py app.py client.py logic.py sessions.py views.py site.svg logo.svg logo_icon.svg batelco_by_beyon.png /srv/dashboard/
 # Fonts and the Site map's street map style only (static/README.md); the heading font is copied here on the
 # lab laptop. Streamlit serves this folder at /dashboard/app/static/
 COPY static /srv/dashboard/static

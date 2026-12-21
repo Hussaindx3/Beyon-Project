@@ -11,11 +11,13 @@ Display rules:
 * charts: one series in one colour; levels and severities in the fixed status colours, always with
   the level written next to the bar or in the cell (colour never carries meaning alone).
 
-Shared components (one look everywhere): header() for every page title, figures() for every row of
-numbers, panel() for every chart, table() for every table, empty() for every "nothing yet" message.
+Shared components (one look everywhere): header() for every page title (with the company's logo at the top
+right, DC-67), figures() for every row of numbers, panel() for every chart, table() for every table, empty() for
+every "nothing yet" message.
 Buttons: one primary action per panel or form (type="primary"), the others secondary, Sign out tertiary.
 """
 from datetime import date, datetime, timezone
+from pathlib import Path
 
 import altair as alt
 import pandas as pd
@@ -35,6 +37,9 @@ LEVEL_CELLS = {"High": ("#fbeceb", "#9b2a21"), "Medium": ("#fdf4df", "#7a5300"),
                "Review": ("#efedf8", "#51468f")}                    # cell background and text, 6:1 or more
 VERDICT_LEVELS = {"BLOCKED": "High", "WARNING": "Medium"}           # RAN Guard verdicts in the same colours
 GRADE_COLOURS = {"Good": "#2f8a4c", "Fair": "#c98a04", "Poor": "#c2362b"}
+COMPANY = "Batelco by Beyon"
+COMPANY_LOGO = str(Path(__file__).with_name("batelco_by_beyon.png"))   # the company's logo as the student received it,
+#                                                                       cropped, with rounded corners (DC-67)
 EXPORT_NOTE = ("Files are made by the API: always masked (coordinates to about 1 km, serial numbers as ****1234), "
                "formula text neutralised, and every export is logged.")
 
@@ -58,8 +63,17 @@ def handle(error: ApiError) -> None:
 
 # --------------------------------------------------------------------------- shared components
 
+def company_logo(where=st) -> None:
+    """The company's logo, a picture served by the dashboard itself (no address outside the lab)."""
+    where.image(COMPANY_LOGO, width=150, alt=COMPANY)
+
+
 def header(title: str, about: str) -> None:
-    st.title(title)
+    """The page's title with the company's logo at the top right (DC-67), then one plain sentence. The title row does
+    not wrap, so the logo stays at the top right on a phone too, and the sentence keeps the page's full width."""
+    row = st.container(horizontal=True, wrap=False, vertical_alignment="center", gap="medium")
+    row.container(width="stretch").title(title)
+    company_logo(row)
     st.caption(about)
 
 
@@ -266,6 +280,7 @@ def home_page() -> None:
     title, refresh = st.columns([5, 1], vertical_alignment="bottom")
     title.title("Home")
     title.caption(logic.greeting(api().me.get("username", "")))
+    company_logo(refresh.container(horizontal=True, horizontal_alignment="right"))    # top right, as on every page
     refresh.button("Refresh", icon=":material/refresh:", key="home-refresh", width="stretch",
                    help=f"Read every figure again (read at {logic.local_time(datetime.now(timezone.utc))[11:]}, "
                         "Bahrain time). Each figure comes from the API, as you: each role sees only what it may "
