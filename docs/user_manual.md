@@ -6,7 +6,7 @@
 | **Author** | Husain Abdulla (202204456), Bahrain Polytechnic · CLP at Beyon (Batelco), RAN Radio Back-office |
 | **Version** | 1.9 draft, 16 November 2026 (an empty sheet is refused; the *Blocks publication* column; findings to review chosen from a list) · 1.8, 8 November 2026 (*Check a sheet* asks for the department; *Data quality* lists each department's file with its own score) · 1.7, 5 November 2026 (each tab keeps its own sign-in: two accounts can be tested at once) · 1.6, 4 November 2026 (*Check a file*: every file is also scanned by the ClamAV antivirus) · 1.5, 3 November 2026 (RAN Guard: *Open anyway* for a file that could not be fully checked) · 1.4, 1 November 2026 (*Check a file* for every role, section 5a; RAN Guard 1.5.0) · 1.3, 31 October 2026 (RAN Guard 1.4.0 on a tester's own computer) · 1.2, 30 October 2026 (RAN Guard in Chrome and Edge, section 10) · 1.1, 25 October 2026 (screenshots; RAN Guard 1.3.1; the browser's *Not secure* in the lab) · 1.0, 25 October 2026 |
 | **For** | Everyone who uses the system: RAN engineers, data analysts, auditors, administrators and interns, and every staff member with RAN Guard on their computer |
-| **Related** | `README.md` (every feature, for the people who run the lab), `docs/handover/runbook.md` (operations) |
+| **Related** | `docs/reference.md` (every feature, for the people who run the lab), `docs/handover/runbook.md` (operations) |
 
 This manual says how to use the system, page by page and role by role. It does not explain how the system is
 built or run; for that, see the README and the runbook. The lab holds **synthetic data only**.
