@@ -2,7 +2,7 @@
 
 This is Husain Abdulla's (202204456) Bahrain Polytechnic CLP project at Beyon (Batelco), RAN back-office:
 "A Cybersecurity-Driven Framework for RAN Database Data Quality, Integrity and Anomaly Detection".
-Read `README.md` for every feature and `docs/handover/runbook.md` for how the lab runs. Code, comments and
+Read `docs/reference.md` for every feature and `docs/handover/runbook.md` for how the lab runs. Code, comments and
 documents are in English; talk to the student in Gulf Arabic, simply, a few steps at a time.
 
 ## Rules that are never broken
